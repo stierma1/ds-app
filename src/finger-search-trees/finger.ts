@@ -32,8 +32,9 @@ export class FingerHandle<K> {
   }
 
   /**
-   * O(1): the finger's key. Throws `ConsumedError` once the owning map has been consumed, and
-   * `ConcurrentModificationError` after `deleteAt`, `delete`, or `clear` invalidated the finger.
+   * O(1): the finger's key. Throws `ConsumedError` once the owning map has been consumed (including
+   * by `join` or `splitAt`), and `ConcurrentModificationError` after `deleteAt`, `delete`, or
+   * `clear` invalidated the finger.
    */
   get key(): K {
     if (this.ownerConsumed()) {
@@ -45,7 +46,10 @@ export class FingerHandle<K> {
     return this._key;
   }
 
-  /** O(1): true once the pointed-at entry was removed or the map was cleared. */
+  /**
+   * O(1): true once the pointed-at entry was removed, the map was cleared, or the map was consumed
+   * by `join` or `splitAt`.
+   */
   get invalid(): boolean {
     return this.invalidated;
   }

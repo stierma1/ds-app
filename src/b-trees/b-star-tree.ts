@@ -1,9 +1,9 @@
 import {
   assertDefined,
   assertInteger,
-  ContainerBase,
   resolveComparator,
 } from "../core/index.ts";
+import { BTreeBase } from "./base.ts";
 import type { Comparator, RangeOptions } from "../core/index.ts";
 import { readBTreeEntries, serializeBTreeEntries } from "./serialization.ts";
 import type {
@@ -81,16 +81,18 @@ function requireEntry<K, V>(key: K, value: V): void {
 /**
  * B*-tree with a configurable order. Every node holds at most `order - 1` entries, internal nodes
  * hold one more child than entries, and all leaves sit at the same depth. `minFill` reports the
- * nominal two-thirds occupancy, `ceil(2 * order / 3)`.
+ * nominal two-thirds occupancy, `ceil(2 * order / 3)`, but the enforced minimum is the ordinary
+ * half-full bound: `ceil(order / 2) - 1` keys per non-root node, since a two-to-three split can
+ * leave nodes below two-thirds full.
  *
  * Insertions first try to redistribute an overflowing node with a sibling. When that sibling is
  * full, two full nodes are split into three, which keeps the tree denser than an ordinary B-tree.
  * Deletions replace an internal entry with its predecessor and repair underflow with sibling
- * borrows or merges. Cached subtree counts make `at`, `indexOf`, and the destructive `bulkLoad`
- * partition linear or logarithmic as documented.
+ * borrows or merges. Cached subtree counts keep `at` and `indexOf` logarithmic, while the
+ * destructive `bulkLoad` builds directly from sorted entries.
  */
 export class BStarTree<K, V = K>
-  extends ContainerBase<[K, V]>
+  extends BTreeBase<K, V>
   implements BTreeContract<K, V>
 {
   readonly compare: Comparator<K>;
@@ -142,12 +144,14 @@ export class BStarTree<K, V = K>
       this._root = root;
       this._size = 1;
       this._height = 0;
+      this.recordPageWrite();
       this.touch();
       return this;
     }
     const location = this.locate(key) as EntryLocation<K, V>;
     if (location.found) {
       location.node.values[location.index] = value;
+      this.recordPageWrite();
       this.touch();
       return this;
     }
@@ -157,6 +161,7 @@ export class BStarTree<K, V = K>
     this._size++;
     this.repairOverflow(leaf);
     this.updateCountsUp(leaf);
+    this.recordPageWrite(Math.max(1, this._height + 1));
     this.touch();
     return this;
   }
@@ -202,6 +207,7 @@ export class BStarTree<K, V = K>
     node.values.splice(index, 1);
     this._size--;
     this.repairAfterDelete(node);
+    this.recordPageWrite(Math.max(1, this._height + 1));
     this.touch();
     return true;
   }
@@ -212,8 +218,10 @@ export class BStarTree<K, V = K>
       return undefined;
     }
     let node = this._root;
+    this.recordPageRead();
     while (!node.isLeaf) {
       node = node.children[0] as BStarNode<K, V>;
+      this.recordPageRead();
     }
     return [node.keys[0] as K, node.values[0] as V];
   }
@@ -224,8 +232,10 @@ export class BStarTree<K, V = K>
       return undefined;
     }
     let node = this._root;
+    this.recordPageRead();
     while (!node.isLeaf) {
       node = node.children[node.children.length - 1] as BStarNode<K, V>;
+      this.recordPageRead();
     }
     const index = node.keys.length - 1;
     return [node.keys[index] as K, node.values[index] as V];
@@ -304,6 +314,7 @@ export class BStarTree<K, V = K>
     let node = this._root;
     let remaining = index;
     for (;;) {
+      this.recordPageRead();
       let descended = false;
       for (let keyIndex = 0; keyIndex < node.keys.length; keyIndex++) {
         if (!node.isLeaf) {
@@ -339,6 +350,7 @@ export class BStarTree<K, V = K>
     let node = this._root;
     let rank = 0;
     for (;;) {
+      this.recordPageRead();
       let keyIndex = 0;
       while (keyIndex < node.keys.length) {
         const comparison = this.compare(
@@ -444,6 +456,9 @@ export class BStarTree<K, V = K>
 
   /** O(1): drops every entry. */
   override clear(): void {
+    if (this._root !== null) {
+      this.recordPageWrite();
+    }
     this._root = null;
     this._size = 0;
     this._height = -1;
@@ -477,6 +492,7 @@ export class BStarTree<K, V = K>
       prepared.push([key, value]);
     }
     this.buildFromSorted(prepared);
+    this.recordPageWrite(this.countPageNodes(this._root));
     this.touch();
   }
 
@@ -633,6 +649,7 @@ export class BStarTree<K, V = K>
     }
     let node = this._root;
     for (;;) {
+      this.recordPageRead();
       let index = 0;
       while (index < node.keys.length) {
         const comparison = this.compare(node.keys[index] as K, key);
@@ -659,6 +676,7 @@ export class BStarTree<K, V = K>
     let node = this._root as BStarNode<K, V>;
     const path: PathStep<K, V>[] = [];
     for (;;) {
+      this.recordPageRead();
       let index = 0;
       while (index < node.keys.length) {
         const comparison = this.compare(node.keys[index] as K, key);
@@ -691,6 +709,7 @@ export class BStarTree<K, V = K>
    */
   private repairOverflow(start: BStarNode<K, V>): void {
     let node: BStarNode<K, V> | null = start;
+    let top: BStarNode<K, V> | null = null;
     while (node !== null && node.keys.length > this._maxKeys) {
       if (node.parent === null) {
         node = this.splitNode(node);
@@ -708,25 +727,32 @@ export class BStarTree<K, V = K>
           : null;
       if (right !== null && right.keys.length < this._maxKeys) {
         this.redistributePair(node, parent, index);
+        top = parent;
         node = null;
       } else if (left !== null && left.keys.length < this._maxKeys) {
         this.redistributePair(left, parent, index - 1);
+        top = parent;
         node = null;
       } else if (right !== null) {
         this.splitTwoToThree(node, parent, index);
+        top = parent;
         node = parent;
       } else if (left !== null) {
         this.splitTwoToThree(left, parent, index - 1);
+        top = parent;
         node = parent;
       } else {
         node = this.splitNode(node);
       }
     }
+    if (top !== null) {
+      this.updateCountsUp(top);
+    }
   }
 
   /**
-   * O(1): rebalances two siblings and the separator between them without changing the number of
-   * parent keys. Used when one sibling overflows and the other still has room.
+   * O(order): rebalances two siblings and the separator between them without changing the number
+   * of parent keys. Used when one sibling overflows and the other still has room.
    */
   private redistributePair(
     left: BStarNode<K, V>,
@@ -764,11 +790,11 @@ export class BStarTree<K, V = K>
     }
     refreshCount(left);
     refreshCount(right);
-    this.updateCountsUp(parent);
+    refreshCount(parent);
   }
 
   /**
-   * O(1): splits two full siblings and the separator between them into three nodes. The parent
+   * O(order): splits two full siblings and the separator between them into three nodes. The parent
    * gains one separator, so the caller continues repairing the parent when it overflows.
    */
   private splitTwoToThree(
@@ -850,10 +876,13 @@ export class BStarTree<K, V = K>
     );
     left.parent = null;
     right.parent = null;
-    this.updateCountsUp(parent);
+    refreshCount(parent);
   }
 
-  /** O(log n) worst case: splits an overflowing node and promotes its median entry. */
+  /**
+   * O(order): splits an overflowing node and promotes its median entry. The array rewrites and the
+   * parent insertion are linear in the node's occupancy.
+   */
   private splitNode(node: BStarNode<K, V>): BStarNode<K, V> {
     if (node.parent === null) {
       const root = new BStarNode<K, V>(null);
@@ -1048,8 +1077,10 @@ export class BStarTree<K, V = K>
   /** O(log n): minimum entry of a non-empty subtree. */
   private minimumEntry(node: BStarNode<K, V>): NodeAt<K, V> {
     let current = node;
+    this.recordPageRead();
     while (!current.isLeaf) {
       current = current.children[0] as BStarNode<K, V>;
+      this.recordPageRead();
     }
     return { node: current, index: 0 };
   }
@@ -1057,10 +1088,12 @@ export class BStarTree<K, V = K>
   /** O(log n): maximum entry of a non-empty subtree. */
   private maximumEntry(node: BStarNode<K, V>): NodeAt<K, V> {
     let current = node;
+    this.recordPageRead();
     while (!current.isLeaf) {
       current = current.children[
         current.children.length - 1
       ] as BStarNode<K, V>;
+      this.recordPageRead();
     }
     return { node: current, index: current.keys.length - 1 };
   }
@@ -1079,6 +1112,7 @@ export class BStarTree<K, V = K>
     hiInclusive: boolean,
     out: Array<[K, V]>,
   ): void {
+    this.recordPageRead();
     if (node.isLeaf) {
       for (let index = 0; index < node.keys.length; index++) {
         const key = node.keys[index] as K;
@@ -1154,6 +1188,7 @@ export class BStarTree<K, V = K>
     node: BStarNode<K, V>,
     out: Array<[K, V]>,
   ): void {
+    this.recordPageRead();
     if (node.isLeaf) {
       for (let index = 0; index < node.keys.length; index++) {
         out.push([node.keys[index] as K, node.values[index] as V]);
@@ -1169,7 +1204,7 @@ export class BStarTree<K, V = K>
   }
 
   /**
-   * O(n): builds a valid B-tree directly from ordered entries. The height is the smallest one
+   * O(n): builds a valid B*-tree directly from ordered entries. The height is the smallest one
    * whose capacity covers the input; each recursive node chooses a feasible number of separator
    * entries and distributes the remaining entries across children so every subtree stays inside
    * its occupancy window.
@@ -1240,7 +1275,7 @@ export class BStarTree<K, V = K>
       }
     }
     if (keyCount < 0) {
-      throw new RangeError("cannot partition entries into a B-tree");
+      throw new RangeError("cannot partition entries into a B*-tree");
     }
 
     const childCount = keyCount + 1;

@@ -4,9 +4,11 @@
 
 ## Scope
 
-Self-adjusting binary search trees. Every access splays the accessed node to the
-root using single rotations and zig-zig/zig-zag double rotations. All operations
-are `O(log n)` amortized and can be `O(n)` for a single operation.
+Self-adjusting binary search trees. The mutating searches (`get`, `has`, `set`,
+`delete`, `min`, `max`, `predecessor`, and `successor`) splay the accessed node
+to the root using single rotations and zig-zig/zig-zag double rotations. Those
+operations are `O(log n)` amortized and can be `O(n)` for a single operation;
+`at`/`indexOf` are pure rank queries and iteration does not splay.
 
 Current implementations: `SplayTree` (bottom-up, parent pointers),
 `BottomUpSplayTree` (alias), and `TopDownSplayTree` (no parent pointers). Both
@@ -36,7 +38,7 @@ Shared members come from [`Container`](./00-common-contract.md#container);
 - Every `get`, `has`, `set`, `delete`, `splay`, `min`, `max`,
   `predecessor`, and `successor` splays the accessed or last accessed node to
   the root. `at` and `indexOf` are pure order-statistic queries and do not
-  splay.
+  splay; `range` splays only its lower-bound search path.
 - `splay(key)` moves the node with that key (or the last node on the search
   path) to the root; it is exposed for teaching and benchmarking.
 - `join` requires all keys in the receiver to be smaller than all keys in

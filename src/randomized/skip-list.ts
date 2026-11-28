@@ -1,6 +1,7 @@
 import {
   assertDefined,
   assertInteger,
+  assertSortedEntries,
   ContainerBase,
   resolveComparator,
   resolveRandomSource,
@@ -42,9 +43,9 @@ class SkipNode<K, V> {
  * delete are O(log n) expected and O(n) worst case. The span stored on every forward pointer keeps
  * `at` and `indexOf` at O(log n) expected.
  *
- * Insertion/update and deletion consume the constructor's `rng`; the same seed and operation
- * sequence produce the same levels and therefore the same internal shape. Levels and spans are not
- * serialized.
+ * Inserting a new key consumes the constructor's `rng` to choose its level; replacing an existing
+ * value, searching, and deletion do not. The same seed and operation sequence therefore produce
+ * the same levels and internal shape. Levels and spans are not serialized.
  *
  * `validate()` checks key order on every level, level membership, every span against bottom-level
  * ranks, the tail pointer, and the node count. It does not require any balance beyond structural
@@ -60,7 +61,10 @@ export class SkipList<K, V = K>
   private _tail: SkipNode<K, V> | null = null;
   private _level = 0;
 
-  /** O(1); `compare` defaults to natural order and `rng` defaults to a CSPRNG seed. */
+  /**
+   * O(1); `compare` defaults to natural order and `rng` defaults to a platform CSPRNG seed (with a
+   * time/math fallback when no CSPRNG is available).
+   */
   constructor(compare?: Comparator<K>, options?: RandomOptions) {
     super();
     this.compare = resolveComparator(compare);
@@ -408,7 +412,10 @@ export class SkipList<K, V = K>
     return serializeRandomizedEntries("SkipList", this.toArray());
   }
 
-  /** O(n log n) expected: rebuilds by inserting the sorted entries with fresh levels. */
+  /**
+   * O(n log n) expected: validates the sorted entries, then rebuilds by inserting them with fresh
+   * levels. Unsorted keys or comparator-equal duplicates throw TypeError.
+   */
   static deserialize<K, V>(
     json: unknown,
     compare?: Comparator<K>,
@@ -416,6 +423,7 @@ export class SkipList<K, V = K>
   ): SkipList<K, V> {
     const entries = readRandomizedEntries<K, V>(json, "SkipList");
     const list = new SkipList<K, V>(compare, options);
+    assertSortedEntries(entries, list.compare);
     for (const [key, value] of entries) {
       list.set(key, value);
     }

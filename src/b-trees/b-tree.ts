@@ -1,9 +1,9 @@
 import {
   assertDefined,
   assertInteger,
-  ContainerBase,
   resolveComparator,
 } from "../core/index.ts";
+import { BTreeBase } from "./base.ts";
 import type { Comparator, RangeOptions } from "../core/index.ts";
 import { readBTreeEntries, serializeBTreeEntries } from "./serialization.ts";
 import type {
@@ -85,11 +85,11 @@ function requireEntry<K, V>(key: K, value: V): void {
  *
  * Insertions split overflowing nodes on the way back to the root; deletions replace an internal
  * entry with its predecessor and then repair underflow with sibling borrows or merges. Cached
- * subtree counts make `at`, `indexOf`, and the destructive `bulkLoad` partition linear or
- * logarithmic as documented.
+ * subtree counts keep `at` and `indexOf` logarithmic; `bulkLoad` builds directly from sorted
+ * entries.
  */
 export class BTree<K, V = K>
-  extends ContainerBase<[K, V]>
+  extends BTreeBase<K, V>
   implements BTreeContract<K, V>
 {
   readonly compare: Comparator<K>;
@@ -138,12 +138,14 @@ export class BTree<K, V = K>
       this._root = root;
       this._size = 1;
       this._height = 0;
+      this.recordPageWrite();
       this.touch();
       return this;
     }
     const location = this.locate(key) as EntryLocation<K, V>;
     if (location.found) {
       location.node.values[location.index] = value;
+      this.recordPageWrite();
       this.touch();
       return this;
     }
@@ -156,6 +158,7 @@ export class BTree<K, V = K>
       node = this.splitNode(node);
     }
     this.updateCountsUp(leaf);
+    this.recordPageWrite(Math.max(1, this._height + 1));
     this.touch();
     return this;
   }
@@ -201,6 +204,7 @@ export class BTree<K, V = K>
     node.values.splice(index, 1);
     this._size--;
     this.repairAfterDelete(node);
+    this.recordPageWrite(Math.max(1, this._height + 1));
     this.touch();
     return true;
   }
@@ -211,8 +215,10 @@ export class BTree<K, V = K>
       return undefined;
     }
     let node = this._root;
+    this.recordPageRead();
     while (!node.isLeaf) {
       node = node.children[0] as BTreeNode<K, V>;
+      this.recordPageRead();
     }
     return [node.keys[0] as K, node.values[0] as V];
   }
@@ -223,8 +229,10 @@ export class BTree<K, V = K>
       return undefined;
     }
     let node = this._root;
+    this.recordPageRead();
     while (!node.isLeaf) {
       node = node.children[node.children.length - 1] as BTreeNode<K, V>;
+      this.recordPageRead();
     }
     const index = node.keys.length - 1;
     return [node.keys[index] as K, node.values[index] as V];
@@ -303,6 +311,7 @@ export class BTree<K, V = K>
     let node = this._root;
     let remaining = index;
     for (;;) {
+      this.recordPageRead();
       let descended = false;
       for (let keyIndex = 0; keyIndex < node.keys.length; keyIndex++) {
         if (!node.isLeaf) {
@@ -338,6 +347,7 @@ export class BTree<K, V = K>
     let node = this._root;
     let rank = 0;
     for (;;) {
+      this.recordPageRead();
       let keyIndex = 0;
       while (keyIndex < node.keys.length) {
         const comparison = this.compare(
@@ -443,6 +453,9 @@ export class BTree<K, V = K>
 
   /** O(1): drops every entry. */
   override clear(): void {
+    if (this._root !== null) {
+      this.recordPageWrite();
+    }
     this._root = null;
     this._size = 0;
     this._height = -1;
@@ -476,6 +489,7 @@ export class BTree<K, V = K>
       prepared.push([key, value]);
     }
     this.buildFromSorted(prepared);
+    this.recordPageWrite(this.countPageNodes(this._root));
     this.touch();
   }
 
@@ -632,6 +646,7 @@ export class BTree<K, V = K>
     }
     let node = this._root;
     for (;;) {
+      this.recordPageRead();
       let index = 0;
       while (index < node.keys.length) {
         const comparison = this.compare(node.keys[index] as K, key);
@@ -658,6 +673,7 @@ export class BTree<K, V = K>
     let node = this._root as BTreeNode<K, V>;
     const path: PathStep<K, V>[] = [];
     for (;;) {
+      this.recordPageRead();
       let index = 0;
       while (index < node.keys.length) {
         const comparison = this.compare(node.keys[index] as K, key);
@@ -682,7 +698,10 @@ export class BTree<K, V = K>
     }
   }
 
-  /** O(log n) worst case: splits an overflowing node and promotes its median entry. */
+  /**
+   * O(order) worst case: splits an overflowing node and promotes its median entry. The array
+   * rewrites and the parent insertion are linear in the node's occupancy.
+   */
   private splitNode(node: BTreeNode<K, V>): BTreeNode<K, V> {
     if (node.parent === null) {
       const root = new BTreeNode<K, V>(null);
@@ -877,8 +896,10 @@ export class BTree<K, V = K>
   /** O(log n): minimum entry of a non-empty subtree. */
   private minimumEntry(node: BTreeNode<K, V>): NodeAt<K, V> {
     let current = node;
+    this.recordPageRead();
     while (!current.isLeaf) {
       current = current.children[0] as BTreeNode<K, V>;
+      this.recordPageRead();
     }
     return { node: current, index: 0 };
   }
@@ -886,10 +907,12 @@ export class BTree<K, V = K>
   /** O(log n): maximum entry of a non-empty subtree. */
   private maximumEntry(node: BTreeNode<K, V>): NodeAt<K, V> {
     let current = node;
+    this.recordPageRead();
     while (!current.isLeaf) {
       current = current.children[
         current.children.length - 1
       ] as BTreeNode<K, V>;
+      this.recordPageRead();
     }
     return { node: current, index: current.keys.length - 1 };
   }
@@ -908,6 +931,7 @@ export class BTree<K, V = K>
     hiInclusive: boolean,
     out: Array<[K, V]>,
   ): void {
+    this.recordPageRead();
     if (node.isLeaf) {
       for (let index = 0; index < node.keys.length; index++) {
         const key = node.keys[index] as K;
@@ -983,6 +1007,7 @@ export class BTree<K, V = K>
     node: BTreeNode<K, V>,
     out: Array<[K, V]>,
   ): void {
+    this.recordPageRead();
     if (node.isLeaf) {
       for (let index = 0; index < node.keys.length; index++) {
         out.push([node.keys[index] as K, node.values[index] as V]);

@@ -29,9 +29,10 @@ new SkipList<string, number>(undefined, { rng: 42 });
 ```
 
 `rng` accepts a `RandomSource` with `next()`, an integer seed, or is omitted. An
-omitted value is seeded from the platform CSPRNG (through `SeededRandom`) and
-the chosen seed is recorded, so a failing run can be replayed. The same seed and
-operation sequence produce the same structure, iteration order, and height.
+omitted value is seeded from the platform CSPRNG (with a time/math fallback when
+no CSPRNG is available) through `SeededRandom`, and the chosen seed is recorded,
+so a failing run can be replayed. The same seed and operation sequence produce
+the same structure, iteration order, and height.
 
 ## Complexity
 

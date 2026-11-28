@@ -66,9 +66,9 @@ export abstract class HeapBase<T> extends ContainerBase<T> implements Heap<T> {
   }
 
   /**
-   * O(n): copies the elements one by one in iteration order, then clears and re-pushes them. Meldable
-   * implementations push in O(1) each, so their effective cost is O(n); array heaps override this
-   * with Floyd's bottom-up construction.
+   * O(n) when the subclass's `push` is O(1); otherwise O(n) times the per-push cost. Copies the
+   * elements one by one in iteration order, then clears and re-pushes them. Array heaps override
+   * this with Floyd's bottom-up construction, and other heaps override it when they can do better.
    */
   build(values: Iterable<T>): void {
     this.assertLive();

@@ -1,6 +1,7 @@
 import {
   assertDefined,
   assertInteger,
+  assertSortedEntries,
   ContainerBase,
   ConsumedError,
   resolveComparator,
@@ -617,13 +618,17 @@ export class AVLTree<K, V = K>
     return serializeAvlEntries("AVLTree", this.toArray());
   }
 
-  /** O(n log n): parses the entry list and inserts it median-first, producing a balanced tree. */
+  /**
+   * O(n log n): parses and validates the sorted entry list, then inserts it median-first, producing
+   * a balanced tree. Unsorted keys or comparator-equal duplicates throw TypeError.
+   */
   static deserialize<K, V>(
     json: unknown,
     compare?: Comparator<K>,
   ): AVLTree<K, V> {
     const entries = readAvlEntries<K, V>(json, "AVLTree");
     const tree = new AVLTree<K, V>(compare);
+    assertSortedEntries(entries, tree.compare);
     insertBalanced(tree, entries);
     return tree;
   }

@@ -7,7 +7,8 @@ import {
 
 /**
  * O(n): validates that every entry has a defined key and value, then JSON-encodes the in-order
- * entry list with the shared `{ type, version, entries }` shape.
+ * entry list with the shared `{ type, version, entries }` shape. Shared by the AVL, red-black, and
+ * weight-balanced trees.
  */
 export function serializeAvlEntries(
   type: string,
@@ -22,8 +23,8 @@ export function serializeAvlEntries(
 }
 
 /**
- * O(size of json): parses and validates an AVL payload. The entry array is copied, and each entry
- * must be a two-element `[key, value]` pair with neither side undefined.
+ * O(size of json): parses and validates a balanced-tree payload. The entry array is copied, and
+ * each entry must be a two-element `[key, value]` pair with neither side undefined.
  */
 export function readAvlEntries<K, V>(
   json: unknown,

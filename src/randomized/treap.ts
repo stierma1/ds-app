@@ -1,3 +1,4 @@
+import { assertSortedEntries } from "../core/index.ts";
 import type { Comparator } from "../core/index.ts";
 import { readRandomizedEntries } from "./serialization.ts";
 import { RandomizedTreeBase, updateTreeNode } from "./tree-base.ts";
@@ -26,7 +27,7 @@ class TreapNode<K, V> {
  * Treap: a randomized binary search tree that stores a random priority per node and maintains
  * min-heap order on those priorities alongside BST order on keys.
  *
- * Push, get, and delete are O(log n) expected and O(n) worst case over the random priorities. The
+ * Set, get, and delete are O(log n) expected and O(n) worst case over the random priorities. The
  * priority stream is the constructor's `rng`, so the same seed and operation sequence reproduce the
  * same shape. Priorities are internal and are not serialized.
  *
@@ -38,12 +39,18 @@ export class Treap<K, V = K> extends RandomizedTreeBase<
   V,
   TreapNode<K, V>
 > {
-  /** O(1); `compare` defaults to natural order and `rng` defaults to a CSPRNG seed. */
+  /**
+   * O(1); `compare` defaults to natural order and `rng` defaults to a platform CSPRNG seed (with a
+   * time/math fallback when no CSPRNG is available).
+   */
   constructor(compare?: Comparator<K>, options?: RandomOptions) {
     super(compare, options);
   }
 
-  /** O(n log n) expected: rebuilds by inserting the sorted entries; priorities are fresh. */
+  /**
+   * O(n log n) expected: validates the sorted entries, then rebuilds by inserting them; priorities
+   * are fresh. Unsorted keys or comparator-equal duplicates throw TypeError.
+   */
   static deserialize<K, V>(
     json: unknown,
     compare?: Comparator<K>,
@@ -51,6 +58,7 @@ export class Treap<K, V = K> extends RandomizedTreeBase<
   ): Treap<K, V> {
     const entries = readRandomizedEntries<K, V>(json, "Treap");
     const tree = new Treap<K, V>(compare, options);
+    assertSortedEntries(entries, tree.compare);
     for (const [key, value] of entries) {
       tree.set(key, value);
     }

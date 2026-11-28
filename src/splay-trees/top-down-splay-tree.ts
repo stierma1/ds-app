@@ -1,6 +1,7 @@
 import {
   assertDefined,
   assertInteger,
+  assertSortedEntries,
   ContainerBase,
   ConsumedError,
   resolveComparator,
@@ -40,8 +41,9 @@ function updateNode<K, V>(node: SplayNode<K, V>): void {
  * around the accessed node. No parent pointers are stored, so each node carries less state than the
  * bottom-up variant.
  *
- * Like `SplayTree`, every access splays the accessed node — or the last node on the search path —
- * to the root; a single operation can be O(n) worst case and a sequence is O(log n) amortized.
+ * Like `SplayTree`, the listed operations splay the accessed node — or the last node on the search
+ * path — to the root; a single operation can be O(n) worst case and a sequence of `m` operations
+ * is O(m log n) amortized. `at` and `indexOf` do not splay, and iteration never splays.
  * `join` consumes both inputs and `split` consumes its receiver.
  */
 export class TopDownSplayTree<K, V = K>
@@ -211,13 +213,18 @@ export class TopDownSplayTree<K, V = K>
     return [root.key, root.value];
   }
 
-  /** O(log n) amortized: largest entry strictly less than `key`; splays the result when found. */
+  /**
+   * O(log n) amortized: largest entry strictly less than `key`. Splays the last node on the search
+   * path — which is the result when one exists — even when there is no predecessor.
+   */
   predecessor(key: K): [K, V] | undefined {
     this.assertLive();
     assertDefined(key, "key");
     let node = this._root;
+    let last: SplayNode<K, V> | null = null;
     let best: SplayNode<K, V> | null = null;
     while (node !== null) {
+      last = node;
       if (this.compare(node.key, key) < 0) {
         best = node;
         node = node.right;
@@ -225,21 +232,26 @@ export class TopDownSplayTree<K, V = K>
         node = node.left;
       }
     }
-    if (best === null) {
+    if (last === null) {
       return undefined;
     }
-    const root = this.splayInternal(best.key) as SplayNode<K, V>;
+    this.splayInternal(last.key);
     this.touch();
-    return [root.key, root.value];
+    return best === null ? undefined : [best.key, best.value];
   }
 
-  /** O(log n) amortized: smallest entry strictly greater than `key`; splays the result when found. */
+  /**
+   * O(log n) amortized: smallest entry strictly greater than `key`. Splays the last node on the
+   * search path — which is the result when one exists — even when there is no successor.
+   */
   successor(key: K): [K, V] | undefined {
     this.assertLive();
     assertDefined(key, "key");
     let node = this._root;
+    let last: SplayNode<K, V> | null = null;
     let best: SplayNode<K, V> | null = null;
     while (node !== null) {
+      last = node;
       if (this.compare(node.key, key) > 0) {
         best = node;
         node = node.left;
@@ -247,12 +259,12 @@ export class TopDownSplayTree<K, V = K>
         node = node.right;
       }
     }
-    if (best === null) {
+    if (last === null) {
       return undefined;
     }
-    const root = this.splayInternal(best.key) as SplayNode<K, V>;
+    this.splayInternal(last.key);
     this.touch();
-    return [root.key, root.value];
+    return best === null ? undefined : [best.key, best.value];
   }
 
   /**
@@ -306,8 +318,9 @@ export class TopDownSplayTree<K, V = K>
   }
 
   /**
-   * O(log n + k) amortized: descends to the lower bound, then takes k in-order steps and
-   * materializes the entries before returning the snapshot iterator.
+   * O(log n + k) amortized: splays the lower-bound search path, then takes k in-order steps and
+   * materializes the entries before returning the snapshot iterator. The returned iterator does not
+   * invalidate itself.
    */
   range(lo?: K, hi?: K, options?: RangeOptions<K>): IterableIterator<[K, V]> {
     this.assertLive();
@@ -322,6 +335,10 @@ export class TopDownSplayTree<K, V = K>
     const entries: Array<[K, V]> = [];
     if (lo !== undefined && hi !== undefined && this.compare(lo, hi) > 0) {
       return this.snapshotIterator(entries);
+    }
+    if (lo !== undefined && this._root !== null) {
+      this.splayInternal(lo);
+      this.touch();
     }
 
     const stack: Array<SplayNode<K, V>> = [];
@@ -425,15 +442,20 @@ export class TopDownSplayTree<K, V = K>
     return serializeSplayEntries("TopDownSplayTree", this.toArray());
   }
 
-  /** O(n log n): parses the entry list and inserts it median-first. */
+  /**
+   * O(n): validates the sorted entry list and rebuilds a balanced tree directly, so deserialization
+   * does not spend its build order on splays. Unsorted keys or comparator-equal duplicates throw
+   * TypeError.
+   */
   static deserialize<K, V>(
     json: unknown,
     compare?: Comparator<K>,
   ): TopDownSplayTree<K, V> {
     const entries = readSplayEntries<K, V>(json, "TopDownSplayTree");
-    const tree = new TopDownSplayTree<K, V>(compare);
-    insertBalanced(tree, entries);
-    return tree;
+    const compareFn = resolveComparator(compare);
+    assertSortedEntries(entries, compareFn);
+    const root = buildSplayNode(entries, 0, entries.length - 1);
+    return TopDownSplayTree.fromParts(root, entries.length, compareFn);
   }
 
   /**
@@ -449,28 +471,24 @@ export class TopDownSplayTree<K, V = K>
     if (other === this) {
       throw new TypeError("cannot join a tree with itself");
     }
-    if (this._root !== null && other._root !== null) {
+    const total = this._size + other._size;
+    let root: SplayNode<K, V> | null;
+    if (this._root === null) {
+      root = other._root;
+    } else if (other._root === null) {
+      root = this._root;
+    } else {
       const leftMax = this.rightmost(this._root);
-      const rightMin = this.leftmost(other._root);
+      const rightMin = other.leftmost(other._root);
       if (this.compare(leftMax.key, rightMin.key) >= 0) {
         throw new TypeError(
           "join requires every key in the receiver to be smaller than every key in other",
         );
       }
-    }
-
-    const leftRoot = this._root;
-    const rightRoot = other._root;
-    const total = this._size + other._size;
-    let root: SplayNode<K, V> | null;
-    if (leftRoot === null) {
-      root = rightRoot;
-    } else if (rightRoot === null) {
-      root = leftRoot;
-    } else {
-      this.splayInternal(this.rightmost(leftRoot).key);
+      this.splayInternal(leftMax.key);
+      other.splayInternal(rightMin.key);
       root = this._root as SplayNode<K, V>;
-      root.right = rightRoot;
+      root.right = other._root;
       updateNode(root);
     }
     this.markConsumed();
@@ -693,26 +711,22 @@ export class TopDownSplayTree<K, V = K>
 }
 
 /**
- * O(n log n): inserts sorted entries median-first through the normal `set` path. The explicit
- * range stack avoids recursion.
+ * O(n): builds a height-balanced tree from a sorted entry slice. Recursion depth is O(log n), so a
+ * large entry list cannot overflow the call stack.
  */
-function insertBalanced<K, V>(
-  tree: TopDownSplayTree<K, V>,
+function buildSplayNode<K, V>(
   entries: ReadonlyArray<readonly [K, V]>,
-): void {
-  const ranges: Array<[number, number]> = [];
-  if (entries.length > 0) {
-    ranges.push([0, entries.length - 1]);
+  low: number,
+  high: number,
+): SplayNode<K, V> | null {
+  if (low > high) {
+    return null;
   }
-  while (ranges.length > 0) {
-    const [low, high] = ranges.pop() as [number, number];
-    if (low > high) {
-      continue;
-    }
-    const middle = (low + high) >>> 1;
-    const entry = entries[middle] as readonly [K, V];
-    tree.set(entry[0], entry[1]);
-    ranges.push([middle + 1, high]);
-    ranges.push([low, middle - 1]);
-  }
+  const middle = (low + high) >>> 1;
+  const entry = entries[middle] as readonly [K, V];
+  const node = new SplayNode<K, V>(entry[0], entry[1]);
+  node.left = buildSplayNode(entries, low, middle - 1);
+  node.right = buildSplayNode(entries, middle + 1, high);
+  updateNode(node);
+  return node;
 }

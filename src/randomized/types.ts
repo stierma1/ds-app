@@ -26,8 +26,9 @@ export interface RandomizedMeldableHeap<T> extends MeldablePriorityQueue<T> {
 
 /**
  * Constructor options shared by every randomized structure. `rng` accepts a `RandomSource`, an
- * integer seed, or is omitted: an omitted value is seeded from the platform CSPRNG and is recorded
- * on the resulting `SeededRandom`.
+ * integer seed, or is omitted: an omitted value is seeded from the platform CSPRNG, or from a
+ * time/math fallback when no CSPRNG is available, and the chosen seed is recorded on the resulting
+ * `SeededRandom`.
  */
 export interface RandomOptions {
   rng?: RandomSource | number;

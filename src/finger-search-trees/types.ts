@@ -36,7 +36,8 @@ export interface FingerSearchMap<K, V = K> extends OrderedMap<K, V> {
 
 /**
  * Construction options for the randomized implementation. `rng` accepts a random source, an
- * integer seed, or is omitted, in which case the core CSPRNG supplies a seed.
+ * integer seed, or is omitted, in which case the core random source supplies a seed (the platform
+ * CSPRNG when available, otherwise a time/math fallback).
  */
 export interface FingerTreeOptions {
   rng?: RandomSource | number;

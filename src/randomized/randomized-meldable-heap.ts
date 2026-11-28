@@ -41,7 +41,10 @@ export class RandomizedMeldableHeap<T>
   readonly rng: RandomSource;
   private _root: RandomizedHeapNode<T> | null = null;
 
-  /** O(1); `compare` defaults to natural order and `rng` defaults to a CSPRNG seed. */
+  /**
+   * O(1); `compare` defaults to natural order and `rng` defaults to a platform CSPRNG seed (with a
+   * time/math fallback when no CSPRNG is available).
+   */
   constructor(compare?: Comparator<T>, options?: RandomOptions) {
     super(compare);
     this.rng = resolveRandomSource(options?.rng);
@@ -104,7 +107,8 @@ export class RandomizedMeldableHeap<T>
 
   /**
    * O(log n) expected: destructive meld. `other` must be a RandomizedMeldableHeap with the same
-   * comparator; it is consumed and every later operation on it throws ConsumedError. Any other heap
+   * comparator; it is consumed and every later operation on it throws ConsumedError. Merging with
+   * itself or with a heap that uses a different comparator throws TypeError; any other heap
    * implementation throws UnsupportedError before either heap is changed.
    */
   override merge(other: Heap<T>): RandomizedMeldableHeap<T> {

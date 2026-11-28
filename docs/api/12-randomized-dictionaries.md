@@ -41,7 +41,8 @@ members come from
 ### Semantics
 
 - `rng` accepts a `RandomSource`, a numeric seed, or is omitted (a seed is
-  generated from the platform CSPRNG and recorded for debugging).
+  generated from the platform CSPRNG, or a time/math fallback when no CSPRNG is
+  available, and recorded for debugging).
 - The same seed and operation sequence produce the same structure and the same
   iteration order.
 - Treap priorities and skip-list levels are internal; they are not exposed as

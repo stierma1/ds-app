@@ -17,10 +17,10 @@ its order-4 special case.
 - `BTree`, `BPlusTree`, and `BStarTree` accept any integer `order` of at least
   3 and default to 4; `TwoThreeFourTree` always uses order 4 and rejects any
   other explicit value with `RangeError`. `minFill` is `ceil(order / 2)` for
-  `BTree` and `BPlusTree` and `ceil(2 * order / 3)` for `BStarTree`.
-  `TwoThreeFourTree` reports 2. `height` is the number of edges from the root to
-  a leaf (`-1` when empty). The constructor accepts either a comparator or
-  `BTreeOptions`.
+  `BTree` and `BPlusTree`; `BStarTree` reports the nominal two-thirds target
+  `ceil(2 * order / 3)` but enforces `ceil(order / 2)`. `TwoThreeFourTree`
+  reports 2. `height` is the number of edges from the root to a leaf (`-1` when
+  empty). The constructor accepts either a comparator or `BTreeOptions`.
 - `BPlusTree` stores separator keys in internal nodes and all entries in
   linked leaves. `range` performs one root descent and then follows the leaf
   chain, so sequential scans never revisit internal nodes.
@@ -37,6 +37,14 @@ its order-4 special case.
 - `serialize()` / `deserialize(json, compareOrOptions?)` use the stable
   `{ type: "BTree" | "BPlusTree" | "BStarTree" | "TwoThreeFourTree", version: 1, entries }`
   shape.
+- Every variant exposes a Promise API: `PromiseBTree` (alias `AsyncBTree`) and
+  the direct `getAsync/setAsync/deleteAsync/rangeAsync/...` methods on each
+  class. `asPromise()` returns the Promise-only wrapper.
+- Each node is one logical disk page. `pageReads`, `pageWrites`, and
+  `blockTransfers` count simulated block transfers, and
+  `resetPageCounters()` starts a fresh measurement window. `MemoryBlockStore`
+  (aliases `MemoryPageStore`, `DiskPageStore`) models real pages with
+  `readAsync`/`writeAsync` and its own transfer counters.
 
 ## Complexity
 
@@ -46,7 +54,7 @@ its order-4 special case.
 |-----------|------|-------|
 | `get` / `has` | O(log n) | Root descent through up to `order - 1` keys per node. |
 | `set` | O(log n) | B-tree splits at most one node per level on overflow; B*-tree may promote through a two-to-three split. |
-| `delete` | O(log n) | Predecessor substitution, then borrow/merge up the path. |
+| `delete` | O(log n) | B+-tree removes from the leaf; B-tree, B*-tree, and 2-3-4 tree replace an internal entry with its predecessor. Then borrow/merge up the path. |
 | `min` / `max` | O(log n) | Leftmost or rightmost spine. |
 | `predecessor` / `successor` | O(log n) | Works for absent keys. |
 | `at` / `indexOf` | O(log n) | Cached subtree entry counts. |
@@ -54,6 +62,9 @@ its order-4 special case.
 | `bulkLoad` | O(n) | Direct construction from sorted entries. |
 | `height` | O(1) | Cached and updated on root splits/collapses. |
 | Iteration / `toArray` | O(n) | Ascending by key; B+-tree follows the leaf chain. |
+| Point lookup transfers | O(log_B n) | One page read per visited node. |
+| Range transfers | O(log_B n + k/B) | B+-tree reads linked leaf pages sequentially. |
+| Promise API | O(1) microtask | Delegates to the synchronous operation. |
 | Space | O(n) | One parent pointer and one count per node. |
 
 ## Invariants
@@ -73,13 +84,17 @@ its order-4 special case.
 7. In a B+-tree, internal nodes hold no values; every entry lives in a leaf,
    and the leaves form a doubly linked list in ascending key order. An internal
    separator is at most the smallest key of its right subtree and greater than
-   every key of its left subtree.
+   every key of its left subtree; a delete may leave it below the current
+   minimum.
 8. In a B*-tree, an overflowing node is first rebalanced with a sibling that
    has room. When the sibling is full, the pair and the parent separator become
    three nodes, with two separators promoted into the parent. Cached counts are
    refreshed through the parent on every redistribution.
 9. `bulkLoad` produces the same ordered content as repeated `set` over the same
    deduplicated keys.
+10. Simulated page counters are observational only: `validate()` and the
+    Promise API do not change the stored entries, and `resetPageCounters()`
+    never changes the tree.
 
 ## Example
 
@@ -151,3 +166,48 @@ tree.bulkLoad([[10, 100], [20, 200]]);
 tree.size;            // 2
 tree.height;          // 0
 ```
+
+
+## Disk-page simulation and Promise API
+
+```js
+import {
+  BPlusTree,
+  MemoryBlockStore,
+  PromiseBTree,
+} from 'ds-app/b-trees';
+
+const tree = new BPlusTree({ order: 16 });
+for (let key = 0; key < 10_000; key++) {
+  tree.set(key, key * 2);
+}
+
+tree.resetPageCounters();
+tree.get(5000);
+tree.pageReads;        // logical pages visited by one lookup
+tree.pageWrites;       // pages rewritten by the lookup (0)
+tree.blockTransfers;   // reads + writes
+
+const asyncTree = new PromiseBTree(tree);
+await asyncTree.set(10_001, 20_002);
+await asyncTree.range(100, 105);   // [[100, 200], ...]
+
+const store = new MemoryBlockStore({ blockSize: 4096 });
+const page = store.allocate();
+await store.writeAsync(page, new ArrayBuffer(4096));
+await store.readAsync(page);
+store.blockTransfers;  // 2
+```
+
+## Tests and benchmarks
+
+- `tests/unit/ordered-map-conformance.ts` is the shared ordered-map suite;
+  `tests/unit/phase4-conformance.test.ts` runs it against every Phase 4 search
+  tree, including all four B-tree variants.
+- `tests/unit/phase4-validate.test.ts` checks that `validate()` accepts intact
+  trees without mutating them and detects deliberate node, count, parent,
+  height, size, and B+-tree leaf-link corruption.
+- `tests/unit/b-trees-disk.test.ts` covers transfer counts, the Promise API,
+  page-store accounting, and the effect of order on lookup traffic.
+- `npm run benchmark:phase4-b-trees` reports time, comparisons, heights, and
+  simulated page reads/writes for point lookups, range scans, and bulk loads.

@@ -2,9 +2,9 @@ import {
   assertDefined,
   assertInteger,
   ConcurrentModificationError,
-  ContainerBase,
   resolveComparator,
 } from "../core/index.ts";
+import { BTreeBase } from "./base.ts";
 import type { Comparator, RangeOptions } from "../core/index.ts";
 import { readBTreeEntries, serializeBTreeEntries } from "./serialization.ts";
 import type {
@@ -34,9 +34,10 @@ interface ValidationFrame<K, V> {
 
 /**
  * A B+-tree node. Internal nodes hold separator keys only; leaves hold the entries and are linked
- * in key order through `next`/`prev`. In an internal node, `keys[index]` is the smallest key of the
- * subtree at `children[index + 1]`, so the leftmost child has no separator before it. `count` caches
- * the number of entries in the subtree and drives select/rank.
+ * in key order through `next`/`prev`. In an internal node, `keys[index]` is a lower bound on the
+ * smallest key of the subtree at `children[index + 1]`: it is that minimum until a delete removes
+ * it, after which the separator may be stale. The leftmost child has no separator before it.
+ * `count` caches the number of entries in the subtree and drives select/rank.
  */
 class BPlusNode<K, V> {
   keys: K[] = [];
@@ -120,13 +121,14 @@ function requireEntry<K, V>(key: K, value: V): void {
  * `minFill` children, and all leaves sit at the same depth.
  *
  * Insertions split an overflowing leaf or internal node on the way back to the root, promoting the
- * first key of the new right node. Deletions remove the entry from its leaf and repair underflow
- * with sibling borrows or merges, which also keep the leaf links intact. Cached subtree counts make
- * `at`, `indexOf`, and `bulkLoad` logarithmic or linear as documented, and range scans follow the
- * leaf chain after one root descent.
+ * first key of the new right leaf or the median separator of an internal split. Deletions remove
+ * the entry from its leaf and repair underflow with sibling borrows or merges, which also keep the
+ * leaf links intact. Cached subtree counts keep `at` and `indexOf` logarithmic; `bulkLoad` builds
+ * the leaves and internal levels directly, and range scans follow the leaf chain after one root
+ * descent.
  */
 export class BPlusTree<K, V = K>
-  extends ContainerBase<[K, V]>
+  extends BTreeBase<K, V>
   implements BTreeContract<K, V>
 {
   readonly compare: Comparator<K>;
@@ -175,12 +177,14 @@ export class BPlusTree<K, V = K>
       this._root = root;
       this._size = 1;
       this._height = 0;
+      this.recordPageWrite();
       this.touch();
       return this;
     }
     const location = this.locate(key);
     if (location.found) {
       location.leaf.values[location.index] = value;
+      this.recordPageWrite();
       this.touch();
       return this;
     }
@@ -196,6 +200,7 @@ export class BPlusTree<K, V = K>
       parent = this.splitInternal(parent);
     }
     this.updateCountsUp(leaf);
+    this.recordPageWrite(Math.max(1, this._height + 1));
     this.touch();
     return this;
   }
@@ -236,6 +241,7 @@ export class BPlusTree<K, V = K>
     leaf.values.splice(location.index, 1);
     this._size--;
     this.repairAfterDelete(leaf);
+    this.recordPageWrite(Math.max(1, this._height + 1));
     this.touch();
     return true;
   }
@@ -246,6 +252,7 @@ export class BPlusTree<K, V = K>
       return undefined;
     }
     const leaf = this.leftmostLeaf();
+    this.recordPageRead(this._height + 1);
     return [leaf.keys[0] as K, leaf.values[0] as V];
   }
 
@@ -255,6 +262,7 @@ export class BPlusTree<K, V = K>
       return undefined;
     }
     const leaf = this.rightmostLeaf();
+    this.recordPageRead(this._height + 1);
     const index = leaf.keys.length - 1;
     return [leaf.keys[index] as K, leaf.values[index] as V];
   }
@@ -273,6 +281,7 @@ export class BPlusTree<K, V = K>
     if (previous === null) {
       return undefined;
     }
+    this.recordPageRead();
     return this.entryAt(previous, previous.keys.length - 1);
   }
 
@@ -294,6 +303,7 @@ export class BPlusTree<K, V = K>
     if (next === null) {
       return undefined;
     }
+    this.recordPageRead();
     return this.entryAt(next, 0);
   }
 
@@ -305,7 +315,9 @@ export class BPlusTree<K, V = K>
     }
     let node = this._root;
     let remaining = index;
+    this.recordPageRead();
     while (!node.isLeaf) {
+      this.recordPageRead();
       let descended = false;
       for (let childIndex = 0; childIndex < node.children.length; childIndex++) {
         const child = node.children[childIndex] as BPlusNode<K, V>;
@@ -331,7 +343,9 @@ export class BPlusTree<K, V = K>
     }
     let node = this._root;
     let rank = 0;
+    this.recordPageRead();
     while (!node.isLeaf) {
+      this.recordPageRead();
       const index = upperBound(node.keys, key, this.compare);
       for (let childIndex = 0; childIndex < index; childIndex++) {
         rank += (node.children[childIndex] as BPlusNode<K, V>).count;
@@ -406,7 +420,9 @@ export class BPlusTree<K, V = K>
       return entries;
     }
     let leaf: BPlusNode<K, V> | null = this.leftmostLeaf();
+    this.recordPageRead(this._height + 1);
     while (leaf !== null) {
+      this.recordPageRead();
       for (let index = 0; index < leaf.keys.length; index++) {
         entries.push([
           leaf.keys[index] as K,
@@ -425,6 +441,9 @@ export class BPlusTree<K, V = K>
 
   /** O(1): drops every entry. */
   override clear(): void {
+    if (this._root !== null) {
+      this.recordPageWrite();
+    }
     this._root = null;
     this._size = 0;
     this._height = -1;
@@ -458,6 +477,7 @@ export class BPlusTree<K, V = K>
       prepared.push([key, value]);
     }
     this.buildFromSorted(prepared);
+    this.recordPageWrite(this.countPageNodes(this._root));
     this.touch();
   }
 
@@ -653,8 +673,10 @@ export class BPlusTree<K, V = K>
   /** O(log n): ordinary root descent to the leaf entry or its insertion slot. */
   private locate(key: K): LeafLocation<K, V> {
     let node = this._root as BPlusNode<K, V>;
+    this.recordPageRead();
     while (!node.isLeaf) {
       const index = upperBound(node.keys, key, this.compare);
+      this.recordPageRead();
       node = node.children[index] as BPlusNode<K, V>;
     }
     const index = lowerBound(node.keys, key, this.compare);
@@ -673,12 +695,15 @@ export class BPlusTree<K, V = K>
       return null;
     }
     if (lo === undefined) {
+      this.recordPageRead(this._height + 1);
       return { node: this.leftmostLeaf(), index: 0 };
     }
     let node = this._root;
+    this.recordPageRead();
     while (!node.isLeaf) {
       const index = upperBound(node.keys, lo, this.compare);
       node = node.children[index] as BPlusNode<K, V>;
+      this.recordPageRead();
     }
     let index = lowerBound(node.keys, lo, this.compare);
     if (
@@ -720,6 +745,8 @@ export class BPlusTree<K, V = K>
             index = 0;
             if (leaf === null) {
               done = true;
+            } else {
+              tree.recordPageRead();
             }
             continue;
           }
@@ -764,7 +791,7 @@ export class BPlusTree<K, V = K>
     return iterator;
   }
 
-  /** O(1): leftmost leaf of a non-empty tree. */
+  /** O(log n): leftmost leaf of a non-empty tree. */
   private leftmostLeaf(): BPlusNode<K, V> {
     let node = this._root as BPlusNode<K, V>;
     while (!node.isLeaf) {
@@ -773,7 +800,7 @@ export class BPlusTree<K, V = K>
     return node;
   }
 
-  /** O(1): rightmost leaf of a non-empty tree. */
+  /** O(log n): rightmost leaf of a non-empty tree. */
   private rightmostLeaf(): BPlusNode<K, V> {
     let node = this._root as BPlusNode<K, V>;
     while (!node.isLeaf) {
@@ -790,8 +817,8 @@ export class BPlusTree<K, V = K>
   }
 
   /**
-   * O(log n) worst case: splits an overflowing leaf, links the new right leaf, and promotes the
-   * first key of the right leaf into the parent.
+   * O(order): splits an overflowing leaf (the array rewrites are linear in the node's occupancy),
+   * links the new right leaf, and promotes the first key of the right leaf into the parent.
    */
   private splitLeaf(leaf: BPlusNode<K, V>): BPlusNode<K, V> {
     const middle = Math.ceil(leaf.keys.length / 2);
@@ -810,8 +837,8 @@ export class BPlusTree<K, V = K>
   }
 
   /**
-   * O(log n) worst case: splits an overflowing internal node, promoting its middle separator. The
-   * promoted key is not stored again below, so both children keep their separator ranges intact.
+   * O(order): splits an overflowing internal node, promoting its middle separator. The promoted
+   * key is not stored again below, so both children keep their separator ranges intact.
    */
   private splitInternal(node: BPlusNode<K, V>): BPlusNode<K, V> {
     const middle = Math.floor(node.keys.length / 2);
@@ -829,8 +856,8 @@ export class BPlusTree<K, V = K>
   }
 
   /**
-   * O(log n) worst case: installs `separator` and `right` next to `left` in the parent, creating a
-   * new root when the split reached the top.
+   * O(order): installs `separator` and `right` next to `left` in the parent with array splices,
+   * creating a new root when the split reached the top.
    */
   private insertSeparator(
     left: BPlusNode<K, V>,

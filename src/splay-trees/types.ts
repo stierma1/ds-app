@@ -5,10 +5,12 @@ import type { Comparator, OrderedMap } from "../core/index.ts";
  * `OrderedMap` surface, a splay tree exposes the raw root (for teaching and inspection), an
  * explicit `splay(key)` operation, and destructive `join`/`split`.
  *
- * Every access splays the accessed node — or the last node on the search path when the key is
- * absent — to the root. `join` requires all keys in the receiver to compare smaller than all keys
- * in `other`; both inputs are consumed. `split(key)` consumes the receiver and returns the trees
- * holding keys `< key` and `>= key`.
+ * `get`, `has`, `set`, `delete`, `splay`, `min`, `max`, `predecessor`, and `successor` splay the
+ * accessed node — or the last node on the search path when the key is absent — to the root.
+ * `at` and `indexOf` are pure rank queries and do not splay; `range` splays only the lower-bound
+ * search path, and iteration never splays. `join` requires all keys in the receiver to compare
+ * smaller than all keys in `other`; both inputs are consumed. `split(key)` consumes the receiver
+ * and returns the trees holding keys `< key` and `>= key`.
  */
 export interface SplayTreeLike<K, V = K> extends OrderedMap<K, V> {
   readonly compare: Comparator<K>;

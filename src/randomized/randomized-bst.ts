@@ -1,3 +1,4 @@
+import { assertSortedEntries } from "../core/index.ts";
 import type { Comparator } from "../core/index.ts";
 import { readRandomizedEntries } from "./serialization.ts";
 import { RandomizedTreeBase, updateTreeNode } from "./tree-base.ts";
@@ -32,12 +33,18 @@ export class RandomizedBST<K, V = K> extends RandomizedTreeBase<
   V,
   RandomizedBSTNode<K, V>
 > {
-  /** O(1); `compare` defaults to natural order and `rng` defaults to a CSPRNG seed. */
+  /**
+   * O(1); `compare` defaults to natural order and `rng` defaults to a platform CSPRNG seed (with a
+   * time/math fallback when no CSPRNG is available).
+   */
   constructor(compare?: Comparator<K>, options?: RandomOptions) {
     super(compare, options);
   }
 
-  /** O(n log n) expected: rebuilds by inserting the sorted entries with fresh random choices. */
+  /**
+   * O(n log n) expected: validates the sorted entries, then rebuilds by inserting them with fresh
+   * random choices. Unsorted keys or comparator-equal duplicates throw TypeError.
+   */
   static deserialize<K, V>(
     json: unknown,
     compare?: Comparator<K>,
@@ -45,6 +52,7 @@ export class RandomizedBST<K, V = K> extends RandomizedTreeBase<
   ): RandomizedBST<K, V> {
     const entries = readRandomizedEntries<K, V>(json, "RandomizedBST");
     const tree = new RandomizedBST<K, V>(compare, options);
+    assertSortedEntries(entries, tree.compare);
     for (const [key, value] of entries) {
       tree.set(key, value);
     }

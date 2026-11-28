@@ -1,6 +1,6 @@
 # Part 14 — B Trees
 
-**Module:** `ds-app/b-trees` · **Source:** `src/b-trees/` · **Status:** in progress
+**Module:** `ds-app/b-trees` · **Source:** `src/b-trees/` · **Status:** done
 
 ## Scope
 
@@ -29,13 +29,29 @@ export interface BTreeOptions<K> {
   compare?: Comparator<K>;
 }
 
-export interface BTree<K, V = K> extends OrderedMap<K, V> {
+export interface BTreePageStats {
+  readonly pageReads: number;
+  readonly pageWrites: number;
+  readonly reads: number;
+  readonly writes: number;
+  readonly blockTransfers: number;
+  resetPageCounters(): void;
+}
+
+export interface BTree<K, V = K> extends OrderedMap<K, V>, BTreePageStats {
   readonly order: number;
   readonly height: number;
   readonly minFill: number;
   bulkLoad(entries: Iterable<[K, V]>): void;
+  asPromise(): PromiseBTree<K, V>;
 }
 ```
+
+`PromiseBTree` (also exported as `AsyncBTree`) exposes the same operations
+with Promise results: `get/set/delete/min/max/predecessor/successor/at/indexOf`,
+`range/keys/values/entries/toArray`, `bulkLoad`, `clear`, `validate`, and
+`serialize`. Every concrete B-tree also exposes `getAsync`, `setAsync`, and the
+other `*Async` methods directly.
 
 Shared members come from [`Container`](./00-common-contract.md#container);
 `set/get/has/delete/min/max/predecessor/successor/range` come from
@@ -46,7 +62,8 @@ Shared members come from [`Container`](./00-common-contract.md#container);
 - `order` is the maximum number of children per internal node; it must be at
   least 3. `TwoThreeFourTree` fixes it to 4 and throws `RangeError` for any
   other explicit value. `minFill` is `ceil(order / 2)` for B-trees and
-  B+-trees, and `ceil(2 · order / 3)` for B*-trees; the 2-3-4 tree reports 2.
+  B+-trees; B*-trees report the nominal two-thirds target `ceil(2 · order / 3)`
+  but enforce `ceil(order / 2)`. The 2-3-4 tree reports 2.
 - Every leaf is at the same depth; `height` is the number of edges from root to
   leaf.
 - In a B+-tree, internal nodes store separator keys only; all entries live in
@@ -56,7 +73,16 @@ Shared members come from [`Container`](./00-common-contract.md#container);
   comparator-equal keys keep the last value, matching repeated `set`.
 - `validate()` checks node occupancy, key order, child-range containment, equal
   leaf depth, parent links, cached subtree counts, leaf links (B+-tree), and
-  size.
+  size. It never mutates the tree, so it can be called repeatedly in tests.
+- Each node is treated as one disk page. The tree counts simulated block
+  transfers: `pageReads` increments once per node visited, `pageWrites` once per
+  page rewritten by `set`, `delete`, `clear`, or `bulkLoad`, and
+  `blockTransfers` is their sum. `resetPageCounters()` starts a fresh
+  measurement window.
+- `MemoryBlockStore` (aliases `MemoryPageStore`, `DiskPageStore`) is a
+  dependency-free page store with configurable `blockSize`, `memorySize`, and
+  asynchronous `readAsync`/`writeAsync` methods for modelling disk latency. It
+  counts `reads`, `writes`, and `blockTransfers` independently of the tree.
 
 ## Implementations and complexity
 
@@ -70,6 +96,9 @@ Shared members come from [`Container`](./00-common-contract.md#container);
 | `range` | O(log n + k) | O(log n + k), O(k) sequential scan | O(log n + k) | O(log n + k) |
 | `bulkLoad` (sorted) | O(n) | O(n) | O(n) | O(n) |
 | `height` | O(1) | O(1) | O(1) | O(1) |
+| Point lookup transfers | O(log_B n) | O(log_B n) | O(log_B n) | O(log_B n) |
+| Range transfers | O(log_B n + k/B) | O(log_B n + k/B) | O(log_B n + k/B) | O(log_B n + k/B) |
+| Promise API overhead | O(1) microtask | O(1) microtask | O(1) microtask | O(1) microtask |
 | Space | O(n) | O(n) | O(n) | O(n) |
 
 Definitions: `n` entries, `k` reported entries. With node capacity `B`, a search
@@ -100,6 +129,10 @@ the full family; every column is implemented.
   the remaining entries across its children, so every subtree lands inside its
   occupancy window. Repeated `set` on sorted input costs `O(n log n)`.
 - `validate()` is O(n) and is intended for tests, not hot paths.
+- Page counters are logical, not wall-clock measurements: one node equals one
+  block. They make the `O(log_B n)` and `O(log_B n + k/B)` bounds observable in
+  tests and in `npm run benchmark:phase4-b-trees`. `MemoryBlockStore` adds real
+  asynchronous page I/O on top of the same model.
 
 ## Example
 
@@ -155,13 +188,39 @@ tree.bulkLoad([[10, 100], [20, 200]]);
 tree.height;              // 0
 ```
 
+```js
+import { BPlusTree, MemoryBlockStore, PromiseBTree } from 'ds-app/b-trees';
+
+const tree = new BPlusTree({ order: 8 });
+const asyncTree = new PromiseBTree(tree);
+await asyncTree.set(1, 'one');
+await asyncTree.set(2, 'two');
+await asyncTree.range(1, 2);  // [[1, 'one'], [2, 'two']]
+
+tree.resetPageCounters();
+await asyncTree.get(2);
+tree.pageReads;               // height + 1 logical page reads
+tree.blockTransfers;          // reads + writes
+
+const store = new MemoryBlockStore({ blockSize: 4096 });
+const page = store.allocate();
+await store.writeAsync(page, new Uint8Array([1, 2, 3]).buffer);
+await store.readAsync(page);
+store.blockTransfers;         // 2
+```
+
 ## Conformance checklist
 
-- All variants pass the ordered-map conformance suite. `BTree` is covered by
-  `tests/unit/b-trees.test.ts`, `BPlusTree` by
-  `tests/unit/b-trees-bplus.test.ts`, `BStarTree` by
-  `tests/unit/b-trees-bstar.test.ts`, and `TwoThreeFourTree` by
-  `tests/unit/b-trees-234.test.ts`.
+- All Phase 4 ordered trees, including the B-tree variants, pass the shared
+  suite in `tests/unit/ordered-map-conformance.ts` through
+  `tests/unit/phase4-conformance.test.ts`; the B-tree-specific files
+  `tests/unit/b-trees.test.ts`, `tests/unit/b-trees-bplus.test.ts`,
+  `tests/unit/b-trees-bstar.test.ts`, and `tests/unit/b-trees-234.test.ts`
+  cover implementation details.
+- `tests/unit/phase4-validate.test.ts` verifies that `validate()` accepts intact
+  trees without mutating them and reports deliberate corruption (underfull or
+  overfull nodes, unordered keys, out-of-range keys, stale counts, bad parent
+  links, wrong size/height, mismatched values, and broken B+-tree leaf links).
 - Occupancy bounds hold after random insert/delete sequences, including
   underflow at the root.
 - B*-tree insertion rebalances with a sibling when possible and still validates
@@ -170,5 +229,8 @@ tree.height;              // 0
 - `bulkLoad` matches repeated `set` and rejects unsorted input.
 - `validate()` detects overfull/underfull nodes, an out-of-range key, a stale
   subtree count, and a broken leaf link.
+- Page-traffic tests in `tests/unit/b-trees-disk.test.ts` assert point reads,
+  range transfers, bulk-load writes, Promise API parity, and that wider orders
+  reduce lookup transfers.
 - Large loads are benchmarked for block-transfer counts as well as time; run
   `npm run benchmark:phase4-b-trees` for the current B-tree comparisons.

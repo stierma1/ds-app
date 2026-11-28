@@ -20,9 +20,9 @@ const MAX_LEAF_KEYS = 3;
 const MAX_CHILDREN = 4;
 
 /**
- * A level-linked (2,4)-tree node. Leaves store the entries; internal nodes store only children
- * and derive their separator keys from the maximum key of each child. Every level is a doubly
- * linked list, which is what makes search from a held finger local.
+ * A level-linked (2,4)-tree node. Leaves store the entries; internal nodes store children plus one
+ * cached separator per child gap (the child's maximum key). Every level is a doubly linked list,
+ * which is what makes search from a held finger local.
  */
 class LevelNode<K, V> {
   keys: K[] = [];
@@ -737,6 +737,9 @@ export class LevelLinkedTree<K, V = K>
       if (node.isLeaf) {
         if (node.values.length !== node.keys.length) {
           return `leaf at depth ${depth} has mismatched values`;
+        }
+        if (node.subtreeCount !== node.keys.length) {
+          return `leaf at depth ${depth} has a stale subtree count`;
         }
         for (let index = 0; index < node.keys.length; index++) {
           if (node.keys[index] === undefined) {

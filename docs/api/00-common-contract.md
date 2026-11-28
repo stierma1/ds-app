@@ -244,7 +244,8 @@ export interface StringIndex extends Container<number> {
    `ConcurrentModificationError`.
 4. **Fail fast on arguments.** Wrong arity, wrong dimension, invalid comparator,
    and out-of-range indices throw `TypeError` or `RangeError`. No silent
-   coercion.
+   coercion. `at(index)` is the exception: it returns `undefined` outside
+   `[0, size)`.
 5. **Invariants.** `validate()` checks the structure's invariants and returns
    the first failure as a human-readable string. It never mutates.
 6. **Determinism.** Randomized structures take an optional seeded PRNG and

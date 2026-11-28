@@ -1,6 +1,7 @@
 import {
   assertDefined,
   assertInteger,
+  assertSortedEntries,
   ContainerBase,
   ConsumedError,
   resolveComparator,
@@ -11,9 +12,9 @@ import { readAvlEntries, serializeAvlEntries } from "./serialization.ts";
 import type { BalancedTree } from "./types.ts";
 
 /**
- * Size ratio that a child subtree may not exceed relative to its sibling. A node is balanced
- * when its left and right sizes are both at most `DELTA` times the other, which is the
- * weight-balanced condition with `alpha = 1 / (DELTA + 1) = 1/4`.
+ * Size ratio bound between sibling subtrees. A node is balanced when neither child subtree is
+ * more than `DELTA` times its sibling; equivalently each child holds at least
+ * `1 / (DELTA + 1) = 1/4` of the parent's entries, the BB[alpha] condition with `alpha = 1/4`.
  */
 const DELTA = 3;
 
@@ -23,7 +24,7 @@ const RATIO = 2;
 /**
  * Weight-balanced node. `size` is the subtree node count and drives both the balance condition
  * and order statistics; `height` is cached in edges (a leaf has height 0) so `height` is O(1).
- * Parent links make in-order neighbor steps and the upward validation walk allocation-free.
+ * Parent links make in-order successor steps allocation-free.
  */
 class WeightBalancedNode<K, V> {
   key: K;
@@ -77,8 +78,9 @@ function makeNode<K, V>(
 
 /**
  * O(1): rebuilds a node whose left subtree may be too large, or whose left child was modified.
- * The fast path returns the node unchanged; otherwise the Data.Map/BB[alpha] single or double
- * rotation is applied and the affected nodes are rebuilt. The caller guarantees `right` is
+ * It always allocates a fresh node for the returned subtree, including on the no-rotation fast
+ * path, so the cached size and height stay consistent. Otherwise the Data.Map/BB[alpha] single or
+ * double rotation is applied and the affected nodes are rebuilt. The caller guarantees `right` is
  * already balanced and the imbalance is bounded by one modification.
  */
 function balanceLeft<K, V>(
@@ -785,13 +787,17 @@ export class WeightBalancedTree<K, V = K>
     return serializeAvlEntries("WeightBalancedTree", this.toArray());
   }
 
-  /** O(n log n): parses the entry list and inserts it median-first, producing a balanced tree. */
+  /**
+   * O(n log n): parses and validates the sorted entry list, then inserts it median-first, producing
+   * a balanced tree. Unsorted keys or comparator-equal duplicates throw TypeError.
+   */
   static deserialize<K, V>(
     json: unknown,
     compare?: Comparator<K>,
   ): WeightBalancedTree<K, V> {
     const entries = readAvlEntries<K, V>(json, "WeightBalancedTree");
     const tree = new WeightBalancedTree<K, V>(compare);
+    assertSortedEntries(entries, tree.compare);
     insertBalanced(tree, entries);
     return tree;
   }
@@ -846,7 +852,8 @@ export class WeightBalancedTree<K, V = K>
 
   /**
    * O(log n): consumes the receiver and returns `[< key, >= key]` as fresh trees that share its
-   * comparator and ownership of the original nodes.
+   * comparator. Untouched subtrees are reused, while nodes on the split path are rebuilt by
+   * `linkNode`, so neither half aliases a live tree.
    */
   split(key: K): [WeightBalancedTree<K, V>, WeightBalancedTree<K, V>] {
     this.assertLive();

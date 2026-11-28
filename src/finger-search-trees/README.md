@@ -1,9 +1,9 @@
 # finger-search-trees — level-linked trees and treaps with fingers
 
 Ordered dictionaries that remember a position. This module ships
-`LevelLinkedTree` (a level-linked (2,4)-tree with leaves linked at every level)
-and `FingerTreap` (a treap with parent pointers, cached subtree extremes, and the
-same finger operations).
+`LevelLinkedTree` (a level-linked (2,4)-tree with a doubly linked list at every
+level) and `FingerTreap` (a treap with parent pointers, cached subtree extremes,
+and the same finger operations).
 
 ## Contract
 

@@ -6,6 +6,7 @@ import {
   TwoThreeFourTree,
 } from "../src/index.ts";
 import type { Comparator } from "../src/core/index.ts";
+import type { BTree as BTreeContract } from "../src/b-trees/types.ts";
 
 interface CountedComparator {
   compare: Comparator<number>;
@@ -309,4 +310,87 @@ console.table(rows);
       "5k scans ms": plusRangeMs.toFixed(1),
     },
   ]);
+}
+
+
+{
+  interface PageVariant {
+    name: string;
+    tree: BTreeContract<number, number>;
+    bulkLoadWrites: number;
+  }
+
+  const pageCount = 20_000;
+  const pageEntries: Array<[number, number]> = Array.from(
+    { length: pageCount },
+    (_, index) => [index, index],
+  );
+  const pageVariants: PageVariant[] = [];
+
+  const buildPageTree = (
+    name: string,
+    tree: BTreeContract<number, number>,
+  ): void => {
+    const start = performance.now();
+    tree.bulkLoad(pageEntries);
+    const elapsed = performance.now() - start;
+    if (tree.validate() !== true) {
+      throw new Error(`${name} failed validation after bulkLoad`);
+    }
+    pageVariants.push({ name, tree, bulkLoadWrites: tree.pageWrites });
+    if (elapsed > 60_000) {
+      throw new Error(`${name} bulk load took ${elapsed.toFixed(1)} ms`);
+    }
+  };
+
+  buildPageTree(
+    "BTree(order 8)",
+    new BTree<number, number>({ order: 8, compare }),
+  );
+  buildPageTree(
+    "BPlusTree(order 8)",
+    new BPlusTree<number, number>({ order: 8, compare }),
+  );
+  buildPageTree(
+    "BStarTree(order 8)",
+    new BStarTree<number, number>({ order: 8, compare }),
+  );
+  buildPageTree(
+    "TwoThreeFourTree",
+    new TwoThreeFourTree<number, number>(compare),
+  );
+
+  const pagetraffic: Array<Record<string, string | number>> = [];
+  for (const variant of pageVariants) {
+    const tree = variant.tree;
+    tree.resetPageCounters();
+    const pointReads = 5_000;
+    for (let index = 0; index < pointReads; index++) {
+      tree.get((index * 7919) % pageCount);
+    }
+    const pointPageReads = tree.pageReads;
+    const pointTransfers = tree.blockTransfers;
+
+    tree.resetPageCounters();
+    const rangeScans = 500;
+    let rangeEntries = 0;
+    for (let scan = 0; scan < rangeScans; scan++) {
+      const start = (scan * 37) % (pageCount - 200);
+      for (const _ of tree.range(start, start + 100)) {
+        rangeEntries++;
+      }
+    }
+    pagetraffic.push({
+      implementation: variant.name,
+      height: tree.height,
+      "bulk load page writes": variant.bulkLoadWrites,
+      "get page reads": (pointPageReads / pointReads).toFixed(2),
+      "get block transfers": (pointTransfers / pointReads).toFixed(2),
+      "range entries": rangeEntries,
+      "range page reads / 101": (tree.pageReads / rangeScans).toFixed(1),
+    });
+  }
+
+  console.log("Simulated disk pages: one node = one block; point reads and range scans");
+  console.table(pagetraffic);
 }

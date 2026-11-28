@@ -1,6 +1,7 @@
 import {
   assertDefined,
   assertInteger,
+  assertSortedEntries,
   ContainerBase,
   ConsumedError,
   resolveComparator,
@@ -195,8 +196,9 @@ function insertFixup<K, V>(
 }
 
 /**
- * O(log n): climbs from `start` to the root, refreshing caches. Every structural or color change
- * made by the callers is below `start`, so this repairs the remaining ancestor chain.
+ * O(log n): refreshes `start` and every ancestor up to the root. Callers pass a node on the path
+ * at or above the lowest subtree whose cached values still need repair, so the walk fixes every
+ * remaining cache after an insertion, deletion, or rotation.
  */
 function refreshUp<K, V>(
   state: RootState<K, V>,
@@ -214,8 +216,8 @@ function refreshUp<K, V>(
 
 /**
  * O(log n): restores the black-height/color invariants after a black node was unlinked. `isLeft`
- * records the side of the null-or-real replacement when `node` itself is null. Returns a node on
- * the repaired path so the caller can refresh caches up to the root.
+ * records whether the removed node (and hence its replacement) was the left child of `parent`.
+ * Returns a node on the repaired path so the caller can refresh caches up to the root.
  */
 function deleteFixup<K, V>(
   state: RootState<K, V>,
@@ -344,8 +346,9 @@ function deleteFixup<K, V>(
 }
 
 /**
- * O(log n): inserts an isolated node into a detached subtree through the normal red-black
- * insertion path. Used by `join` when one side is empty.
+ * O(log n): inserts an isolated red node into a detached subtree and runs insertion fixup, first
+ * blackening an existing red root. Used by `joinNode` when either side is empty; unlike `set`, it
+ * descends right on a comparator-equal key because the separator is outside that subtree's range.
  */
 function insertSeparator<K, V>(
   state: RootState<K, V>,
@@ -894,13 +897,17 @@ export class RedBlackTree<K, V = K>
     return serializeAvlEntries("RedBlackTree", this.toArray());
   }
 
-  /** O(n log n): parses the entry list and inserts it median-first, producing a balanced tree. */
+  /**
+   * O(n log n): parses and validates the sorted entry list, then inserts it median-first, producing
+   * a balanced tree. Unsorted keys or comparator-equal duplicates throw TypeError.
+   */
   static deserialize<K, V>(
     json: unknown,
     compare?: Comparator<K>,
   ): RedBlackTree<K, V> {
     const entries = readAvlEntries<K, V>(json, "RedBlackTree");
     const tree = new RedBlackTree<K, V>(compare);
+    assertSortedEntries(entries, tree.compare);
     insertBalanced(tree, entries);
     return tree;
   }

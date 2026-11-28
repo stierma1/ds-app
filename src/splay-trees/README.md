@@ -15,7 +15,8 @@ from [`docs/api/11-splay-trees.md`](../../docs/api/11-splay-trees.md):
   `successor` splays the accessed node — or the last node on the search path when
   the key is absent — to the root. Those operations therefore invalidate live
   iterators, even when the key is missing. `at` and `indexOf` are pure queries
-  and do not splay.
+  and do not splay; `range` splays only the lower-bound search path, and
+  iteration never splays.
 - `root` exposes the raw root node for teaching and invariant inspection.
 - `join(other)` requires every key in the receiver to be smaller than every key
   in `other`; it consumes both inputs and returns a fresh tree.
@@ -38,9 +39,9 @@ operation can be O(n) worst case.
 | `delete` | O(log n) | Splays the key, then joins the two root subtrees. |
 | `splay` | O(log n) | Single, zig-zig, and zig-zag steps; iterative. |
 | `min` / `max` | O(log n) | Spine walk followed by a splay. |
-| `predecessor` / `successor` | O(log n) | Works for absent keys; splays the result. |
+| `predecessor` / `successor` | O(log n) | Works for absent keys; splays the last node on the search path. |
 | `at` / `indexOf` | O(h) | Cached subtree sizes; O(n) for a path-shaped tree. Pure query. |
-| `range` | O(log n + k) | Lower bound plus k in-order steps; materialized snapshot. |
+| `range` | O(log n + k) | Splays the lower-bound path, then k in-order steps; materialized snapshot. |
 | `join` / `split` | O(log n) | Destructive; each consumes its inputs. |
 | Iteration / `toArray` | O(n) | Ascending by key, iterative. |
 | Space | O(n) | Parents (bottom-up only) and a subtree size per node. |

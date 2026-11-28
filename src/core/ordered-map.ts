@@ -12,7 +12,7 @@ export interface RangeOptions<K> {
  * statistics (`min`, `max`, `predecessor`, `successor`, `at(index)`, `indexOf`) and lazy in-order
  * `range` iteration. `at` and `indexOf` are the operations whose cost differs most between
  * implementations (O(log n) only when subtree sizes are maintained), so check the implementing
- * class.
+ * class. `at` returns `undefined` when `index` is outside `[0, size)`.
  */
 export interface OrderedMap<K, V = K> extends Container<[K, V]> {
   readonly compare: Comparator<K>;

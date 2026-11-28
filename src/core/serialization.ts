@@ -142,3 +142,23 @@ export function readValue<T>(value: unknown, name: string): T {
   }
   return value as T;
 }
+
+/**
+ * O(n): throws TypeError unless the entry keys are strictly increasing under `compare`. Sorted
+ * containers serialize their in-order entries, so unsorted or duplicate keys are malformed input.
+ */
+export function assertSortedEntries<K, V>(
+  entries: ReadonlyArray<readonly [K, V]>,
+  compare: (a: K, b: K) => number,
+): void {
+  for (let index = 1; index < entries.length; index++) {
+    if (
+      compare(
+        (entries[index - 1] as readonly [K, V])[0],
+        (entries[index] as readonly [K, V])[0],
+      ) >= 0
+    ) {
+      throw new TypeError("entries must be sorted and strictly increasing");
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import {
   assertDefined,
   assertInteger,
+  assertSortedEntries,
   ConcurrentModificationError,
   ConsumedError,
   ContainerBase,
@@ -81,7 +82,10 @@ export class FingerTreap<K, V = K>
   private _consumed = false;
   private readonly _fingers = new Set<FingerHandle<K>>();
 
-  /** O(1); `compare` defaults to natural order and `rng` to a CSPRNG seed. */
+  /**
+   * O(1); `compare` defaults to natural order and `rng` defaults to a platform CSPRNG seed (with a
+   * time/math fallback when no CSPRNG is available).
+   */
   constructor(compare?: Comparator<K>, options?: FingerTreeOptions) {
     super();
     this.compare = resolveComparator(compare);
@@ -475,7 +479,10 @@ export class FingerTreap<K, V = K>
     return serializeFingerEntries("FingerTreap", this.toArray());
   }
 
-  /** O(n log n) expected: rebuilds by inserting the sorted entries; priorities are fresh. */
+  /**
+   * O(n log n) expected: validates the sorted entries, then rebuilds by inserting them; priorities
+   * are fresh. Unsorted keys or comparator-equal duplicates throw TypeError.
+   */
   static deserialize<K, V>(
     json: unknown,
     compare?: Comparator<K>,
@@ -483,6 +490,7 @@ export class FingerTreap<K, V = K>
   ): FingerTreap<K, V> {
     const entries = readFingerEntries<K, V>(json, "FingerTreap");
     const tree = new FingerTreap<K, V>(compare, options);
+    assertSortedEntries(entries, tree.compare);
     for (const [key, value] of entries) {
       tree.set(key, value);
     }

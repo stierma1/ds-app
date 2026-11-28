@@ -180,13 +180,16 @@ counted through the comparator):
 | 8 | Applications | A1-A15 | v1.0 |
 
 Status legend: `planned` · `in progress` · `done`. Current status: **Phase 4,
-in progress**; `balanced-trees` ships the AVL, red-black, and weight-balanced
-trees, `splay-trees` ships the bottom-up and top-down variants, `randomized`
-ships treaps, randomized BSTs, skip lists, and randomized meldable heaps,
+done**; all Phase 4 modules pass one shared ordered-map conformance suite and
+the Phase 4 exit criteria are covered by automated tests and benchmarks.
+`balanced-trees` ships the AVL, red-black, and weight-balanced trees,
+`splay-trees` ships the bottom-up and top-down variants, `randomized` ships
+treaps, randomized BSTs, skip lists, and randomized meldable heaps,
 `finger-search-trees` ships the level-linked (2,4) tree and the finger treap,
 and `b-trees` ships the general B-tree, the linked-leaf B+-tree, the
-two-to-three-split B*-tree, and the 2-3-4 tree. Phase 3 (`heaps`,
-`leftist-trees`, `skew-heaps`, `depq`, and `mwpl-trees`) is done.
+two-to-three-split B*-tree, and the 2-3-4 tree, plus simulated disk pages,
+block-transfer counters, and a Promise API. Phases 1-3 are done; Phase 5 is
+next.
 
 Dependencies flow left to right and top to bottom: trees before search trees,
 heaps before priority-queue variants, spatial indexes before GIS and collision
@@ -282,7 +285,7 @@ same observable order); balance invariants are validated after every randomized
 mutation; finger search shows the expected improvement when the finger moves
 locally.
 
-**Status:** in progress. `balanced-trees` implements the AVL, red-black, and
+**Status:** done. `balanced-trees` implements the AVL, red-black, and
 weight-balanced (BB[α], α = 1/4) trees with cached heights and subtree sizes,
 order-statistic queries, range iteration, destructive `join`/`split`,
 serialization, and `validate()`. `splay-trees` implements bottom-up
@@ -305,23 +308,34 @@ serialization, and `validate()`. `BTree` and `TwoThreeFourTree` use
 predecessor-substitution deletion, while `BPlusTree` deletes from leaves and
 keeps a doubly linked leaf chain for sequential access; `BStarTree`
 redistributes with a sibling before splitting and turns two full siblings into
-three nodes to raise the average fill factor.
+three nodes to raise the average fill factor. All four B-tree variants treat a
+node as one logical disk page and expose `pageReads`, `pageWrites`, and
+`blockTransfers` after `resetPageCounters()`, plus a Promise API through
+`PromiseBTree`/`AsyncBTree`, `asPromise()`, and the direct `*Async` methods.
+`MemoryBlockStore` (aliases `MemoryPageStore`, `DiskPageStore`) models
+asynchronous page I/O with its own transfer counters.
+Every Phase 4 ordered tree also runs through the shared suite in
+`tests/unit/ordered-map-conformance.ts`; `tests/unit/phase4-conformance.test.ts`
+drives all fourteen implementations with the same operations and observable
+order. `tests/unit/phase4-validate.test.ts` verifies that `validate()` accepts
+intact trees without mutating them and reports deliberate structural corruption.
 Run `npm run benchmark:phase4-avl`, `npm run benchmark:phase4-rb`,
 `npm run benchmark:phase4-wb`, `npm run benchmark:phase4-splay`,
 `npm run benchmark:phase4-randomized`, `npm run benchmark:phase4-finger`, and
 `npm run benchmark:phase4-b-trees` for balanced, splay, randomized,
 finger-search, and B-tree/B+-tree/B*-tree versus unbalanced-BST comparisons,
 including sorted-input, locality-heavy, join/split, meld, finger-distance, and
-bulk-load workloads; `tests/unit/balanced-trees-avl.test.ts`,
+bulk-load and simulated block-transfer workloads; `tests/unit/balanced-trees-avl.test.ts`,
 `tests/unit/balanced-trees-rb.test.ts`, `tests/unit/balanced-trees-wb.test.ts`,
 `tests/unit/splay-trees.test.ts`, `tests/unit/randomized.test.ts`,
 `tests/unit/finger-search-trees.test.ts`, `tests/unit/b-trees.test.ts`,
-`tests/unit/b-trees-bplus.test.ts`, `tests/unit/b-trees-bstar.test.ts`, and
-`tests/unit/b-trees-234.test.ts` cover the ordered-map contract, balance,
-splay, heap, B-tree, B+-tree, B*-tree, and 2-3-4 invariants, randomized
-differential checks, expected height/level bounds, split/join/meld ownership,
-level links, finger invalidation, leaf links, redistribution, occupancy, and
-bulk loading.
+`tests/unit/b-trees-bplus.test.ts`, `tests/unit/b-trees-bstar.test.ts`,
+`tests/unit/b-trees-234.test.ts`, and `tests/unit/b-trees-disk.test.ts` cover
+the ordered-map contract, balance, splay, heap, B-tree, B+-tree, B*-tree, and
+2-3-4 invariants, randomized differential checks, expected height/level
+bounds, split/join/meld ownership, level links, finger invalidation, leaf
+links, redistribution, occupancy, bulk loading, page-store accounting, Promise
+API parity, and block-transfer bounds.
 
 ---
 
