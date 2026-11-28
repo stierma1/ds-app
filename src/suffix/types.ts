@@ -5,7 +5,12 @@ export type SuffixAlphabet = "binary" | "ascii" | "unicode";
 
 /** Construction options shared by every suffix structure. */
 export interface SuffixOptions {
-  /** Sentinel appended internally so every suffix ends at a leaf; defaults to `"\0"`. */
+  /**
+   * Human-facing terminator used by `bwt()` and as the name of the unique sentinel that ends every
+   * suffix; defaults to `"\0"`. Internally the text is encoded as positive ranks plus a sentinel
+   * `0`, so this option never affects suffix order. It must be one code unit and must not occur in
+   * the text; the BWT places it at its normal lexicographic position.
+   */
   terminator?: string;
   /** Reject text and patterns outside the selected alphabet; defaults to `unicode`. */
   alphabet?: SuffixAlphabet;

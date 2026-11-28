@@ -48,8 +48,12 @@ prefix of the query string, which is the primitive used by IP routing.
   same order used by the default string comparator. The empty string is a valid
   key in every implementation.
 - Constructors accept `alphabet` (`binary`, `ascii`, `unicode`) and
-  `caseSensitive`. Case-insensitive tries fold keys with `toLowerCase()` before
-  storage and return the folded key from iteration.
+  `caseSensitive`. Case-insensitive structures fold each Unicode code point with
+  `toLowerCase()`, but keep the UTF-16 length stable: a code point whose
+  lowercase form has a different length (such as `"İ"`) is left unchanged. The
+  same rule is used by every trie and by Aho-Corasick, so canonical keys and
+  match offsets agree. Folding is not context sensitive, so a Greek capital
+  sigma always becomes `σ` and a folded prefix stays a prefix of a folded key.
 - `delete` returns `true` only if a key was removed and prunes nodes that become
   redundant.
 - `startsWith` is `O(L)` and does not allocate the matching keys.
@@ -92,8 +96,10 @@ lexicographic traversal.
   node count is `O(n)` for `n` keys.
 - **Patricia trie:** binary radix trie that stores only branching bits; used for
   routing tables and IP prefix matching. This implementation encodes each code
-  unit as 17 bits with a sentinel terminator and stores keys as leaves. Prefix
-  enumeration scans all leaves, so it is O(n log n) rather than O(L + k).
+  unit as 17 bits with a sentinel terminator and stores keys as leaves. Bit paths
+  are derived from the stored key on demand, so a leaf does not keep a second
+  encoded copy of its string. `startsWith` follows one bit path in `O(L)`, while
+  prefix enumeration still scans all leaves in `O(n log n)` rather than `O(L + k)`.
 - **Ternary search trie:** each node has left/equal/right children, trading
   alphabet-wide branching for binary-search-like behavior at each position.
 - **Double-array trie:** encodes transitions in two integer arrays (`base` and

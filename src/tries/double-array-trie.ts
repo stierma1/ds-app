@@ -1,5 +1,6 @@
 import { assertDefined } from "../core/index.ts";
 import { compareCodeUnits, TrieBase } from "./base.ts";
+import { mergeTrieOptions } from "./options.ts";
 import { loadTrieEntries, readTrieEntries } from "./serialization.ts";
 import type { TrieOptions } from "./types.ts";
 
@@ -12,9 +13,10 @@ const UNSET_BASE = -1;
  * entry names its parent state. The alphabet is compacted to the distinct code units actually
  * inserted, so the arrays stay small for binary, alphabetic, and mixed Unicode inputs alike.
  *
- * Deletion returns unused states to a free list. Insertion reuses free slots for a node's first
- * child; when a later child collides, the node's child block is relocated, either into a free
- * region or at the tail of the arrays.
+ * Deletion returns unused states to a free list. Insertion reuses a free state whenever the target
+ * slot is free, including for a node's first child; when a new child collides with an occupied
+ * slot, the node's whole child block is relocated into a free region if one fits, or at the tail
+ * of the arrays otherwise.
  */
 export class DoubleArrayTrie<V> extends TrieBase<V> {
   private base: number[] = [UNSET_BASE];
@@ -25,6 +27,7 @@ export class DoubleArrayTrie<V> extends TrieBase<V> {
   private readonly symbols = new Map<string, number>();
   private readonly chars: string[] = [""];
   private freeList: number[] = [];
+  private readonly freePositions = new Map<number, number>();
 
   constructor(options?: TrieOptions) {
     super(options);
@@ -34,7 +37,7 @@ export class DoubleArrayTrie<V> extends TrieBase<V> {
     return "DoubleArrayTrie";
   }
 
-  /** O(L + σ): inserts or replaces `key`, relocating a conflicting child block when needed. */
+  /** Amortized O(L + σ): inserts or replaces `key`, relocating a conflicting child block as needed. */
   set(key: string, value: V): this {
     const canonical = this.normalize(key);
     assertDefined(value, "value");
@@ -69,7 +72,7 @@ export class DoubleArrayTrie<V> extends TrieBase<V> {
     return state !== -1 && this.terminal[state] === true;
   }
 
-  /** O(L + σ): removes `key` and returns empty states to the free list. */
+  /** Amortized O(L + σ): removes `key` and returns empty states to the free list. */
   delete(key: string): boolean {
     const canonical = this.normalize(key);
     const state = this.findState(canonical);
@@ -147,18 +150,24 @@ export class DoubleArrayTrie<V> extends TrieBase<V> {
     if (state === -1) {
       return entries;
     }
-    const visit = (current: number, key: string): void => {
+    const stack: Array<{ state: number; key: string }> = [{ state, key: prefix }];
+    while (stack.length > 0) {
+      const frame = stack.pop() as { state: number; key: string };
+      const current = frame.state;
       if (this.terminal[current]) {
-        entries.push([key, this.nodeValues[current] as V]);
+        entries.push([frame.key, this.nodeValues[current] as V]);
       }
       const symbols = [...(this.children[current] as Set<number>)].sort((a, b) =>
         compareCodeUnits(this.chars[a] as string, this.chars[b] as string),
       );
-      for (const symbol of symbols) {
-        visit((this.base[current] as number) + symbol, key + (this.chars[symbol] as string));
+      for (let index = symbols.length - 1; index >= 0; index--) {
+        const symbol = symbols[index] as number;
+        stack.push({
+          state: (this.base[current] as number) + symbol,
+          key: frame.key + (this.chars[symbol] as string),
+        });
       }
-    };
-    visit(state, prefix);
+    }
     return entries;
   }
 
@@ -172,6 +181,7 @@ export class DoubleArrayTrie<V> extends TrieBase<V> {
     this.symbols.clear();
     this.chars.length = 1;
     this.freeList = [];
+    this.freePositions.clear();
     this._size = 0;
     this.touch();
   }
@@ -349,7 +359,7 @@ export class DoubleArrayTrie<V> extends TrieBase<V> {
       }
       const candidate = slot - minimum;
       if (candidate >= 0 && this.candidateFits(candidate, sorted, oldIndices)) {
-        this.freeList.splice(index, 1);
+        this.removeFreeSlot(slot);
         return candidate;
       }
     }
@@ -377,7 +387,7 @@ export class DoubleArrayTrie<V> extends TrieBase<V> {
     for (let index = this.freeList.length - 1; index >= 0; index--) {
       const slot = this.freeList[index] as number;
       if (slot >= minimum && this.check[slot] === FREE) {
-        this.freeList.splice(index, 1);
+        this.removeFreeSlot(slot);
         return slot;
       }
     }
@@ -387,6 +397,7 @@ export class DoubleArrayTrie<V> extends TrieBase<V> {
   }
 
   private useSlot(slot: number, parent: number): void {
+    this.removeFreeSlot(slot);
     this.ensureCapacity(slot);
     this.check[slot] = parent;
     this.base[slot] = UNSET_BASE;
@@ -397,6 +408,7 @@ export class DoubleArrayTrie<V> extends TrieBase<V> {
 
   private moveState(oldIndex: number, newIndex: number): void {
     this.ensureCapacity(newIndex);
+    this.removeFreeSlot(newIndex);
     const base = this.base[oldIndex] as number;
     const terminal = this.terminal[oldIndex] as boolean;
     const value = this.nodeValues[oldIndex];
@@ -415,12 +427,29 @@ export class DoubleArrayTrie<V> extends TrieBase<V> {
   }
 
   private freeIndex(index: number): void {
+    if (this.freePositions.has(index)) {
+      return;
+    }
     this.base[index] = UNSET_BASE;
     this.check[index] = FREE;
     this.terminal[index] = false;
     this.nodeValues[index] = undefined;
     this.children[index] = undefined;
+    this.freePositions.set(index, this.freeList.length);
     this.freeList.push(index);
+  }
+
+  private removeFreeSlot(index: number): void {
+    const position = this.freePositions.get(index);
+    if (position === undefined) {
+      return;
+    }
+    const last = this.freeList.pop() as number;
+    if (position < this.freeList.length) {
+      this.freeList[position] = last;
+      this.freePositions.set(last, position);
+    }
+    this.freePositions.delete(index);
   }
 
   private ensureCapacity(index: number): void {
@@ -435,7 +464,7 @@ export class DoubleArrayTrie<V> extends TrieBase<V> {
 
   static deserialize<V>(json: unknown, options?: TrieOptions): DoubleArrayTrie<V> {
     const payload = readTrieEntries<V>(json, "DoubleArrayTrie");
-    const trie = new DoubleArrayTrie<V>({ ...payload.options, ...options });
+    const trie = new DoubleArrayTrie<V>(mergeTrieOptions(payload.options, options));
     loadTrieEntries(trie, payload.entries);
     return trie;
   }

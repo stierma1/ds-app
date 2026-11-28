@@ -33,6 +33,7 @@ export abstract class SuffixBase
   protected rankValues: Int32Array = new Int32Array(0);
   private rmqTable: Int32Array[] = [];
   private rmqLogs: Int32Array = new Int32Array(0);
+  private rmqReady = false;
 
   protected constructor(options?: SuffixOptions) {
     super();
@@ -56,8 +57,8 @@ export abstract class SuffixBase
   protected abstract rebuild(): void;
 
   /**
-   * O(n): validates the text, encodes it into positive ranks plus a unique smallest sentinel, and
-   * asks the subclass to rebuild its index.
+   * O(n) text validation and encoding plus the subclass rebuild cost. The RMQ sparse table is not
+   * built here; it is created lazily by the first `lcp` query or `validate()` call.
    */
   protected initialize(text: string): void {
     assertSuffixText(text, this.options);
@@ -84,8 +85,8 @@ export abstract class SuffixBase
   }
 
   /**
-   * O(n): stores a suffix array over `_text`, derives ranks, the Kasai LCP array, and the RMQ
-   * preprocessing used by `lcp`.
+   * O(n): stores a suffix array over `_text`, derives ranks and the Kasai LCP array, and resets the
+   * sparse-table RMQ, which is built lazily on the first `lcp` query or `validate` call.
    */
   protected loadSuffixArray(suffixArray: Int32Array): void {
     const n = this._text.length;
@@ -96,7 +97,9 @@ export abstract class SuffixBase
       this.rankValues[suffixArray[index] as number] = index;
     }
     this.lcpValues = kasaiLcp(this.codes, suffixArray);
-    this.buildRmq();
+    this.rmqTable = [];
+    this.rmqLogs = new Int32Array(0);
+    this.rmqReady = false;
   }
 
   /** O(n): suffix start positions in suffix-array order. */
@@ -119,7 +122,7 @@ export abstract class SuffixBase
     return this.lcpValues.slice();
   }
 
-  /** O(1): true when the text contains at least one occurrence of `pattern`. */
+  /** O(m log n): true when the text contains at least one occurrence of `pattern`. */
   contains(pattern: string): boolean {
     return this.lowerBound(pattern) < this.upperBound(pattern);
   }
@@ -184,6 +187,7 @@ export abstract class SuffixBase
     if (i === j) {
       return n - i;
     }
+    this.ensureRmq();
     const leftRank = this.rankValues[i] as number;
     const rightRank = this.rankValues[j] as number;
     const lower = Math.min(leftRank, rightRank);
@@ -205,28 +209,63 @@ export abstract class SuffixBase
 
   /**
    * O(n): Burrows-Wheeler last column of the text plus its terminator, together with the row of
-   * the suffix that starts at position zero. `last.length === textLength + 1`.
+   * the suffix that starts at position zero. `last.length === textLength + 1`. The terminator takes
+   * its normal lexicographic position, so it need not be the smallest character in the text.
    */
   bwt(): BurrowsWheelerTransform {
     const n = this._text.length;
-    if (n === 0) {
-      return { last: this.options.terminator, primaryIndex: 0 };
+    const terminator = this.options.terminator;
+    const terminatorCode = terminator.charCodeAt(0);
+    const present = new Uint8Array(0x10000);
+    for (let index = 0; index < n; index++) {
+      present[this._text.charCodeAt(index)] = 1;
     }
-    const chars: string[] = new Array(n + 1);
-    for (let row = 0; row <= n; row++) {
-      const start = row === 0 ? n : (this.suffixArrayValues[row - 1] as number);
-      const previous = start === 0 ? n : start - 1;
-      chars[row] = previous === n ? this.options.terminator : (this._text[previous] as string);
+    present[terminatorCode] = 1;
+    const rankOf = new Int32Array(0x10000);
+    let rank = 0;
+    for (let code = 0; code < 0x10000; code++) {
+      if (present[code] === 1) {
+        rank++;
+        rankOf[code] = rank;
+      }
+    }
+
+    const length = n + 1;
+    const codes = new Int32Array(length + 1);
+    for (let index = 0; index < n; index++) {
+      codes[index] = rankOf[this._text.charCodeAt(index)] as number;
+    }
+    codes[n] = rankOf[terminatorCode] as number;
+    codes[length] = 0;
+    const full = buildSuffixArraySais(codes);
+    const suffixOrder = full.subarray(1);
+    const rows = new Int32Array(length);
+    for (let row = 0; row < length; row++) {
+      rows[suffixOrder[row] as number] = row;
+    }
+
+    const chars: string[] = new Array(length);
+    for (let row = 0; row < length; row++) {
+      const start = suffixOrder[row] as number;
+      const previous = start === 0 ? length - 1 : start - 1;
+      chars[row] =
+        previous === n ? terminator : (this._text[previous] as string);
     }
     return {
       last: chars.join(""),
-      primaryIndex: (this.rankValues[0] as number) + 1,
+      primaryIndex: rows[0] as number,
     };
   }
 
-  /** O(n): checks the suffix permutation, suffix order, and Kasai LCP consistency. */
+  /**
+   * O(n log n): checks the suffix permutation, suffix order and Kasai LCP consistency in O(n),
+   * then verifies the O(n log n)-entry sparse table used by `lcp(i, j)`.
+   */
   override validate(): true | string {
     const n = this._text.length;
+    if (this._size !== n) {
+      return `size ${this._size} does not match text length ${n}`;
+    }
     if (this.suffixArrayValues.length !== n) {
       return `suffix array length ${this.suffixArrayValues.length} does not match text length ${n}`;
     }
@@ -241,23 +280,109 @@ export abstract class SuffixBase
       }
       seen[start] = 1;
     }
-    for (let index = 1; index < n; index++) {
-      const previous = this.suffixArrayValues[index - 1] as number;
-      const current = this.suffixArrayValues[index] as number;
-      if (this.compareSuffixStarts(previous, current) >= 0) {
-        return `suffixes at ${previous} and ${current} are misordered`;
-      }
-    }
     if (this.lcpValues.length !== n) {
       return `LCP length ${this.lcpValues.length} does not match text length ${n}`;
     }
+    if (this.rankValues.length !== n) {
+      return `rank length ${this.rankValues.length} does not match text length ${n}`;
+    }
+    for (let index = 0; index < n; index++) {
+      if (this.rankValues[this.suffixArrayValues[index] as number] !== index) {
+        return `rank for suffix ${this.suffixArrayValues[index] as number} is inconsistent`;
+      }
+    }
     if (n > 0 && this.lcpValues[0] !== 0) {
       return "LCP[0] must be zero";
+    }
+    for (let index = 1; index < n; index++) {
+      const previous = this.suffixArrayValues[index - 1] as number;
+      const current = this.suffixArrayValues[index] as number;
+      const shared = this.lcpValues[index] as number;
+      const previousRemaining = n - previous;
+      const currentRemaining = n - current;
+      if (shared < 0 || shared > previousRemaining || shared > currentRemaining) {
+        return `LCP[${index}] is out of range`;
+      }
+      if (shared === previousRemaining || shared === currentRemaining) {
+        if (shared === currentRemaining && shared < previousRemaining) {
+          return `suffixes at ${previous} and ${current} are misordered`;
+        }
+      } else if (
+        (this.codes[previous + shared] as number) >=
+        (this.codes[current + shared] as number)
+      ) {
+        if (this.codes[previous + shared] === this.codes[current + shared]) {
+          return `LCP[${index}] is inconsistent`;
+        }
+        return `suffixes at ${previous} and ${current} are misordered`;
+      }
     }
     const expected = kasaiLcp(this.codes, this.suffixArrayValues);
     for (let index = 0; index < n; index++) {
       if (this.lcpValues[index] !== expected[index]) {
         return `LCP[${index}] is inconsistent`;
+      }
+    }
+    this.ensureRmq();
+    return this.validateRmq();
+  }
+
+  /** O(n log n): checks the LCP sparse table entry by entry. */
+  private validateRmq(): true | string {
+    const n = this.lcpValues.length;
+    if (this.rmqLogs.length !== n + 1) {
+      return "RMQ log table has the wrong length";
+    }
+    const expectedLogs = new Int32Array(n + 1);
+    if (this.rmqLogs[0] !== 0) {
+      return "RMQ log entry 0 is inconsistent";
+    }
+    if (n > 0 && this.rmqLogs[1] !== 0) {
+      return "RMQ log entry 1 is inconsistent";
+    }
+    for (let index = 2; index <= n; index++) {
+      expectedLogs[index] = (expectedLogs[index >> 1] as number) + 1;
+      if (this.rmqLogs[index] !== expectedLogs[index]) {
+        return `RMQ log entry ${index} is inconsistent`;
+      }
+    }
+    if (n === 0) {
+      return this.rmqTable.length === 0 ? true : "RMQ table should be empty";
+    }
+    const levels = (expectedLogs[n] as number) + 1;
+    if (this.rmqTable.length !== levels) {
+      return "RMQ table has the wrong number of levels";
+    }
+    const first = this.rmqTable[0] as Int32Array;
+    if (first.length !== n) {
+      return "RMQ level 0 has the wrong length";
+    }
+    for (let index = 0; index < n; index++) {
+      if (first[index] !== this.lcpValues[index]) {
+        return "RMQ level 0 does not match the LCP array";
+      }
+    }
+    for (let level = 1; level < levels; level++) {
+      const previous = this.rmqTable[level - 1] as Int32Array;
+      const current = this.rmqTable[level] as Int32Array;
+      if (current.length !== n) {
+        return `RMQ level ${level} has the wrong length`;
+      }
+      const half = 1 << (level - 1);
+      const span = 1 << level;
+      for (let index = 0; index + span <= n; index++) {
+        const expected = Math.min(
+          previous[index] as number,
+          previous[index + half] as number,
+        );
+        if (current[index] !== expected) {
+          return `RMQ level ${level} entry ${index} is inconsistent`;
+        }
+      }
+      for (let index = Math.max(0, n - span + 1); index < n; index++) {
+        if (current[index] !== 0) {
+          return `RMQ level ${level} entry ${index} is inconsistent`;
+        }
       }
     }
     return true;
@@ -293,8 +418,11 @@ export abstract class SuffixBase
     this.codes[n] = 0;
   }
 
-  /** O(n): builds the sparse table over the LCP array. */
-  private buildRmq(): void {
+  /** O(n log n) time and space: builds the sparse table over the LCP array on first use. */
+  private ensureRmq(): void {
+    if (this.rmqReady) {
+      return;
+    }
     const n = this.lcpValues.length;
     const logs = new Int32Array(n + 1);
     for (let index = 2; index <= n; index++) {
@@ -320,6 +448,7 @@ export abstract class SuffixBase
       }
     }
     this.rmqTable = table;
+    this.rmqReady = true;
   }
 
   /** O(1): minimum LCP over the inclusive rank range. */
@@ -332,7 +461,7 @@ export abstract class SuffixBase
     return Math.min(first, second);
   }
 
-  /** O(m): first suffix-array row whose suffix is not less than `pattern`. */
+  /** O(m log n): first suffix-array row whose suffix is not less than `pattern`. */
   private lowerBound(pattern: string): number {
     this.assertPattern(pattern);
     let low = 0;
@@ -351,7 +480,7 @@ export abstract class SuffixBase
     return low;
   }
 
-  /** O(m): first suffix-array row whose suffix is greater than `pattern`. */
+  /** O(m log n): first suffix-array row whose suffix is greater than `pattern`. */
   private upperBound(pattern: string): number {
     this.assertPattern(pattern);
     let low = 0;
@@ -394,26 +523,6 @@ export abstract class SuffixBase
     return 0;
   }
 
-  /** O(n): direct suffix comparison used by `validate`. */
-  private compareSuffixStarts(left: number, right: number): number {
-    const n = this._text.length;
-    let leftIndex = left;
-    let rightIndex = right;
-    while (leftIndex < n && rightIndex < n) {
-      const difference =
-        (this.codes[leftIndex] as number) - (this.codes[rightIndex] as number);
-      if (difference !== 0) {
-        return difference < 0 ? -1 : 1;
-      }
-      leftIndex++;
-      rightIndex++;
-    }
-    if (leftIndex === n && rightIndex === n) {
-      return 0;
-    }
-    return leftIndex === n ? -1 : 1;
-  }
-
   /** O(n + m): generalized suffix array over both texts. */
   private generalizedLongestCommonSubstring(otherText: string): CommonSubstring {
     const firstLength = this._text.length;
@@ -434,46 +543,115 @@ export abstract class SuffixBase
     combined[total - 1] = 0;
     const combinedSa = buildSuffixArraySais(combined);
     const combinedLcp = kasaiLcp(combined, combinedSa);
+    const combinedRank = new Int32Array(total);
+    for (let row = 0; row < total; row++) {
+      combinedRank[combinedSa[row] as number] = row;
+    }
 
     let bestLength = 0;
     let bestStartA = 0;
-    let bestStartB = 0;
-    const secondEnd = secondStart + secondLength;
-    for (let row = 1; row < total; row++) {
-      const left = combinedSa[row - 1] as number;
-      const right = combinedSa[row] as number;
-      const length = combinedLcp[row] as number;
-      const leftIsA = left < firstLength;
-      const rightIsA = right < firstLength;
-      const leftIsB = left >= secondStart && left < secondEnd;
-      const rightIsB = right >= secondStart && right < secondEnd;
-      let startA = -1;
-      let startB = -1;
-      if (leftIsA && rightIsB) {
-        startA = left;
-        startB = right - secondStart;
-      } else if (rightIsA && leftIsB) {
-        startA = right;
-        startB = left - secondStart;
-      } else {
-        continue;
+    const consider = (row: number, length: number): void => {
+      const index = combinedSa[row] as number;
+      if (index >= firstLength) {
+        return;
       }
       if (
         length > bestLength ||
-        (length === bestLength &&
-          (startA < bestStartA ||
-            (startA === bestStartA && startB < bestStartB)))
+        (length === bestLength && index < bestStartA)
       ) {
         bestLength = length;
-        bestStartA = startA;
-        bestStartB = startB;
+        bestStartA = index;
       }
+    };
+
+    let lastB = -1;
+    let nearest = Number.POSITIVE_INFINITY;
+    for (let row = 0; row < total; row++) {
+      const index = combinedSa[row] as number;
+      if (index >= secondStart) {
+        lastB = row;
+        nearest = Number.POSITIVE_INFINITY;
+        continue;
+      }
+      if (row > 0) {
+        nearest = Math.min(nearest, combinedLcp[row] as number);
+      }
+      if (index < firstLength) {
+        consider(row, lastB >= 0 ? nearest : 0);
+      }
+    }
+
+    lastB = -1;
+    nearest = Number.POSITIVE_INFINITY;
+    for (let row = total - 1; row >= 0; row--) {
+      const index = combinedSa[row] as number;
+      if (index >= secondStart) {
+        lastB = row;
+        nearest = Number.POSITIVE_INFINITY;
+        continue;
+      }
+      if (row + 1 < total) {
+        nearest = Math.min(nearest, combinedLcp[row + 1] as number);
+      }
+      if (index < firstLength) {
+        consider(row, lastB >= 0 ? nearest : 0);
+      }
+    }
+
+    if (bestLength === 0) {
+      return { startA: 0, startB: 0, length: 0 };
+    }
+
+    const anchor = combinedRank[bestStartA] as number;
+    let left = anchor;
+    let right = anchor;
+    while (left > 0 && (combinedLcp[left] as number) >= bestLength) {
+      left--;
+    }
+    while (
+      right + 1 < total &&
+      (combinedLcp[right + 1] as number) >= bestLength
+    ) {
+      right++;
+    }
+    let bestStartB = -1;
+    for (let row = left; row <= right; row++) {
+      const index = combinedSa[row] as number;
+      if (index >= secondStart) {
+        const position = index - secondStart;
+        if (bestStartB < 0 || position < bestStartB) {
+          bestStartB = position;
+        }
+      }
+    }
+    if (bestStartB < 0) {
+      return { startA: 0, startB: 0, length: 0 };
     }
     return { startA: bestStartA, startB: bestStartB, length: bestLength };
   }
 
   /** O(n log n · contains) fallback for a `StringIndex` that does not expose its text. */
   private searchedLongestCommonSubstring(other: StringIndex): CommonSubstring {
+    const contains = (pattern: string): boolean => {
+      try {
+        return other.contains(pattern);
+      } catch (error) {
+        if (error instanceof RangeError) {
+          return false;
+        }
+        throw error;
+      }
+    };
+    const search = (pattern: string): number[] => {
+      try {
+        return other.search(pattern);
+      } catch (error) {
+        if (error instanceof RangeError) {
+          return [];
+        }
+        throw error;
+      }
+    };
     const text = this._text;
     let bestLength = 0;
     let bestStartA = 0;
@@ -483,7 +661,7 @@ export abstract class SuffixBase
       let high = text.length - start;
       while (low < high) {
         const middle = (low + high + 1) >> 1;
-        if (other.contains(text.slice(start, start + middle))) {
+        if (contains(text.slice(start, start + middle))) {
           low = middle;
         } else {
           high = middle - 1;
@@ -492,7 +670,7 @@ export abstract class SuffixBase
       if (low === 0) {
         continue;
       }
-      const positions = other.search(text.slice(start, start + low));
+      const positions = search(text.slice(start, start + low));
       let startB = Number.POSITIVE_INFINITY;
       for (const position of positions) {
         if (position < startB) {

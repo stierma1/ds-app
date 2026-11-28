@@ -58,14 +58,69 @@ function seeded(seed: number): () => number {
 
 const ALPHABET = ["a", "b", "c", "0", "1", "é", "😀"];
 
-function randomText(random: () => number, maximum = 36): string {
+function randomString(
+  random: () => number,
+  maximum: number,
+  alphabet: readonly string[],
+): string {
   const length = Math.floor(random() * (maximum + 1));
   let text = "";
   for (let index = 0; index < length; index++) {
-    text += ALPHABET[Math.floor(random() * ALPHABET.length)] as string;
+    text += alphabet[Math.floor(random() * alphabet.length)] as string;
   }
   return text;
 }
+
+function randomText(random: () => number, maximum = 36): string {
+  return randomString(random, maximum, ALPHABET);
+}
+
+function randomPeriodicText(random: () => number, maximum = 40): string {
+  const symbols = ["a", "b", "c", "0", "1"];
+  const periodLength = 1 + Math.floor(random() * 5);
+  let period = "";
+  for (let index = 0; index < periodLength; index++) {
+    period += symbols[Math.floor(random() * symbols.length)] as string;
+  }
+  const length = Math.floor(random() * (maximum + 1));
+  let text = "";
+  while (text.length < length) {
+    text += period;
+  }
+  return text.slice(0, length);
+}
+
+interface AdversarialCorpus {
+  readonly name: string;
+  readonly alphabet: readonly string[];
+  readonly options?: SuffixOptions;
+  generate(random: () => number): string;
+}
+
+const ADVERSARIAL_CORPORA: readonly AdversarialCorpus[] = [
+  {
+    name: "single-character",
+    alphabet: ["a"],
+    generate: (random) => randomString(random, 40, ["a"]),
+  },
+  {
+    name: "binary",
+    alphabet: ["0", "1"],
+    options: { alphabet: "binary" },
+    generate: (random) => randomString(random, 40, ["0", "1"]),
+  },
+  {
+    name: "ASCII",
+    alphabet: ["a", "Z", "0", " ", "~", "!"],
+    options: { alphabet: "ascii" },
+    generate: (random) => randomString(random, 40, ["a", "Z", "0", " ", "~", "!"]),
+  },
+  {
+    name: "periodic",
+    alphabet: ["a", "b", "c", "0", "1"],
+    generate: (random) => randomPeriodicText(random, 40),
+  },
+];
 
 function bruteSuffixArray(text: string): number[] {
   const starts = Array.from({ length: text.length }, (_, index) => index);
@@ -253,6 +308,78 @@ test("search, count, and contains match a brute-force scanner", () => {
   }
 });
 
+test("suffix indexes match brute force on adversarial alphabets", () => {
+  for (let corpusIndex = 0; corpusIndex < ADVERSARIAL_CORPORA.length; corpusIndex++) {
+    const corpus = ADVERSARIAL_CORPORA[corpusIndex] as AdversarialCorpus;
+    const random = seeded(0xad00 + corpusIndex);
+    for (let round = 0; round < 50; round++) {
+      const text = corpus.generate(random);
+      const expectedSuffixArray = bruteSuffixArray(text);
+      const patterns: string[] = [];
+      for (let index = 0; index < 3; index++) {
+        const start = Math.floor(random() * (text.length + 1));
+        const end = Math.min(text.length, start + Math.floor(random() * 7));
+        patterns.push(text.slice(start, end));
+      }
+      patterns.push(randomString(random, 6, corpus.alphabet));
+
+      for (const variant of variants) {
+        const index = variant.create(text, corpus.options);
+        assert.deepEqual(
+          Array.from(index.suffixArray()),
+          expectedSuffixArray,
+          `${variant.name} ${corpus.name} suffix array for ${JSON.stringify(text)}`,
+        );
+        assert.equal(index.validate(), true);
+
+        for (const pattern of patterns) {
+          if (pattern.length === 0) {
+            assert.throws(() => index.search(pattern), RangeError);
+            continue;
+          }
+          const expected = bruteSearch(text, pattern);
+          assert.deepEqual(
+            index.search(pattern),
+            expected,
+            `${variant.name} ${corpus.name} search(${JSON.stringify(pattern)})`,
+          );
+          assert.equal(index.count(pattern), expected.length);
+          assert.equal(index.contains(pattern), expected.length > 0);
+        }
+
+        const lcp = index.lcpArray();
+        for (let row = 1; row < expectedSuffixArray.length; row++) {
+          assert.equal(
+            lcp[row],
+            commonPrefix(
+              text,
+              expectedSuffixArray[row - 1] as number,
+              text,
+              expectedSuffixArray[row] as number,
+            ),
+          );
+        }
+        for (let left = 0; left < text.length; left++) {
+          for (let right = 0; right < text.length; right++) {
+            assert.equal(index.lcp(left, right), directLcp(text, left, right));
+          }
+        }
+        assert.deepEqual(
+          index.longestRepeatedSubstring(),
+          bruteLongestRepeatedSubstring(text),
+          `${variant.name} ${corpus.name} repeat`,
+        );
+        const transform = index.bwt();
+        assert.equal(
+          inverseBwt(transform.last, transform.primaryIndex),
+          `${text}\0`,
+          `${variant.name} ${corpus.name} BWT`,
+        );
+      }
+    }
+  }
+});
+
 test("LCP arrays and lcp(i, j) match direct comparison", () => {
   const random = seeded(0x1c4b);
   for (let round = 0; round < 100; round++) {
@@ -327,10 +454,10 @@ test("longestCommonSubstring matches brute force", () => {
       const actual = variant
         .create(first)
         .longestCommonSubstring(variant.create(second));
-      assert.equal(
-        actual.length,
-        expected.length,
-        `${variant.name} LCS length for ${JSON.stringify(first)} and ${JSON.stringify(second)}`,
+      assert.deepEqual(
+        actual,
+        expected,
+        `${variant.name} LCS for ${JSON.stringify(first)} and ${JSON.stringify(second)}`,
       );
       if (expected.length > 0) {
         assert.equal(
@@ -591,4 +718,216 @@ test("validate detects corrupted arrays and trees", () => {
   }
   assert.equal(broken, true);
   assert.notEqual(leafTree.validate(), true);
+});
+
+test("validate stays linear on repetitive text", () => {
+  const index = new SuffixArray("a".repeat(40_000));
+  assert.equal(index.validate(), true);
+});
+
+test("base validate checks the cached size, rank values, and lazily built RMQ", () => {
+  for (const variant of variants) {
+    const size = variant.create("mississippi");
+    (size as unknown as { _size: number })._size = 3;
+    assert.notEqual(size.validate(), true, `${variant.name} cached size`);
+  }
+
+  const rank = new SuffixArray("banana");
+  (rank as unknown as { rankValues: Int32Array }).rankValues[0] = 99;
+  assert.notEqual(rank.validate(), true);
+
+  const rmq = new SuffixArray("banana");
+  const before = rmq as unknown as { rmqTable: Int32Array[] };
+  assert.equal(before.rmqTable.length, 0, "RMQ is built lazily");
+  assert.equal(rmq.validate(), true);
+  const table = before.rmqTable;
+  assert.ok(table.length > 1);
+  (table[1] as Int32Array)[0] = 999;
+  assert.notEqual(rmq.validate(), true);
+});
+
+interface DebugSuffixNode {
+  leaf: boolean;
+  start: number;
+  end: number;
+  suffixLink: DebugSuffixNode | null;
+  children: Map<number, DebugSuffixNode>;
+}
+
+function collectSuffixNodes(tree: SuffixTree): DebugSuffixNode[] {
+  const root = (tree as unknown as { root: DebugSuffixNode }).root;
+  const nodes: DebugSuffixNode[] = [];
+  const stack: DebugSuffixNode[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop() as DebugSuffixNode;
+    nodes.push(node);
+    if (!node.leaf) {
+      stack.push(...node.children.values());
+    }
+  }
+  return nodes;
+}
+
+test("SuffixTree validate checks suffix links and edge-label content", () => {
+  const links = new SuffixTree("banana");
+  const root = (links as unknown as { root: DebugSuffixNode }).root;
+  for (const node of collectSuffixNodes(links)) {
+    if (node !== root && !node.leaf) {
+      node.suffixLink = root;
+    }
+  }
+  assert.notEqual(links.validate(), true);
+
+  const labels = new SuffixTree("mississippi");
+  const state = labels as unknown as {
+    codes: Int32Array;
+    root: DebugSuffixNode;
+  };
+  const target = collectSuffixNodes(labels).find(
+    (node) =>
+      node !== state.root && !node.leaf && node.end - node.start + 1 >= 2,
+  );
+  assert.ok(target);
+  const length = target.end - target.start + 1;
+  let relabelled = false;
+  for (let start = 0; start + length <= state.codes.length; start++) {
+    if (
+      start !== target.start &&
+      state.codes[start] === state.codes[target.start] &&
+      state.codes[start + 1] !== state.codes[target.start + 1]
+    ) {
+      target.start = start;
+      target.end = start + length - 1;
+      relabelled = true;
+      break;
+    }
+  }
+  assert.equal(relabelled, true);
+  assert.notEqual(labels.validate(), true);
+});
+
+test("longestCommonSubstring returns the earliest pair on ties", () => {
+  for (const variant of variants) {
+    assert.deepEqual(
+      variant.create("aa").longestCommonSubstring(variant.create("a")),
+      { startA: 0, startB: 0, length: 1 },
+      `${variant.name} tie`,
+    );
+    assert.deepEqual(
+      variant.create("aaa").longestCommonSubstring(variant.create("aa")),
+      { startA: 0, startB: 0, length: 2 },
+      `${variant.name} longer tie`,
+    );
+  }
+
+  const other = {
+    textLength: 1,
+    contains: (pattern: string) => "a".includes(pattern),
+    search: (pattern: string) => (pattern === "a" ? [0] : []),
+  } as unknown as StringIndex;
+  assert.deepEqual(new SuffixArray("aa").longestCommonSubstring(other), {
+    startA: 0,
+    startB: 0,
+    length: 1,
+  });
+});
+
+test("the longestCommonSubstring fallback tolerates alphabet RangeErrors", () => {
+  const other = {
+    textLength: 3,
+    contains: (pattern: string) => {
+      if (/[^\x00-\x7f]/.test(pattern)) {
+        throw new RangeError("pattern must be ASCII");
+      }
+      return "abc".includes(pattern);
+    },
+    search: (pattern: string) => {
+      if (/[^\x00-\x7f]/.test(pattern)) {
+        throw new RangeError("pattern must be ASCII");
+      }
+      return bruteSearch("abc", pattern);
+    },
+  } as unknown as StringIndex;
+  assert.deepEqual(new SuffixArray("😀a").longestCommonSubstring(other), {
+    startA: 2,
+    startB: 0,
+    length: 1,
+  });
+});
+
+test("BWT places a non-smallest terminator in lexicographic order", () => {
+  for (const [text, terminator] of [
+    ["hello world", "$"],
+    ["abc", "~"],
+    ["abc", "$"],
+  ] as const) {
+    const index = new SuffixArray(text, { terminator });
+    const transform = index.bwt();
+    assert.equal(transform.last.length, text.length + 1);
+    assert.equal(
+      inverseBwt(transform.last, transform.primaryIndex),
+      `${text}${terminator}`,
+      `${JSON.stringify(text)} with ${JSON.stringify(terminator)}`,
+    );
+    assert.equal(index.validate(), true);
+  }
+});
+
+test("malformed suffix payloads throw TypeError and check the algorithm", () => {
+  for (const variant of variants) {
+    assert.throws(
+      () =>
+        variant.deserialize({
+          type: variant.type,
+          version: 1,
+          text: "a$b",
+          options: { terminator: "$" },
+        }),
+      TypeError,
+      `${variant.name} terminator in text`,
+    );
+    assert.throws(
+      () =>
+        variant.deserialize({
+          type: variant.type,
+          version: 1,
+          text: "abc",
+          options: { alphabet: "binary" },
+        }),
+      TypeError,
+      `${variant.name} alphabet`,
+    );
+    assert.throws(
+      () =>
+        variant.deserialize({
+          type: variant.type,
+          version: 1,
+          text: "abc",
+          options: { terminator: "$$" },
+        }),
+      TypeError,
+      `${variant.name} terminator length`,
+    );
+  }
+
+  assert.throws(
+    () =>
+      LCPArray.deserialize({
+        type: "LCPArray",
+        version: 1,
+        text: "abc",
+        algorithm: "quick",
+      }),
+    TypeError,
+  );
+  assert.throws(
+    () =>
+      LCPArray.deserialize({
+        type: "LCPArray",
+        version: 1,
+        text: "abc",
+        algorithm: "doubling",
+      }),
+    TypeError,
+  );
 });

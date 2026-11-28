@@ -10,7 +10,8 @@ export interface ResolvedSuffixOptions {
 
 /**
  * O(1): validates optional suffix options and fills in the defaults (`unicode`, `"\0"`).
- * Throws `TypeError` for unknown alphabets or non-string terminators.
+ * Throws `TypeError` when the options value is not an object, the alphabet is unknown, or the
+ * terminator is not a string; throws `RangeError` when the terminator is not exactly one code unit.
  */
 export function resolveSuffixOptions(options?: SuffixOptions): ResolvedSuffixOptions {
   if (options === undefined) {
@@ -31,6 +32,31 @@ export function resolveSuffixOptions(options?: SuffixOptions): ResolvedSuffixOpt
     throw new RangeError("terminator must be exactly one code unit");
   }
   return { alphabet, terminator };
+}
+
+/**
+ * O(1): merges serialized suffix options with explicit overrides. Only defined override fields win,
+ * so `{ alphabet: undefined }` cannot erase the options stored in the payload. Throws `TypeError`
+ * when an override value is not an object.
+ */
+export function mergeSuffixOptions(
+  serialized: SuffixOptions,
+  overrides?: SuffixOptions,
+): SuffixOptions {
+  if (overrides === undefined) {
+    return { ...serialized };
+  }
+  if (overrides === null || typeof overrides !== "object" || Array.isArray(overrides)) {
+    throw new TypeError("suffix options must be an object");
+  }
+  const merged: SuffixOptions = { ...serialized };
+  if (overrides.alphabet !== undefined) {
+    merged.alphabet = overrides.alphabet;
+  }
+  if (overrides.terminator !== undefined) {
+    merged.terminator = overrides.terminator;
+  }
+  return merged;
 }
 
 /**

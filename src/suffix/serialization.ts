@@ -22,6 +22,11 @@ export function readSuffixPayload(json: unknown, type: string): SuffixPayload {
   return { text, options, record };
 }
 
+/** O(1): rewrites construction `RangeError`s from a decoded payload as `TypeError`s. */
+export function asPayloadError(error: unknown): unknown {
+  return error instanceof RangeError ? new TypeError(error.message) : error;
+}
+
 /** O(1): reads an optional serialized algorithm tag. */
 export function readSuffixAlgorithm(
   record: Record<string, unknown>,

@@ -10,7 +10,13 @@ export type TrieAlphabet = "binary" | "ascii" | "unicode";
 export interface TrieOptions {
   /** Reject keys outside the selected alphabet; defaults to `unicode`. */
   alphabet?: TrieAlphabet;
-  /** Fold keys with `toLowerCase()`; defaults to `true`. The empty string is always valid. */
+  /**
+   * When `false`, keys are case-folded with `toLowerCase()` one Unicode code point at a time,
+   * keeping the UTF-16 length stable (a code point such as `"İ"` whose lowercase form changes
+   * length is left unchanged). Defaults to `true`, meaning keys are stored as written. The same
+   * rule is used by every trie and Aho-Corasick, so supplementary-plane letters fold too and match
+   * offsets stay aligned. The empty string is always valid.
+   */
   caseSensitive?: boolean;
 }
 

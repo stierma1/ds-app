@@ -1,5 +1,6 @@
 import { SuffixBase } from "./base.ts";
-import { readSuffixPayload } from "./serialization.ts";
+import { mergeSuffixOptions } from "./options.ts";
+import { asPayloadError, readSuffixPayload } from "./serialization.ts";
 import type { SuffixOptions } from "./types.ts";
 
 interface SuffixNode {
@@ -18,12 +19,14 @@ interface Frame {
   keys: number[];
   index: number;
   count: number;
+  hash1: number;
+  hash2: number;
 }
 
 /**
  * Ukkonen suffix tree over the text plus a unique smallest sentinel. Edge labels are
- * `[start, end]` ranges into the encoded text, so no substring is copied. Leaves carry cached
- * counts, which makes `count` `O(m)`.
+ * `[start, end]` ranges into the encoded text, so no substring is copied. Every node caches its
+ * subtree leaf count, which makes `count` `O(m)`.
  */
 export class SuffixTree extends SuffixBase {
   private root!: SuffixNode;
@@ -42,13 +45,13 @@ export class SuffixTree extends SuffixBase {
     return "SuffixTree";
   }
 
-  /** O(n): true when the text contains `pattern`. */
+  /** O(m): true when the text contains `pattern`. */
   override contains(pattern: string): boolean {
     this.assertPattern(pattern);
     return this.findNode(pattern) !== null;
   }
 
-  /** O(m): number of occurrences, read from the matched node's cached leaf count. */
+  /** O(m): number of occurrences, read from the matched node's cached subtree leaf count. */
   override count(pattern: string): number {
     this.assertPattern(pattern);
     const node = this.findNode(pattern);
@@ -81,7 +84,9 @@ export class SuffixTree extends SuffixBase {
     return starts;
   }
 
-  /** O(n): rebuilds the suffix tree from `_text` with Ukkonen's algorithm. */
+  /**
+   * O(n) for a constant alphabet, O(n log σ) for a general alphabet; the RMQ is built lazily.
+   */
   protected override rebuild(): void {
     const root = this.createNode(0, -1, false);
     root.suffixLink = root;
@@ -97,7 +102,7 @@ export class SuffixTree extends SuffixBase {
     this.loadSuffixArray(this.finish());
   }
 
-  /** O(n): checks the shared suffix/LCP invariants plus every tree edge and leaf count. */
+  /** O(n log n): checks the shared suffix/LCP invariants plus every tree edge, leaf count, and link. */
   override validate(): true | string {
     const shared = super.validate();
     if (shared !== true) {
@@ -110,7 +115,38 @@ export class SuffixTree extends SuffixBase {
       return "root suffix link must point to the root";
     }
     const total = this.codes.length;
+
+    const BASE1 = 911382323;
+    const BASE2 = 972663749;
+    const powers1 = new Int32Array(total + 1);
+    const powers2 = new Int32Array(total + 1);
+    const prefix1 = new Int32Array(total + 1);
+    const prefix2 = new Int32Array(total + 1);
+    powers1[0] = 1;
+    powers2[0] = 1;
+    for (let index = 1; index <= total; index++) {
+      powers1[index] = Math.imul(powers1[index - 1] as number, BASE1);
+      powers2[index] = Math.imul(powers2[index - 1] as number, BASE2);
+    }
+    for (let index = 0; index < total; index++) {
+      const code = this.codes[index] as number;
+      prefix1[index + 1] =
+        (Math.imul(prefix1[index] as number, BASE1) + code) | 0;
+      prefix2[index + 1] =
+        (Math.imul(prefix2[index] as number, BASE2) + code) | 0;
+    }
+    const rangeHash = (
+      prefix: Int32Array,
+      powers: Int32Array,
+      start: number,
+      end: number,
+    ): number =>
+      ((prefix[end + 1] as number) -
+        Math.imul(prefix[start] as number, powers[end - start + 1] as number)) |
+      0;
+
     const seen = new Set<SuffixNode>();
+    const depths = new Map<SuffixNode, number>();
     const leafStarts = new Uint8Array(total);
     let leaves = 0;
     const stack: Frame[] = [this.makeFrame(this.root, 0)];
@@ -120,6 +156,7 @@ export class SuffixTree extends SuffixBase {
       const node = frame.node;
       if (!seen.has(node)) {
         seen.add(node);
+        depths.set(node, frame.depth);
         if (node !== this.root) {
           if (
             !Number.isInteger(node.start) ||
@@ -166,6 +203,12 @@ export class SuffixTree extends SuffixBase {
         if (frame.depth !== total - node.leafStart) {
           return "leaf depth does not match its suffix start";
         }
+        if (
+          frame.hash1 !== rangeHash(prefix1, powers1, node.leafStart, total - 1) ||
+          frame.hash2 !== rangeHash(prefix2, powers2, node.leafStart, total - 1)
+        ) {
+          return "leaf path does not match the text";
+        }
         stack.pop();
         if (stack.length > 0) {
           (stack[stack.length - 1] as Frame).count++;
@@ -182,7 +225,18 @@ export class SuffixTree extends SuffixBase {
         if ((this.codes[child.start] as number) !== key) {
           return "child key does not match its edge label";
         }
-        stack.push(this.makeFrame(child, frame.depth + this.edgeLength(child)));
+        const length = this.edgeLength(child);
+        const end = child.start + length - 1;
+        const childFrame = this.makeFrame(child, frame.depth + length);
+        childFrame.hash1 =
+          (Math.imul(frame.hash1, powers1[length] as number) +
+            rangeHash(prefix1, powers1, child.start, end)) |
+          0;
+        childFrame.hash2 =
+          (Math.imul(frame.hash2, powers2[length] as number) +
+            rangeHash(prefix2, powers2, child.start, end)) |
+          0;
+        stack.push(childFrame);
         continue;
       }
       if (node.leafCount !== frame.count) {
@@ -194,6 +248,24 @@ export class SuffixTree extends SuffixBase {
       }
     }
 
+    for (const node of seen) {
+      if (node === this.root || node.leaf) {
+        continue;
+      }
+      const link = node.suffixLink;
+      if (link === null) {
+        return "internal node is missing a suffix link";
+      }
+      const linkDepth = depths.get(link);
+      if (linkDepth === undefined) {
+        return "suffix link points outside the tree";
+      }
+      const nodeDepth = depths.get(node) as number;
+      if (linkDepth !== nodeDepth - 1) {
+        return "suffix link does not point to the proper suffix";
+      }
+    }
+
     if (leaves !== total) {
       return `tree has ${leaves} leaves, expected ${total}`;
     }
@@ -202,10 +274,17 @@ export class SuffixTree extends SuffixBase {
 
   static deserialize(json: unknown, options?: SuffixOptions): SuffixTree {
     const payload = readSuffixPayload(json, "SuffixTree");
-    return new SuffixTree(payload.text, { ...payload.options, ...options });
+    try {
+      return new SuffixTree(
+        payload.text,
+        mergeSuffixOptions(payload.options, options),
+      );
+    } catch (error) {
+      throw asPayloadError(error);
+    }
   }
 
-  /** O(1): one extension of Ukkonen's implicit suffix tree. */
+  /** Amortized O(1): one extension step, with O(n) total work over the whole build. */
   private extend(position: number): void {
     this.leafEnd = position;
     this.remaining++;
@@ -324,6 +403,8 @@ export class SuffixTree extends SuffixBase {
       keys: node.leaf ? [] : [...node.children.keys()].sort((left, right) => left - right),
       index: 0,
       count: 0,
+      hash1: 0,
+      hash2: 0,
     };
   }
 

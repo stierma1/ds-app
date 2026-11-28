@@ -1,5 +1,6 @@
 import { assertDefined } from "../core/index.ts";
 import { compareCodeUnits, TrieBase } from "./base.ts";
+import { mergeTrieOptions } from "./options.ts";
 import { loadTrieEntries, readTrieEntries } from "./serialization.ts";
 import type { TrieOptions } from "./types.ts";
 
@@ -40,10 +41,45 @@ export class TernarySearchTrie<V> extends TrieBase<V> {
       this.touch();
       return this;
     }
-    const [root, added] = this.insert(this.root, canonical, 0, value);
-    this.root = root;
-    if (added) {
+    if (this.root === null) {
+      this.root = this.createChain(canonical, 0, value);
       this._size++;
+      this.touch();
+      return this;
+    }
+    let node = this.root;
+    let index = 0;
+    while (true) {
+      const comparison = compareCodeUnits(canonical[index] as string, node.char);
+      if (comparison < 0) {
+        if (node.left === null) {
+          node.left = this.createChain(canonical, index, value);
+          this._size++;
+          break;
+        }
+        node = node.left;
+      } else if (comparison > 0) {
+        if (node.right === null) {
+          node.right = this.createChain(canonical, index, value);
+          this._size++;
+          break;
+        }
+        node = node.right;
+      } else if (index === canonical.length - 1) {
+        if (node.value === undefined) {
+          this._size++;
+        }
+        node.value = value;
+        break;
+      } else {
+        if (node.mid === null) {
+          node.mid = this.createChain(canonical, index + 1, value);
+          this._size++;
+          break;
+        }
+        index++;
+        node = node.mid;
+      }
     }
     this.touch();
     return this;
@@ -90,11 +126,72 @@ export class TernarySearchTrie<V> extends TrieBase<V> {
       this.touch();
       return true;
     }
-    const [root, removed] = this.deleteNode(this.root, canonical, 0);
-    if (!removed) {
+    if (this.root === null) {
       return false;
     }
-    this.root = root;
+    const path: Array<{ parent: TernaryNode<V>; slot: "left" | "mid" | "right" }> = [];
+    let node: TernaryNode<V> | null = this.root;
+    let index = 0;
+    let terminal: TernaryNode<V> | null = null;
+    while (node !== null) {
+      const comparison = compareCodeUnits(canonical[index] as string, node.char);
+      if (comparison < 0) {
+        if (node.left === null) {
+          return false;
+        }
+        path.push({ parent: node, slot: "left" });
+        node = node.left;
+      } else if (comparison > 0) {
+        if (node.right === null) {
+          return false;
+        }
+        path.push({ parent: node, slot: "right" });
+        node = node.right;
+      } else if (index === canonical.length - 1) {
+        terminal = node.value === undefined ? null : node;
+        break;
+      } else {
+        if (node.mid === null) {
+          return false;
+        }
+        path.push({ parent: node, slot: "mid" });
+        index++;
+        node = node.mid;
+      }
+    }
+    if (terminal === null) {
+      return false;
+    }
+    terminal.value = undefined;
+    let current = terminal;
+    let step = path.length - 1;
+    while (true) {
+      if (current.value !== undefined || current.mid !== null) {
+        break;
+      }
+      const link =
+        step >= 0
+          ? (path[step] as {
+              parent: TernaryNode<V>;
+              slot: "left" | "mid" | "right";
+            })
+          : null;
+      if (link === null) {
+        this.root =
+          current.left === null && current.right === null
+            ? null
+            : this.removePositionNode(current);
+        break;
+      }
+      if (current.left === null && current.right === null) {
+        link.parent[link.slot] = null;
+        current = link.parent;
+        step--;
+        continue;
+      }
+      link.parent[link.slot] = this.removePositionNode(current);
+      break;
+    }
     this._size--;
     this.touch();
     return true;
@@ -192,18 +289,29 @@ export class TernarySearchTrie<V> extends TrieBase<V> {
     this.touch();
   }
 
-  /** O(n): checks the per-position BST bounds, pruned nodes, cycles, and the terminal count. */
+  /** O(n): checks BST bounds, pruned/dead nodes, cycles, and the terminal count. */
   override validate(): true | string {
-    const seen = new Set<TernaryNode<V>>();
     let terminals = this.emptyValue === undefined ? 0 : 1;
-    const visit = (
-      node: TernaryNode<V> | null,
-      lower: string | null,
-      upper: string | null,
-    ): true | string => {
-      if (node === null) {
-        return true;
-      }
+    const seen = new Set<TernaryNode<V>>();
+    const order: Array<{
+      node: TernaryNode<V>;
+      left: TernaryNode<V> | null;
+      mid: TernaryNode<V> | null;
+      right: TernaryNode<V> | null;
+    }> = [];
+    const stack: Array<{
+      node: TernaryNode<V>;
+      lower: string | null;
+      upper: string | null;
+    }> = this.root === null ? [] : [{ node: this.root, lower: null, upper: null }];
+
+    while (stack.length > 0) {
+      const frame = stack.pop() as {
+        node: TernaryNode<V>;
+        lower: string | null;
+        upper: string | null;
+      };
+      const node = frame.node;
       if (seen.has(node)) {
         return "cycle or shared node detected";
       }
@@ -211,129 +319,119 @@ export class TernarySearchTrie<V> extends TrieBase<V> {
       if (node.char.length !== 1) {
         return `node character ${JSON.stringify(node.char)} is not a single code unit`;
       }
-      if (lower !== null && compareCodeUnits(node.char, lower) <= 0) {
+      if (frame.lower !== null && compareCodeUnits(node.char, frame.lower) <= 0) {
         return "ternary search tree ordering is violated";
       }
-      if (upper !== null && compareCodeUnits(node.char, upper) >= 0) {
+      if (frame.upper !== null && compareCodeUnits(node.char, frame.upper) >= 0) {
         return "ternary search tree ordering is violated";
       }
-      if (
-        node.value === undefined &&
-        node.left === null &&
-        node.mid === null &&
-        node.right === null
-      ) {
+      if (this.isEmptyNode(node)) {
         return "leaf node has no value";
+      }
+      if (node.value === undefined && node.mid === null) {
+        return "node without a value has no continuation";
       }
       if (node.value !== undefined) {
         terminals++;
       }
-      const left = visit(node.left, lower, node.char);
-      if (left !== true) {
-        return left;
+      order.push({
+        node,
+        left: node.left,
+        mid: node.mid,
+        right: node.right,
+      });
+      if (node.right !== null) {
+        stack.push({ node: node.right, lower: node.char, upper: frame.upper });
       }
-      const mid = visit(node.mid, null, null);
-      if (mid !== true) {
-        return mid;
+      if (node.mid !== null) {
+        stack.push({ node: node.mid, lower: null, upper: null });
       }
-      return visit(node.right, node.char, upper);
-    };
-    const result = visit(this.root, null, null);
-    if (result !== true) {
-      return result;
+      if (node.left !== null) {
+        stack.push({ node: node.left, lower: frame.lower, upper: node.char });
+      }
     }
+
+    const hasTerminal = new Map<TernaryNode<V>, boolean>();
+    for (let index = order.length - 1; index >= 0; index--) {
+      const entry = order[index] as {
+        node: TernaryNode<V>;
+        left: TernaryNode<V> | null;
+        mid: TernaryNode<V> | null;
+        right: TernaryNode<V> | null;
+      };
+      const live =
+        entry.node.value !== undefined ||
+        (entry.left !== null && hasTerminal.get(entry.left) === true) ||
+        (entry.mid !== null && hasTerminal.get(entry.mid) === true) ||
+        (entry.right !== null && hasTerminal.get(entry.right) === true);
+      if (!live) {
+        return "node has no terminal value in its subtree";
+      }
+      hasTerminal.set(entry.node, live);
+    }
+
     if (terminals !== this._size) {
       return `size ${this._size} does not match ${terminals} terminals`;
     }
     return true;
   }
 
-  private insert(
-    node: TernaryNode<V> | null,
-    key: string,
-    index: number,
-    value: V,
-  ): [TernaryNode<V>, boolean] {
-    const char = key[index] as string;
-    if (node === null) {
-      const created: TernaryNode<V> = {
-        char,
+  private createChain(key: string, index: number, value: V): TernaryNode<V> {
+    const first: TernaryNode<V> = {
+      char: key[index] as string,
+      value: undefined,
+      left: null,
+      mid: null,
+      right: null,
+    };
+    let current = first;
+    for (let position = index + 1; position < key.length; position++) {
+      const next: TernaryNode<V> = {
+        char: key[position] as string,
         value: undefined,
         left: null,
         mid: null,
         right: null,
       };
-      if (index === key.length - 1) {
-        created.value = value;
-        return [created, true];
-      }
-      const [mid, added] = this.insert(null, key, index + 1, value);
-      created.mid = mid;
-      return [created, added];
+      current.mid = next;
+      current = next;
     }
-
-    const comparison = compareCodeUnits(char, node.char);
-    if (comparison < 0) {
-      const [left, added] = this.insert(node.left, key, index, value);
-      node.left = left;
-      return [node, added];
-    }
-    if (comparison > 0) {
-      const [right, added] = this.insert(node.right, key, index, value);
-      node.right = right;
-      return [node, added];
-    }
-    if (index === key.length - 1) {
-      const added = node.value === undefined;
-      node.value = value;
-      return [node, added];
-    }
-    const [mid, added] = this.insert(node.mid, key, index + 1, value);
-    node.mid = mid;
-    return [node, added];
+    current.value = value;
+    return first;
   }
 
-  private deleteNode(
-    node: TernaryNode<V> | null,
-    key: string,
-    index: number,
-  ): [TernaryNode<V> | null, boolean] {
-    if (node === null) {
-      return [null, false];
-    }
-    const comparison = compareCodeUnits(key[index] as string, node.char);
-    let removed = false;
-    if (comparison < 0) {
-      const [left, removedLeft] = this.deleteNode(node.left, key, index);
-      node.left = left;
-      removed = removedLeft;
-    } else if (comparison > 0) {
-      const [right, removedRight] = this.deleteNode(node.right, key, index);
-      node.right = right;
-      removed = removedRight;
-    } else if (index === key.length - 1) {
-      if (node.value === undefined) {
-        return [node, false];
-      }
-      node.value = undefined;
-      removed = true;
-    } else {
-      const [mid, removedMid] = this.deleteNode(node.mid, key, index + 1);
-      node.mid = mid;
-      removed = removedMid;
-    }
-    if (!removed) {
-      return [node, false];
-    }
-    if (
+  private isEmptyNode(node: TernaryNode<V>): boolean {
+    return (
       node.value === undefined &&
       node.left === null &&
       node.mid === null &&
       node.right === null
-    ) {
-      return [null, true];
+    );
+  }
+
+  /**
+   * Removes a node that has no value and no mid child by splicing one of its BST children into
+   * place. Such a node is only a pivot at its key position, so the successor preserves ordering.
+   */
+  private removePositionNode(node: TernaryNode<V>): TernaryNode<V> {
+    if (node.left === null) {
+      return node.right as TernaryNode<V>;
     }
-    return [node, true];
+    if (node.right === null) {
+      return node.left;
+    }
+    let successorParent = node;
+    let successor = node.right;
+    while (successor.left !== null) {
+      successorParent = successor;
+      successor = successor.left;
+    }
+    if (successorParent !== node) {
+      successorParent.left = successor.right;
+      successor.right = node.right;
+    }
+    successor.left = node.left;
+    return successor;
   }
 
   private collectFrom(
@@ -344,13 +442,39 @@ export class TernarySearchTrie<V> extends TrieBase<V> {
     if (node === null) {
       return;
     }
-    this.collectFrom(node.left, base, out);
-    const key = base + node.char;
-    if (node.value !== undefined) {
-      out.push([key, node.value]);
+    type Action =
+      | { kind: "visit"; node: TernaryNode<V> | null }
+      | { kind: "emit"; node: TernaryNode<V> }
+      | { kind: "push"; char: string }
+      | { kind: "pop" };
+    const path = base === "" ? [] : base.split("");
+    const actions: Action[] = [{ kind: "visit", node }];
+    while (actions.length > 0) {
+      const action = actions.pop() as Action;
+      if (action.kind === "visit") {
+        const current = action.node;
+        if (current === null) {
+          continue;
+        }
+        actions.push({ kind: "visit", node: current.right });
+        actions.push({ kind: "pop" });
+        actions.push({ kind: "visit", node: current.mid });
+        actions.push({ kind: "push", char: current.char });
+        actions.push({ kind: "emit", node: current });
+        actions.push({ kind: "visit", node: current.left });
+      } else if (action.kind === "emit") {
+        if (action.node.value !== undefined) {
+          out.push([
+            path.join("") + action.node.char,
+            action.node.value,
+          ]);
+        }
+      } else if (action.kind === "push") {
+        path.push(action.char);
+      } else {
+        path.pop();
+      }
     }
-    this.collectFrom(node.mid, key, out);
-    this.collectFrom(node.right, base, out);
   }
 
   static deserialize<V>(
@@ -358,7 +482,7 @@ export class TernarySearchTrie<V> extends TrieBase<V> {
     options?: TrieOptions,
   ): TernarySearchTrie<V> {
     const payload = readTrieEntries<V>(json, "TernarySearchTrie");
-    const trie = new TernarySearchTrie<V>({ ...payload.options, ...options });
+    const trie = new TernarySearchTrie<V>(mergeTrieOptions(payload.options, options));
     loadTrieEntries(trie, payload.entries);
     return trie;
   }

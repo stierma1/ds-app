@@ -1,5 +1,6 @@
 import { assertDefined } from "../core/index.ts";
 import { compareCodeUnits, TrieBase } from "./base.ts";
+import { mergeTrieOptions } from "./options.ts";
 import { loadTrieEntries, readTrieEntries } from "./serialization.ts";
 import type { TrieOptions } from "./types.ts";
 
@@ -9,7 +10,6 @@ const BITS_PER_SYMBOL = 17;
 interface PatriciaLeaf<V> {
   kind: "leaf";
   key: string;
-  bits: number[];
   value: V;
 }
 
@@ -43,33 +43,32 @@ export class PatriciaTrie<V> extends TrieBase<V> {
   set(key: string, value: V): this {
     const canonical = this.normalize(key);
     assertDefined(value, "value");
-    const bits = encodeKey(canonical);
     if (this.root === null) {
-      this.root = { kind: "leaf", key: canonical, bits, value };
+      this.root = { kind: "leaf", key: canonical, value };
       this._size = 1;
       this.touch();
       return this;
     }
 
-    const leaf = this.findLeaf(bits);
+    const leaf = this.findLeaf(canonical);
     if (leaf.key === canonical) {
       leaf.value = value;
       this.touch();
       return this;
     }
 
-    const split = firstDifference(bits, leaf.bits);
+    const split = firstDifferenceKeys(canonical, leaf.key);
     let parent: PatriciaInternal<V> | null = null;
     let side: "left" | "right" | null = null;
     let current: PatriciaNode<V> = this.root;
     while (current.kind === "internal" && current.bit < split) {
       parent = current;
-      side = bitAt(bits, current.bit) === 0 ? "left" : "right";
+      side = keyBit(canonical, current.bit) === 0 ? "left" : "right";
       current = side === "left" ? current.left : current.right;
     }
 
-    const oldSide = bitAt(leaf.bits, split);
-    const newLeaf: PatriciaLeaf<V> = { kind: "leaf", key: canonical, bits, value };
+    const oldSide = keyBit(leaf.key, split);
+    const newLeaf: PatriciaLeaf<V> = { kind: "leaf", key: canonical, value };
     const created: PatriciaInternal<V> = {
       kind: "internal",
       bit: split,
@@ -90,11 +89,11 @@ export class PatriciaTrie<V> extends TrieBase<V> {
 
   /** O(L): walks split bits and compares the reached leaf's full key. */
   get(key: string): V | undefined {
+    const canonical = this.normalize(key);
     if (this.root === null) {
       return undefined;
     }
-    const canonical = this.normalize(key);
-    const leaf = this.findLeaf(encodeKey(canonical));
+    const leaf = this.findLeaf(canonical);
     return leaf.key === canonical ? leaf.value : undefined;
   }
 
@@ -105,11 +104,10 @@ export class PatriciaTrie<V> extends TrieBase<V> {
 
   /** O(L): removes the leaf and splices its parent out of the tree. */
   delete(key: string): boolean {
+    const canonical = this.normalize(key);
     if (this.root === null) {
       return false;
     }
-    const canonical = this.normalize(key);
-    const bits = encodeKey(canonical);
     let parent: PatriciaInternal<V> | null = null;
     let grand: PatriciaInternal<V> | null = null;
     let side: "left" | "right" | null = null;
@@ -119,7 +117,7 @@ export class PatriciaTrie<V> extends TrieBase<V> {
       grand = parent;
       grandSide = side;
       parent = current;
-      side = bitAt(bits, current.bit) === 0 ? "left" : "right";
+      side = keyBit(canonical, current.bit) === 0 ? "left" : "right";
       current = side === "left" ? current.left : current.right;
     }
     if (current.key !== canonical) {
@@ -148,13 +146,18 @@ export class PatriciaTrie<V> extends TrieBase<V> {
     if (canonical.length === 0) {
       return this._size > 0;
     }
-    let found = false;
-    this.forEachLeaf((leaf) => {
-      if (!found && leaf.key.startsWith(canonical)) {
-        found = true;
+    if (this.root === null) {
+      return false;
+    }
+    const prefixBits = canonical.length * BITS_PER_SYMBOL;
+    let node = this.root;
+    while (node.kind === "internal") {
+      if (node.bit >= prefixBits) {
+        return firstLeaf(node).key.startsWith(canonical);
       }
-    });
-    return found;
+      node = keyBit(canonical, node.bit) === 0 ? node.left : node.right;
+    }
+    return node.key.startsWith(canonical);
   }
 
   /** O(L²): probes progressively shorter prefixes through the bit tree. */
@@ -189,7 +192,10 @@ export class PatriciaTrie<V> extends TrieBase<V> {
     this.touch();
   }
 
-  /** O(nL): verifies bit order, leaf encodings, split sides, cycles, and the terminal count. */
+  /**
+   * O(nL): checks cycles, strictly increasing split bits, the first-leaf bit on each side of a
+   * split, duplicate or undefined leaves, and the leaf count.
+   */
   override validate(): true | string {
     if (this.root === null) {
       return this._size === 0 ? true : "non-empty size with an empty root";
@@ -197,53 +203,67 @@ export class PatriciaTrie<V> extends TrieBase<V> {
     const seen = new Set<PatriciaNode<V>>();
     const keys = new Set<string>();
     let leaves = 0;
-    const visit = (node: PatriciaNode<V>, ancestorBit: number): true | string => {
-      if (seen.has(node)) {
-        return "cycle or shared node detected";
-      }
-      seen.add(node);
-      if (node.kind === "leaf") {
-        if (node.value === undefined) {
-          return `leaf for ${JSON.stringify(node.key)} has an undefined value`;
+    const stack: Array<{
+      node: PatriciaNode<V>;
+      ancestorBit: number;
+      phase: 0 | 1;
+    }> = [{ node: this.root, ancestorBit: -1, phase: 0 }];
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1] as {
+        node: PatriciaNode<V>;
+        ancestorBit: number;
+        phase: 0 | 1;
+      };
+      const node = frame.node;
+      if (frame.phase === 0) {
+        if (seen.has(node)) {
+          return "cycle or shared node detected";
         }
-        if (keys.has(node.key)) {
-          return `duplicate leaf for ${JSON.stringify(node.key)}`;
+        seen.add(node);
+        if (node.kind === "leaf") {
+          if (node.value === undefined) {
+            return `leaf for ${JSON.stringify(node.key)} has an undefined value`;
+          }
+          if (keys.has(node.key)) {
+            return `duplicate leaf for ${JSON.stringify(node.key)}`;
+          }
+          keys.add(node.key);
+          leaves++;
+          stack.pop();
+          continue;
         }
-        keys.add(node.key);
-        const expected = encodeKey(node.key);
-        if (!sameBits(expected, node.bits)) {
-          return `leaf for ${JSON.stringify(node.key)} has a stale bit encoding`;
+        if (!Number.isInteger(node.bit) || node.bit < 0) {
+          return "internal node has an invalid split bit";
         }
-        leaves++;
-        return true;
+        if (node.bit <= frame.ancestorBit) {
+          return "internal split bits do not strictly increase along a path";
+        }
+        frame.phase = 1;
+        stack.push({
+          node: node.right,
+          ancestorBit: node.bit,
+          phase: 0,
+        });
+        stack.push({
+          node: node.left,
+          ancestorBit: node.bit,
+          phase: 0,
+        });
+        continue;
       }
-      if (!Number.isInteger(node.bit) || node.bit < 0) {
-        return "internal node has an invalid split bit";
-      }
-      if (node.bit <= ancestorBit) {
-        return "internal split bits do not strictly increase along a path";
-      }
-      const leftResult = visit(node.left, node.bit);
-      if (leftResult !== true) {
-        return leftResult;
-      }
-      const rightResult = visit(node.right, node.bit);
-      if (rightResult !== true) {
-        return rightResult;
+      if (node.kind !== "internal") {
+        stack.pop();
+        continue;
       }
       const leftLeaf = firstLeaf(node.left);
       const rightLeaf = firstLeaf(node.right);
-      if (bitAt(leftLeaf.bits, node.bit) !== 0) {
+      if (keyBit(leftLeaf.key, node.bit) !== 0) {
         return "left subtree has a 1 at its parent split bit";
       }
-      if (bitAt(rightLeaf.bits, node.bit) !== 1) {
+      if (keyBit(rightLeaf.key, node.bit) !== 1) {
         return "right subtree has a 0 at its parent split bit";
       }
-      return true;
-    };
-    const result = visit(this.root, -1);
-    if (result !== true) {
-      return result;
+      stack.pop();
     }
     if (leaves !== this._size) {
       return `size ${this._size} does not match ${leaves} leaves`;
@@ -251,10 +271,10 @@ export class PatriciaTrie<V> extends TrieBase<V> {
     return true;
   }
 
-  private findLeaf(bits: number[]): PatriciaLeaf<V> {
+  private findLeaf(key: string): PatriciaLeaf<V> {
     let node = this.root as PatriciaNode<V>;
     while (node.kind === "internal") {
-      node = bitAt(bits, node.bit) === 0 ? node.left : node.right;
+      node = keyBit(key, node.bit) === 0 ? node.left : node.right;
     }
     return node;
   }
@@ -276,53 +296,55 @@ export class PatriciaTrie<V> extends TrieBase<V> {
 
   static deserialize<V>(json: unknown, options?: TrieOptions): PatriciaTrie<V> {
     const payload = readTrieEntries<V>(json, "PatriciaTrie");
-    const trie = new PatriciaTrie<V>({ ...payload.options, ...options });
+    const trie = new PatriciaTrie<V>(mergeTrieOptions(payload.options, options));
     loadTrieEntries(trie, payload.entries);
     return trie;
   }
 }
 
-function encodeKey(key: string): number[] {
-  const bits: number[] = [];
-  for (let index = 0; index < key.length; index++) {
-    appendSymbol(bits, key.charCodeAt(index));
-  }
-  appendSymbol(bits, SENTINEL);
-  return bits;
+function keyBitLength(key: string): number {
+  return (key.length + 1) * BITS_PER_SYMBOL;
 }
 
-function appendSymbol(bits: number[], symbol: number): void {
-  for (let shift = BITS_PER_SYMBOL - 1; shift >= 0; shift--) {
-    bits.push((symbol >> shift) & 1);
+function symbolAt(key: string, symbolIndex: number): number {
+  if (symbolIndex < key.length) {
+    return key.charCodeAt(symbolIndex);
   }
+  return symbolIndex === key.length ? SENTINEL : 0;
 }
 
-function bitAt(bits: readonly number[], index: number): number {
-  return bits[index] ?? 0;
+function keyBit(key: string, index: number): number {
+  const symbolIndex = Math.floor(index / BITS_PER_SYMBOL);
+  const symbol = symbolAt(key, symbolIndex);
+  const shift = BITS_PER_SYMBOL - 1 - (index % BITS_PER_SYMBOL);
+  return (symbol >> shift) & 1;
 }
 
-function firstDifference(left: readonly number[], right: readonly number[]): number {
-  const limit = Math.min(left.length, right.length);
-  let index = 0;
-  while (index < limit && left[index] === right[index]) {
-    index++;
-  }
-  if (index === limit && left.length !== right.length) {
-    return index;
-  }
-  return index;
-}
-
-function sameBits(left: readonly number[], right: readonly number[]): boolean {
-  if (left.length !== right.length) {
-    return false;
-  }
-  for (let index = 0; index < left.length; index++) {
-    if (left[index] !== right[index]) {
-      return false;
+function firstDifferenceKeys(left: string, right: string): number {
+  const common = Math.min(left.length, right.length);
+  for (let index = 0; index < common; index++) {
+    const leftCode = left.charCodeAt(index);
+    const rightCode = right.charCodeAt(index);
+    if (leftCode !== rightCode) {
+      return index * BITS_PER_SYMBOL + firstDifferenceBit(leftCode, rightCode);
     }
   }
-  return true;
+  if (left.length === right.length) {
+    return keyBitLength(left);
+  }
+  const longer = left.length > right.length ? left : right;
+  return common * BITS_PER_SYMBOL +
+    firstDifferenceBit(SENTINEL, longer.charCodeAt(common));
+}
+
+function firstDifferenceBit(left: number, right: number): number {
+  for (let bit = 0; bit < BITS_PER_SYMBOL; bit++) {
+    const shift = BITS_PER_SYMBOL - 1 - bit;
+    if (((left >> shift) & 1) !== ((right >> shift) & 1)) {
+      return bit;
+    }
+  }
+  return BITS_PER_SYMBOL;
 }
 
 function firstLeaf<V>(node: PatriciaNode<V>): PatriciaLeaf<V> {

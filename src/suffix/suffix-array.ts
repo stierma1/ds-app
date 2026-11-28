@@ -1,11 +1,18 @@
 import { buildSuffixArrayDoubling, buildSuffixArraySais } from "./algorithms.ts";
 import { SuffixBase } from "./base.ts";
-import { readSuffixAlgorithm, readSuffixPayload } from "./serialization.ts";
+import { mergeSuffixOptions } from "./options.ts";
+import {
+  asPayloadError,
+  readSuffixAlgorithm,
+  readSuffixPayload,
+} from "./serialization.ts";
 import type { SuffixArrayOptions, SuffixOptions } from "./types.ts";
 
 /**
- * Static suffix array over a single text. Prefix doubling builds in `O(n log n)`; SA-IS builds in
- * `O(n)` and is the default. Search is binary search over suffix order.
+ * Static suffix array over a single text. Prefix doubling constructs the suffix array in
+ * `O(n log n)`; SA-IS constructs it in `O(n)` and is the default. The shared sparse-table RMQ is
+ * built lazily on the first `lcp` query or `validate()` call. Search is binary search over suffix
+ * order.
  */
 export class SuffixArray extends SuffixBase {
   readonly algorithm: "doubling" | "sais";
@@ -24,7 +31,7 @@ export class SuffixArray extends SuffixBase {
     return { algorithm: this.algorithm };
   }
 
-  /** O(n) for SA-IS, O(n log n) for prefix doubling. */
+  /** O(n) for SA-IS, O(n log n) for prefix doubling; the RMQ is built lazily. */
   protected override rebuild(): void {
     const full =
       this.algorithm === "doubling"
@@ -35,12 +42,17 @@ export class SuffixArray extends SuffixBase {
 
   static deserialize(json: unknown, options?: SuffixArrayOptions): SuffixArray {
     const payload = readSuffixPayload(json, "SuffixArray");
-    const algorithm = readSuffixAlgorithm(payload.record);
-    return new SuffixArray(payload.text, {
-      ...payload.options,
-      ...(algorithm === undefined ? {} : { algorithm }),
-      ...options,
-    });
+    const storedAlgorithm = readSuffixAlgorithm(payload.record);
+    const merged = mergeSuffixOptions(payload.options, options);
+    const algorithm = options?.algorithm ?? storedAlgorithm;
+    try {
+      return new SuffixArray(payload.text, {
+        ...merged,
+        ...(algorithm === undefined ? {} : { algorithm }),
+      });
+    } catch (error) {
+      throw asPayloadError(error);
+    }
   }
 }
 
@@ -59,7 +71,18 @@ export class LCPArray extends SuffixArray {
 
   static override deserialize(json: unknown, options?: SuffixOptions): LCPArray {
     const payload = readSuffixPayload(json, "LCPArray");
-    return new LCPArray(payload.text, { ...payload.options, ...options });
+    const algorithm = readSuffixAlgorithm(payload.record);
+    if (algorithm !== undefined && algorithm !== "sais") {
+      throw new TypeError("LCPArray requires the sais algorithm");
+    }
+    try {
+      return new LCPArray(
+        payload.text,
+        mergeSuffixOptions(payload.options, options),
+      );
+    } catch (error) {
+      throw asPayloadError(error);
+    }
   }
 }
 

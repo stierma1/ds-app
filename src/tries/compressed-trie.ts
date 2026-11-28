@@ -1,5 +1,6 @@
 import { assertDefined } from "../core/index.ts";
 import { compareCodeUnits, TrieBase } from "./base.ts";
+import { mergeTrieOptions } from "./options.ts";
 import { loadTrieEntries, readTrieEntries } from "./serialization.ts";
 import type { TrieOptions } from "./types.ts";
 
@@ -189,7 +190,7 @@ export class CompressedTrie<V> extends TrieBase<V> {
         if (!child.label.startsWith(rest)) {
           return entries;
         }
-        this.collect(child, prefix, child.label.slice(rest.length), entries);
+        this.collect(child, prefix + child.label.slice(rest.length), entries);
         return entries;
       }
       if (!child.label.startsWith(rest.slice(0, child.label.length))) {
@@ -198,7 +199,7 @@ export class CompressedTrie<V> extends TrieBase<V> {
       position += child.label.length;
       node = child;
     }
-    this.collect(node, prefix, "", entries);
+    this.collect(node, prefix, entries);
     return entries;
   }
 
@@ -256,18 +257,21 @@ export class CompressedTrie<V> extends TrieBase<V> {
 
   private collect(
     node: RadixNode<V>,
-    keyPrefix: string,
-    edgeSuffix: string,
+    key: string,
     out: Array<[string, V]>,
   ): void {
-    const key = keyPrefix + edgeSuffix;
-    if (node.value !== undefined) {
-      out.push([key, node.value]);
-    }
-    const labels = [...node.children.keys()].sort(compareCodeUnits);
-    for (const char of labels) {
-      const child = node.children.get(char) as RadixNode<V>;
-      this.collect(child, key, child.label, out);
+    const stack: Array<{ node: RadixNode<V>; key: string }> = [{ node, key }];
+    while (stack.length > 0) {
+      const frame = stack.pop() as { node: RadixNode<V>; key: string };
+      if (frame.node.value !== undefined) {
+        out.push([frame.key, frame.node.value]);
+      }
+      const labels = [...frame.node.children.keys()].sort(compareCodeUnits);
+      for (let index = labels.length - 1; index >= 0; index--) {
+        const char = labels[index] as string;
+        const child = frame.node.children.get(char) as RadixNode<V>;
+        stack.push({ node: child, key: frame.key + child.label });
+      }
     }
   }
 
@@ -286,35 +290,47 @@ export class CompressedTrie<V> extends TrieBase<V> {
   }
 
   private deleteFrom(node: RadixNode<V>, key: string, position: number): boolean {
-    if (position === key.length) {
-      if (node.value === undefined) {
+    let current = node;
+    let cursor = position;
+    const path: Array<{ parent: RadixNode<V>; char: string; child: RadixNode<V> }> = [];
+    while (cursor < key.length) {
+      const char = key[cursor] as string;
+      const child = current.children.get(char);
+      if (child === undefined || !key.startsWith(child.label, cursor)) {
         return false;
       }
-      node.value = undefined;
-      return true;
+      path.push({ parent: current, char, child });
+      cursor += child.label.length;
+      current = child;
     }
-    const char = key[position] as string;
-    const child = node.children.get(char);
-    if (child === undefined || !key.startsWith(child.label, position)) {
+    if (current.value === undefined) {
       return false;
     }
-    if (!this.deleteFrom(child, key, position + child.label.length)) {
-      return false;
-    }
-    if (child.value === undefined && child.children.size === 0) {
-      node.children.delete(char);
-    } else if (child.value === undefined && child.children.size === 1) {
-      const iterator = child.children.values().next();
-      const only = iterator.value as RadixNode<V>;
-      only.label = child.label + only.label;
-      node.children.set(char, only);
+    current.value = undefined;
+    for (let index = path.length - 1; index >= 0; index--) {
+      const step = path[index] as {
+        parent: RadixNode<V>;
+        char: string;
+        child: RadixNode<V>;
+      };
+      const child = step.child;
+      if (child.value !== undefined || child.children.size > 1) {
+        break;
+      }
+      if (child.children.size === 0) {
+        step.parent.children.delete(step.char);
+      } else {
+        const only = child.children.values().next().value as RadixNode<V>;
+        only.label = child.label + only.label;
+        step.parent.children.set(step.char, only);
+      }
     }
     return true;
   }
 
   static deserialize<V>(json: unknown, options?: TrieOptions): CompressedTrie<V> {
     const payload = readTrieEntries<V>(json, "CompressedTrie");
-    const trie = new CompressedTrie<V>({ ...payload.options, ...options });
+    const trie = new CompressedTrie<V>(mergeTrieOptions(payload.options, options));
     loadTrieEntries(trie, payload.entries);
     return trie;
   }

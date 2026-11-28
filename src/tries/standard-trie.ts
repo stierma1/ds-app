@@ -1,5 +1,6 @@
 import { assertDefined } from "../core/index.ts";
 import { compareCodeUnits, TrieBase } from "./base.ts";
+import { mergeTrieOptions } from "./options.ts";
 import { loadTrieEntries, readTrieEntries } from "./serialization.ts";
 import type { TrieOptions } from "./types.ts";
 
@@ -117,23 +118,30 @@ export class StandardTrie<V> extends TrieBase<V> {
     return best;
   }
 
-  /** O(n): matches `prefix` and walks the subtree in lexicographic order. */
+  /** O(L + k): reaches the prefix node and walks its subtree in lexicographic order. */
   protected override collectEntries(prefix: string): Array<[string, V]> {
     const start = this.findNode(prefix);
     const entries: Array<[string, V]> = [];
     if (start === null) {
       return entries;
     }
-    const visit = (node: StandardNode<V>, key: string): void => {
-      if (node.value !== undefined) {
-        entries.push([key, node.value]);
+    const stack: Array<{ node: StandardNode<V>; key: string }> = [
+      { node: start, key: prefix },
+    ];
+    while (stack.length > 0) {
+      const frame = stack.pop() as { node: StandardNode<V>; key: string };
+      if (frame.node.value !== undefined) {
+        entries.push([frame.key, frame.node.value]);
       }
-      const chars = [...node.children.keys()].sort(compareCodeUnits);
-      for (const char of chars) {
-        visit(node.children.get(char) as StandardNode<V>, key + char);
+      const chars = [...frame.node.children.keys()].sort(compareCodeUnits);
+      for (let index = chars.length - 1; index >= 0; index--) {
+        const char = chars[index] as string;
+        stack.push({
+          node: frame.node.children.get(char) as StandardNode<V>,
+          key: frame.key + char,
+        });
       }
-    };
-    visit(start, prefix);
+    }
     return entries;
   }
 
@@ -191,7 +199,7 @@ export class StandardTrie<V> extends TrieBase<V> {
 
   static deserialize<V>(json: unknown, options?: TrieOptions): StandardTrie<V> {
     const payload = readTrieEntries<V>(json, "StandardTrie");
-    const trie = new StandardTrie<V>({ ...payload.options, ...options });
+    const trie = new StandardTrie<V>(mergeTrieOptions(payload.options, options));
     loadTrieEntries(trie, payload.entries);
     return trie;
   }

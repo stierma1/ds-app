@@ -56,6 +56,32 @@ export function assertAlphabet(
 }
 
 /**
+ * O(1): case-folds one Unicode code point. Folding is length-preserving: when `toLowerCase()`
+ * would change the UTF-16 length (for example `"İ"`), the original code point is kept. Every trie
+ * and Aho-Corasick use this same rule, so their canonical strings and match offsets agree.
+ */
+export function foldSymbol(char: string, caseSensitive: boolean): string {
+  if (caseSensitive) {
+    return char;
+  }
+  const folded = char.toLowerCase();
+  return folded.length === char.length ? folded : char;
+}
+
+/**
+ * O(L): case-folds a whole string one code point at a time. Unlike `toLowerCase()`, this is not
+ * context sensitive, so a Greek capital sigma always folds to `σ` and a prefix folds to a prefix of
+ * the folded key.
+ */
+export function foldTrieKey(key: string): string {
+  let folded = "";
+  for (const char of key) {
+    folded += foldSymbol(char, false);
+  }
+  return folded;
+}
+
+/**
  * O(L): checks the argument type, applies case folding when requested, and validates the
  * alphabet. The returned string is the canonical key stored by every trie.
  */
@@ -67,20 +93,31 @@ export function normalizeTrieKey(
   if (typeof key !== "string") {
     throw new TypeError(`${name} must be a string`);
   }
-  const normalized = options.caseSensitive ? key : key.toLowerCase();
+  const normalized = options.caseSensitive ? key : foldTrieKey(key);
   assertAlphabet(normalized, options.alphabet, name);
   return normalized;
 }
 
 /**
- * O(1): case-folds one code unit without changing the text length. Used by Aho-Corasick so match
- * offsets stay aligned with the original text even when a whole-string `toLowerCase()` would
- * expand a character.
+ * O(1): merges serialized normalization options with explicit overrides. Only defined override
+ * fields win, so `{ alphabet: undefined }` cannot erase the alphabet stored in the payload.
  */
-export function foldCodeUnit(char: string, caseSensitive: boolean): string {
-  if (caseSensitive) {
-    return char;
+export function mergeTrieOptions(
+  serialized: TrieOptions,
+  overrides?: TrieOptions,
+): TrieOptions {
+  if (overrides === undefined) {
+    return { ...serialized };
   }
-  const folded = char.toLowerCase();
-  return folded.length === 0 ? char : folded;
+  if (overrides === null || typeof overrides !== "object" || Array.isArray(overrides)) {
+    throw new TypeError("trie options must be an object");
+  }
+  const merged: TrieOptions = { ...serialized };
+  if (overrides.alphabet !== undefined) {
+    merged.alphabet = overrides.alphabet;
+  }
+  if (overrides.caseSensitive !== undefined) {
+    merged.caseSensitive = overrides.caseSensitive;
+  }
+  return merged;
 }

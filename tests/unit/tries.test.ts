@@ -68,11 +68,15 @@ function seeded(seed: number): () => number {
 
 const KEY_ALPHABET = ["a", "b", "c", "0", "1", "é", "😀"];
 
-function randomKey(random: () => number, maximum = 8): string {
+function randomKey(
+  random: () => number,
+  maximum = 8,
+  alphabet: readonly string[] = KEY_ALPHABET,
+): string {
   const length = Math.floor(random() * (maximum + 1));
   let key = "";
   for (let index = 0; index < length; index++) {
-    key += KEY_ALPHABET[Math.floor(random() * KEY_ALPHABET.length)] as string;
+    key += alphabet[Math.floor(random() * alphabet.length)] as string;
   }
   return key;
 }
@@ -110,46 +114,104 @@ function assertTrieMatches(
   assert.equal(trie.validate(), true);
 }
 
+function runRandomizedDictionary(
+  variant: TrieVariant,
+  options: TrieOptions | undefined,
+  alphabet: readonly string[],
+  seed: number,
+  steps: number,
+  maximum: number,
+): void {
+  const random = seeded(seed);
+  const trie = variant.create(options);
+  const model = new Map<string, string>();
+
+  for (let step = 0; step < steps; step++) {
+    const key = randomKey(random, maximum, alphabet);
+    const operation = random();
+    if (operation < 0.55) {
+      const value = `v${step}`;
+      trie.set(key, value);
+      model.set(key, value);
+      assert.equal(trie.validate(), true, `${variant.name} invalid after set`);
+    } else if (operation < 0.8) {
+      const expected = model.delete(key);
+      assert.equal(trie.delete(key), expected, `${variant.name} delete ${key}`);
+      assert.equal(trie.validate(), true, `${variant.name} invalid after delete`);
+    } else if (operation < 0.9) {
+      assert.equal(trie.get(key), model.get(key), `${variant.name} get ${key}`);
+      assert.equal(trie.has(key), model.has(key), `${variant.name} has ${key}`);
+    } else {
+      const prefix = randomKey(random, 4, alphabet);
+      assert.deepEqual(
+        [...trie.keys(prefix)],
+        sortedEntries(model, prefix).map((entry) => entry[0]),
+        `${variant.name} keys(${JSON.stringify(prefix)})`,
+      );
+      assert.deepEqual(
+        [...trie.entries(prefix)],
+        sortedEntries(model, prefix),
+        `${variant.name} entries(${JSON.stringify(prefix)})`,
+      );
+      assert.deepEqual(
+        [...trie.values(prefix)],
+        sortedEntries(model, prefix).map((entry) => entry[1]),
+        `${variant.name} values(${JSON.stringify(prefix)})`,
+      );
+    }
+    const query = key + randomKey(random, 3, alphabet);
+    assert.deepEqual(
+      trie.longestPrefix(query),
+      bruteLongestPrefix(model, query),
+      `${variant.name} longestPrefix(${JSON.stringify(query)})`,
+    );
+    assert.equal(
+      trie.startsWith(key),
+      sortedEntries(model, key).length > 0,
+      `${variant.name} startsWith(${JSON.stringify(key)})`,
+    );
+    assertTrieMatches(trie, model);
+  }
+}
+
 test("every trie matches a reference Map on randomized operations", () => {
   for (const variant of variants) {
-    const random = seeded(0xc0ffee);
-    const trie = variant.create();
-    const model = new Map<string, string>();
+    runRandomizedDictionary(variant, undefined, KEY_ALPHABET, 0xc0ffee, 1200, 8);
+  }
+});
 
-    for (let step = 0; step < 1200; step++) {
-      const key = randomKey(random);
-      const operation = random();
-      if (operation < 0.55) {
-        const value = `v${step}`;
-        trie.set(key, value);
-        model.set(key, value);
-        assert.equal(trie.validate(), true, `${variant.name} invalid after set`);
-      } else if (operation < 0.8) {
-        const expected = model.delete(key);
-        assert.equal(trie.delete(key), expected, `${variant.name} delete ${key}`);
-        assert.equal(trie.validate(), true, `${variant.name} invalid after delete`);
-      } else if (operation < 0.9) {
-        assert.equal(trie.get(key), model.get(key), `${variant.name} get ${key}`);
-        assert.equal(trie.has(key), model.has(key), `${variant.name} has ${key}`);
-      } else {
-        const prefix = randomKey(random, 4);
-        assert.deepEqual(
-          [...trie.keys(prefix)],
-          sortedEntries(model, prefix).map((entry) => entry[0]),
-          `${variant.name} keys(${JSON.stringify(prefix)})`,
-        );
-        assert.deepEqual(
-          [...trie.entries(prefix)],
-          sortedEntries(model, prefix),
-          `${variant.name} entries(${JSON.stringify(prefix)})`,
-        );
-        assert.deepEqual(
-          [...trie.values(prefix)],
-          sortedEntries(model, prefix).map((entry) => entry[1]),
-          `${variant.name} values(${JSON.stringify(prefix)})`,
-        );
-      }
-      assertTrieMatches(trie, model);
+test("tries match a Map on single-character, binary, and ASCII alphabets", () => {
+  const cases: ReadonlyArray<{
+    name: string;
+    alphabet: readonly string[];
+    options?: TrieOptions;
+    maximum: number;
+  }> = [
+    { name: "single-character", alphabet: ["a"], maximum: 20 },
+    {
+      name: "binary",
+      alphabet: ["0", "1"],
+      options: { alphabet: "binary" },
+      maximum: 12,
+    },
+    {
+      name: "ASCII",
+      alphabet: ["a", "Z", "0", " ", "~"],
+      options: { alphabet: "ascii" },
+      maximum: 12,
+    },
+  ];
+  for (let caseIndex = 0; caseIndex < cases.length; caseIndex++) {
+    const testCase = cases[caseIndex] as (typeof cases)[number];
+    for (const variant of variants) {
+      runRandomizedDictionary(
+        variant,
+        testCase.options,
+        testCase.alphabet,
+        0xad00 + caseIndex,
+        700,
+        testCase.maximum,
+      );
     }
   }
 });
@@ -449,29 +511,60 @@ test("AhoCorasick reports overlapping matches in the documented order", () => {
 });
 
 test("AhoCorasick matches a brute-force scan on randomized inputs", () => {
-  const random = seeded(0xacac);
-  const alphabet = ["a", "b", "c"];
-  for (let round = 0; round < 150; round++) {
-    const automaton = new AhoCorasick<number>();
-    const patterns: Array<{ pattern: string; value: number }> = [];
-    const count = 1 + Math.floor(random() * 8);
-    for (let index = 0; index < count; index++) {
-      const length = Math.floor(random() * 5);
-      let pattern = "";
-      for (let position = 0; position < length; position++) {
-        pattern += alphabet[Math.floor(random() * alphabet.length)] as string;
+  const corpora: ReadonlyArray<{
+    name: string;
+    alphabet: readonly string[];
+    options?: TrieOptions;
+    rounds: number;
+  }> = [
+    { name: "abc", alphabet: ["a", "b", "c"], rounds: 100 },
+    { name: "single-character", alphabet: ["a"], rounds: 60 },
+    {
+      name: "binary",
+      alphabet: ["0", "1"],
+      options: { alphabet: "binary" },
+      rounds: 60,
+    },
+    {
+      name: "ASCII",
+      alphabet: ["a", "Z", "0", " ", "~"],
+      options: { alphabet: "ascii" },
+      rounds: 60,
+    },
+  ];
+  for (let corpusIndex = 0; corpusIndex < corpora.length; corpusIndex++) {
+    const corpus = corpora[corpusIndex] as (typeof corpora)[number];
+    const random = seeded(0xacac + corpusIndex);
+    for (let round = 0; round < corpus.rounds; round++) {
+      const automaton = new AhoCorasick<number>(corpus.options);
+      const patterns: Array<{ pattern: string; value: number }> = [];
+      const count = 1 + Math.floor(random() * 8);
+      for (let index = 0; index < count; index++) {
+        const length = Math.floor(random() * 5);
+        let pattern = "";
+        for (let position = 0; position < length; position++) {
+          pattern += corpus.alphabet[
+            Math.floor(random() * corpus.alphabet.length)
+          ] as string;
+        }
+        automaton.add(pattern, index);
+        patterns.push({ pattern, value: index });
       }
-      automaton.add(pattern, index);
-      patterns.push({ pattern, value: index });
+      automaton.build();
+      const textLength = Math.floor(random() * 30);
+      let text = "";
+      for (let position = 0; position < textLength; position++) {
+        text += corpus.alphabet[
+          Math.floor(random() * corpus.alphabet.length)
+        ] as string;
+      }
+      assert.deepEqual(
+        automaton.search(text),
+        bruteMatches(patterns, text),
+        `${corpus.name} round ${round}`,
+      );
+      assert.equal(automaton.validate(), true);
     }
-    automaton.build();
-    const textLength = Math.floor(random() * 30);
-    let text = "";
-    for (let position = 0; position < textLength; position++) {
-      text += alphabet[Math.floor(random() * alphabet.length)] as string;
-    }
-    assert.deepEqual(automaton.search(text), bruteMatches(patterns, text));
-    assert.equal(automaton.validate(), true);
   }
 });
 
@@ -524,4 +617,197 @@ test("AhoCorasick serializes duplicates, rebuilds, and validates links", () => {
   corrupted.build();
   assert.deepEqual(corrupted.search("abc"), []);
   assert.throws(() => automaton.search(42 as never), TypeError);
+});
+
+test("deep keys do not recurse through any trie", () => {
+  const long = "ab".repeat(5000);
+  for (const variant of variants) {
+    const trie = variant.create();
+    trie.set(long, "long");
+    assert.deepEqual([...trie.keys()], [long], `${variant.name} deep keys`);
+    assert.equal(trie.get(long), "long", `${variant.name} deep get`);
+    assert.equal(trie.validate(), true, `${variant.name} deep validate`);
+    assert.equal(trie.serialize().includes(long), true);
+    assert.equal(trie.delete(long), true, `${variant.name} deep delete`);
+    assert.equal(trie.size, 0);
+    assert.equal(trie.validate(), true);
+  }
+});
+
+test("compressed and Patricia tries handle deep chains iteratively", () => {
+  const compressed = new CompressedTrie<number>();
+  for (let index = 1; index <= 4000; index++) {
+    compressed.set("a".repeat(index), index);
+  }
+  assert.equal(compressed.validate(), true);
+  assert.deepEqual([...compressed.keys()].slice(0, 2), ["a", "aa"]);
+  assert.equal(compressed.delete("a".repeat(4000)), true);
+  assert.equal(compressed.validate(), true);
+
+  const patricia = new PatriciaTrie<number>();
+  for (let index = 1; index <= 5000; index++) {
+    patricia.set("a".repeat(index), index);
+  }
+  assert.equal(patricia.size, 5000);
+  assert.equal(patricia.validate(), true);
+  assert.equal(patricia.get("a".repeat(5000)), 5000);
+});
+
+test("an empty PatriciaTrie still validates arguments and the alphabet", () => {
+  const empty = new PatriciaTrie<string>({ alphabet: "binary" });
+  assert.throws(() => empty.get(5 as never), TypeError);
+  assert.throws(() => empty.delete(5 as never), TypeError);
+  assert.throws(() => empty.get("2"), RangeError);
+  assert.throws(() => empty.delete("2"), RangeError);
+  assert.throws(() => empty.startsWith(5 as never), TypeError);
+});
+
+test("AhoCorasick validates the text type before the build state", () => {
+  const automaton = new AhoCorasick<string>();
+  assert.throws(() => automaton.search(42 as never), TypeError);
+  automaton.add("a", "a");
+  assert.throws(() => automaton.search(42 as never), TypeError);
+});
+
+test("serialized payloads report alphabet violations as TypeError", () => {
+  for (const variant of variants) {
+    assert.throws(
+      () =>
+        variant.deserialize({
+          type: variant.type,
+          version: 1,
+          options: { alphabet: "binary" },
+          entries: [["02", "bad"]],
+        }),
+      TypeError,
+      `${variant.name} payload alphabet`,
+    );
+  }
+  assert.throws(
+    () =>
+      AhoCorasick.deserialize({
+        type: "AhoCorasick",
+        version: 1,
+        options: { alphabet: "binary" },
+        entries: [["02", "bad"]],
+      }),
+    TypeError,
+  );
+});
+
+test("deserialize ignores undefined option overrides", () => {
+  for (const variant of variants) {
+    const binary = variant.create({ alphabet: "binary" });
+    binary.set("01", "x");
+    const restored = variant.deserialize(binary.serialize(), {
+      alphabet: undefined,
+      caseSensitive: undefined,
+    });
+    assert.equal(restored.alphabet, "binary", `${variant.name} alphabet`);
+    assert.equal(restored.caseSensitive, true);
+    assert.equal(restored.get("01"), "x");
+  }
+
+  const automaton = new AhoCorasick<string>({ alphabet: "binary" });
+  automaton.add("01", "x").build();
+  const restored = AhoCorasick.deserialize<string>(automaton.serialize(), {
+    alphabet: undefined,
+    caseSensitive: undefined,
+  });
+  assert.equal(restored.alphabet, "binary");
+  assert.deepEqual(restored.search("0101"), automaton.search("0101"));
+});
+
+test("case folding is consistent across tries and AhoCorasick", () => {
+  for (const variant of variants) {
+    const trie = variant.create({ caseSensitive: false });
+    trie.set("ΑΣΒ", "greek");
+    assert.deepEqual([...trie.keys("ΑΣ")], ["ασβ"], `${variant.name} sigma`);
+    trie.set("\u{10400}", "astral");
+    assert.equal(trie.get("\u{10428}"), "astral", `${variant.name} astral`);
+    trie.set("\u212A", "kelvin");
+    assert.equal(trie.get("k"), "kelvin", `${variant.name} kelvin`);
+    trie.set("\u0130", "dotted");
+    assert.equal(trie.get("\u0130"), "dotted");
+    assert.equal(trie.get("i\u0307"), undefined, `${variant.name} dotted I`);
+    assert.equal(trie.validate(), true);
+
+    const ascii = variant.create({ alphabet: "ascii", caseSensitive: false });
+    ascii.set("\u212A", "kelvin");
+    assert.equal(ascii.get("k"), "kelvin", `${variant.name} ASCII kelvin`);
+    assert.equal(ascii.validate(), true);
+  }
+
+  const automaton = new AhoCorasick<string>({ caseSensitive: false });
+  automaton.add("ΑΣ", "greek").add("\u{10400}", "astral").add("\u212A", "kelvin");
+  automaton.build();
+  assert.deepEqual(automaton.search("ΑΣΒ"), [
+    { start: 0, end: 2, value: "greek" },
+  ]);
+  assert.deepEqual(automaton.search("\u{10428}"), [
+    { start: 0, end: 2, value: "astral" },
+  ]);
+  assert.deepEqual(automaton.search("k"), [{ start: 0, end: 1, value: "kelvin" }]);
+
+  const dotted = new AhoCorasick<string>({ caseSensitive: false });
+  dotted.add("\u0130", "dotted").build();
+  assert.deepEqual(dotted.search("\u0130"), [
+    { start: 0, end: 1, value: "dotted" },
+  ]);
+  assert.deepEqual(dotted.search("i\u0307"), []);
+
+  const ascii = new AhoCorasick<string>({
+    alphabet: "ascii",
+    caseSensitive: false,
+  });
+  ascii.add("\u212A", "kelvin").build();
+  assert.deepEqual(ascii.search("k"), [{ start: 0, end: 1, value: "kelvin" }]);
+  assert.deepEqual(ascii.search("\u212A"), [
+    { start: 0, end: 1, value: "kelvin" },
+  ]);
+});
+
+test("DoubleArrayTrie reuses freed slots without growing the free list", () => {
+  const trie = new DoubleArrayTrie<string>();
+  for (let step = 0; step < 5000; step++) {
+    trie.set("ab", "x");
+    trie.delete("ab");
+  }
+  const state = trie as unknown as {
+    check: number[];
+    freeList: number[];
+  };
+  assert.ok(
+    state.freeList.length <= state.check.length,
+    `free list ${state.freeList.length} exceeds ${state.check.length} slots`,
+  );
+  for (let index = 0; index < 1000; index++) {
+    trie.set(`z${index}`, "y");
+  }
+  assert.equal(trie.validate(), true);
+});
+
+test("TernarySearchTrie deletion removes dead nodes", () => {
+  const pivot = new TernarySearchTrie<string>();
+  pivot.set("b", "b").set("a", "a").set("c", "c");
+  assert.equal(pivot.delete("b"), true);
+  assert.deepEqual([...pivot.keys()], ["a", "c"]);
+  assert.equal(pivot.validate(), true);
+  const root = (pivot as unknown as { root: { char: string } | null }).root;
+  assert.ok(root);
+  assert.notEqual(root.char, "b", "the valueless pivot must be restructured away");
+
+  const trie = new TernarySearchTrie<string>();
+  trie.set("ab", "1").set("ac", "2").set("b", "3");
+  assert.equal(trie.delete("ab"), true);
+  assert.equal(trie.delete("ac"), true);
+  assert.equal(trie.validate(), true);
+  assert.deepEqual([...trie.keys()], ["b"]);
+  assert.equal(trie.delete("b"), true);
+  assert.equal(
+    (trie as unknown as { root: unknown }).root,
+    null,
+    "a fully drained trie must have no root",
+  );
+  assert.equal(trie.validate(), true);
 });

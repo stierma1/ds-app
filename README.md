@@ -366,18 +366,21 @@ radix tree over sentinel-terminated 17-bit code-unit encodings),
 serialization, and `validate()`. `AhoCorasick` reports overlapping matches with
 exclusive `end` offsets and supports empty patterns. `tests/unit/tries.test.ts`
 differential-tests all six structures against a `Map` and a brute-force
-multi-pattern scan; run `npm run benchmark:phase5-tries` for insertion, lookup,
+multi-pattern scan, including randomized single-character, binary, ASCII, and
+Unicode key alphabets; run `npm run benchmark:phase5-tries` for insertion, lookup,
 prefix, longest-prefix, deletion, heap-growth, and Aho-Corasick versus brute-force
 measurements. `suffix` ships `SuffixArray` with SA-IS by default and prefix
 doubling via `algorithm: "doubling"`, `SuffixTree` with Ukkonen's implicit suffix
-links and cached leaf counts, and `LCPArray` backed by Kasai's O(n) construction.
+links and cached subtree leaf counts, and `LCPArray` backed by Kasai's O(n) LCP
+construction plus a shared RMQ preprocess that is built lazily on the first LCP
+query or `validate()` call.
 All three implement `SuffixIndex` with binary-search or tree traversal over a
 fixed text, `contains`/`count`/`search`, longest repeated and common substrings,
 O(1) `lcp(i, j)` queries, the Burrows-Wheeler transform with a configurable
 terminator, binary/ASCII/Unicode alphabet gates, serialization, and
 `validate()`. `tests/unit/suffix.test.ts` differential-tests the suffix arrays,
 tree, and LCP index against brute-force suffix sorting and scanning on
-randomized, periodic, empty, binary, ASCII, and Unicode texts; run
+randomized single-character, periodic, empty, binary, ASCII, and Unicode texts; run
 `npm run benchmark:phase5-suffix` for SA-IS, doubling, Ukkonen, and LCP build,
 search, count, LCP-query, repeat, BWT, memory, and adversarial-text
 measurements. The FM-index stores its BWT in a Part 26 wavelet tree and ships

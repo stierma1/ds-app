@@ -30,7 +30,7 @@ export abstract class TrieBase<V>
   /** Serialized `type` tag used by `serialize` and the static `deserialize` factories. */
   protected abstract get serializationType(): string;
 
-  /** O(1): canonicalizes a key argument for this trie's options. */
+  /** O(L): canonicalizes a key argument for this trie's options. */
   protected normalize(key: string, name = "key"): string {
     return normalizeTrieKey(key, this.options, name);
   }

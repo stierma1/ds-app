@@ -95,7 +95,9 @@ function readOptions(value: unknown): TrieOptions {
 
 /**
  * O(n): inserts a decoded entry list into a fresh trie, rejecting duplicate canonical keys (a
- * serialized dictionary must not contain two keys that normalize to the same string).
+ * serialized dictionary must not contain two keys that normalize to the same string). A key that
+ * violates the serialized alphabet is malformed payload data, so the `RangeError` raised by `set`
+ * is reported as a `TypeError`.
  */
 export function loadTrieEntries<V>(
   trie: { set(key: string, value: V): unknown; readonly size: number },
@@ -103,7 +105,14 @@ export function loadTrieEntries<V>(
 ): void {
   let expected = 0;
   for (const [key, value] of entries) {
-    trie.set(key, value);
+    try {
+      trie.set(key, value);
+    } catch (error) {
+      if (error instanceof RangeError) {
+        throw new TypeError(error.message);
+      }
+      throw error;
+    }
     expected++;
     if (trie.size !== expected) {
       throw new TypeError("serialized entries contain a duplicate key");

@@ -2,7 +2,8 @@ import { ContainerBase, UnsupportedError } from "../core/index.ts";
 import { compareCodeUnits } from "./base.ts";
 import {
   assertAlphabet,
-  foldCodeUnit,
+  foldTrieKey,
+  mergeTrieOptions,
   resolveTrieOptions,
 } from "./options.ts";
 import type { ResolvedTrieOptions } from "./options.ts";
@@ -65,10 +66,10 @@ export class AhoCorasick<V>
     if (value === undefined) {
       throw new TypeError("value must not be undefined");
     }
-    assertAlphabet(pattern, this.alphabet, "pattern");
+    const canonical = this.caseSensitive ? pattern : foldTrieKey(pattern);
+    assertAlphabet(canonical, this.alphabet, "pattern");
     let node = this.root;
-    for (let index = 0; index < pattern.length; index++) {
-      const symbol = foldCodeUnit(pattern[index] as string, this.caseSensitive);
+    for (const symbol of canonical) {
       let child = node.children.get(symbol);
       if (child === undefined) {
         child = {
@@ -122,29 +123,35 @@ export class AhoCorasick<V>
     this.built = true;
   }
 
-  /** O(|text| + matches): reports every occurrence, including overlaps. */
+  /**
+   * O(|text| + matches): reports every occurrence, including overlaps. Matches are bucketed by
+   * start position during the scan, so no separate comparison sort is needed.
+   */
   search(text: string): Array<PatternMatch<V>> {
-    if (!this.built) {
-      throw new UnsupportedError("AhoCorasick must be built before search");
-    }
     if (typeof text !== "string") {
       throw new TypeError("text must be a string");
     }
-    assertAlphabet(text, this.alphabet, "text");
+    if (!this.built) {
+      throw new UnsupportedError("AhoCorasick must be built before search");
+    }
+    const canonical = this.caseSensitive ? text : foldTrieKey(text);
+    assertAlphabet(canonical, this.alphabet, "text");
 
-    const found: Array<{ match: PatternMatch<V>; order: number }> = [];
+    const buckets: Array<Array<PatternMatch<V>> | undefined> = new Array(
+      text.length + 1,
+    );
     const emit = (node: AhoNode<V>, position: number): void => {
       let current: AhoNode<V> | null = node;
       while (current !== null) {
         for (const output of current.outputs) {
-          found.push({
-            match: {
-              start: position - output.pattern.length,
-              end: position,
-              value: output.value,
-            },
-            order: output.order,
-          });
+          const start = position - output.pattern.length;
+          const bucket = buckets[start];
+          const match = { start, end: position, value: output.value };
+          if (bucket === undefined) {
+            buckets[start] = [match];
+          } else {
+            bucket.push(match);
+          }
         }
         current = current.outputLink;
       }
@@ -152,31 +159,30 @@ export class AhoCorasick<V>
 
     emit(this.root, 0);
     let state = this.root;
-    for (let index = 0; index < text.length; index++) {
-      const symbol = foldCodeUnit(text[index] as string, this.caseSensitive);
+    let position = 0;
+    for (const symbol of canonical) {
       while (state !== this.root && !state.children.has(symbol)) {
         state = state.fail as AhoNode<V>;
       }
       const next = state.children.get(symbol);
       state = next === undefined ? this.root : next;
-      emit(state, index + 1);
+      position += symbol.length;
+      emit(state, position);
     }
 
-    found.sort((a, b) => {
-      if (a.match.start !== b.match.start) {
-        return a.match.start - b.match.start;
+    const found: Array<PatternMatch<V>> = [];
+    for (let start = 0; start < buckets.length; start++) {
+      const bucket = buckets[start];
+      if (bucket !== undefined) {
+        for (const match of bucket) {
+          found.push(match);
+        }
       }
-      const aLength = a.match.end - a.match.start;
-      const bLength = b.match.end - b.match.start;
-      if (aLength !== bLength) {
-        return aLength - bLength;
-      }
-      return a.order - b.order;
-    });
-    return found.map((entry) => entry.match);
+    }
+    return found;
   }
 
-  /** O(n): patterns in lexicographic order, with insertion order breaking ties. */
+  /** O(n log n): patterns in lexicographic order, with insertion order breaking ties. */
   override toArray(): Array<[string, V]> {
     const entries = this.outputs.map((output, order) => ({
       entry: [output.pattern, output.value] as [string, V],
@@ -298,9 +304,16 @@ export class AhoCorasick<V>
 
   static deserialize<V>(json: unknown, options?: TrieOptions): AhoCorasick<V> {
     const payload = readTrieEntries<V>(json, "AhoCorasick");
-    const automaton = new AhoCorasick<V>({ ...payload.options, ...options });
+    const automaton = new AhoCorasick<V>(mergeTrieOptions(payload.options, options));
     for (const [pattern, value] of payload.entries) {
-      automaton.add(pattern, value);
+      try {
+        automaton.add(pattern, value);
+      } catch (error) {
+        if (error instanceof RangeError) {
+          throw new TypeError(error.message);
+        }
+        throw error;
+      }
     }
     automaton.build();
     return automaton;

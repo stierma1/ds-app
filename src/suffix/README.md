@@ -34,18 +34,21 @@ new LCPArray("mississippi");
   `search` returns occurrence starts in ascending order.
 - `longestRepeatedSubstring` returns the leftmost longest repeat on ties, or
   `{ start: 0, length: 0 }` when no repeat exists.
-- `longestCommonSubstring` accepts another `StringIndex`. When the other index
-  exposes its `text` (every implementation here does), a generalized suffix
-  array is built; otherwise the method falls back to containment-based binary
-  search over this text.
+- `longestCommonSubstring` accepts another `StringIndex` and returns the
+  earliest pair on ties. When the other index exposes its `text` (every
+  implementation here does), a generalized suffix array is built; otherwise the
+  method falls back to containment-based binary search over this text. The
+  fallback treats the other index's `RangeError` for an unsupported character as
+  "not present".
 - `lcp(i, j)` returns the longest common prefix length of the suffixes starting
   at `i` and `j`.
 - `bwt()` returns the last column over the text plus one terminator and the row
   of the suffix starting at zero. `last.length === textLength + 1`, so inverting
-  the BWT recovers `text + terminator`.
-- `validate()` checks the suffix permutation, suffix order, Kasai LCP
-  consistency, and (for the tree) edge labels, suffix links, leaf depths, and
-  cached leaf counts.
+  the BWT recovers `text + terminator`. The terminator sorts at its normal
+  code-unit position and need not be the smallest character.
+- `validate()` checks the cached size, suffix permutation, suffix order, Kasai
+  LCP consistency, the rank array, the RMQ sparse table, and (for the tree) edge
+  label content, suffix-link depths, leaf depths, and cached leaf counts.
 - `serialize()` stores the text and options only; `deserialize` rebuilds the
   index. `clear()` resets the index to the empty text.
 
@@ -56,9 +59,10 @@ new LCPArray("mississippi");
 
 `terminator` defaults to `"\0"`, must be exactly one code unit, and must not
 occur in the indexed text. It is used for the BWT output and as the human-facing
-name of the internal unique sentinel that ends every suffix. Internally every
-text is encoded as positive ranks plus a sentinel `0`, so the configured
-terminator never affects suffix order.
+name of the internal unique sentinel that ends every suffix. The BWT places the
+terminator at its normal lexicographic position, so it does not need to sort
+before the text. Internally every text is encoded as positive ranks plus a
+sentinel `0`, so the configured terminator does not affect suffix order.
 
 ## Implementations
 
@@ -79,15 +83,16 @@ and `σ` the alphabet size.
 | `contains` | O(m) | O(m log n) | O(m log n) | O(m log n) |
 | `count` | O(m) | O(m log n) | O(m log n) | O(m log n) |
 | `search` | O(m + k log k) | O(m log n + k log k) | O(m log n + k log k) | O(m log n + k log k) |
-| `lcp(i, j)` | O(1) after preprocessing | O(1) after preprocessing | O(1) after preprocessing | O(1) after preprocessing |
+| `lcp(i, j)` | O(1) after lazy preprocessing | O(1) after lazy preprocessing | O(1) after lazy preprocessing | O(1) after lazy preprocessing |
 | `longestRepeatedSubstring` | O(n) | O(n) | O(n) | O(n) |
 | `longestCommonSubstring` | O(n + m) | O(n + m) | O(n + m) | O(n + m) |
 | `bwt` | O(n) | O(n) | O(n) | O(n) |
 | Space | O(n) | O(n) | O(n) | O(n) |
 
-The suffix array and LCP array are O(n). `lcp(i, j)` uses a sparse table over
-the LCP array: queries are O(1), at the cost of O(n log n) auxiliary space. A
-future Part 17 `RangeMinimumQuery` can replace it with an O(n)-space RMQ.
+The suffix array and LCP array are O(n). `lcp(i, j)` uses a sparse table over the
+LCP array that is built lazily on the first query or `validate()` call: queries
+are then O(1), at the cost of O(n log n) auxiliary space. A future Part 17
+`RangeMinimumQuery` can replace it with an O(n)-space RMQ.
 
 ## Invariants
 
@@ -126,7 +131,7 @@ bw.last;                             // 'ipssm\0pissii'
 bw.primaryIndex;                     // 5
 
 index.longestCommonSubstring(new SuffixArray('ananasso'));
-// { startA: 2, startB: 5, length: 2 } -> 'an'
+// { startA: 2, startB: 5, length: 2 } -> 'ss'
 ```
 
 ## Testing and benchmarks

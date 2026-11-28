@@ -37,10 +37,14 @@ new AhoCorasick({ caseSensitive: false });
 ```
 
 `alphabet` is `binary` (only `0`/`1`), `ascii` (code units at most `0x7f`), or
-`unicode` (the default). With `caseSensitive: false`, trie keys are folded with
-`toLowerCase()` before storage, so keys that differ only by case collide.
-Aho-Corasick folds one code unit at a time so match offsets stay aligned with the
-original text. The empty string is always a valid key or pattern.
+`unicode` (the default). With `caseSensitive: false`, keys and Aho-Corasick
+patterns/text are folded one Unicode code point at a time with `toLowerCase()`,
+keeping the UTF-16 length stable. A code point whose lowercase form changes
+length (such as `"İ"`) is left unchanged; supplementary-plane letters fold
+normally. Every trie and Aho-Corasick use the same rule, so keys and match
+offsets agree. Folding is not context sensitive, so a Greek capital sigma always
+becomes `σ` and a folded prefix remains a prefix of a folded key. The empty
+string is always a valid key or pattern.
 
 ## Implementations
 
@@ -66,7 +70,7 @@ the number of stored keys.
 | `delete` | O(L) | O(L) | O(L) | O(L log σ) avg, O(L·σ) worst | O(L + σ) amortized |
 | `keys(prefix)` | O(L + k) | O(L + k) | O(n log n) | O(L log σ + k) avg | O(L + k) |
 | `longestPrefix` | O(L) | O(L) | O(L²) | O(L log σ) avg | O(L) |
-| `startsWith` | O(L) | O(L) | O(n) | O(L log σ) avg | O(L) |
+| `startsWith` | O(L) | O(L) | O(L) | O(L log σ) avg | O(L) |
 | Space | O(total characters · σ) worst | O(nodes) | O(nodes) | O(nodes) | O(states + transitions) |
 
 The Patricia trie stores only branching bits and leaves, which makes lookups
@@ -93,8 +97,9 @@ Aho-Corasick uses `m` for total pattern length and `t` for the text length:
    A non-root compressed node with no value and exactly one child is redundant
    and must have been merged into that child.
 4. `PatriciaTrie` internal nodes have two children, split bits strictly increase
-   down every path, the left subtree reads `0` and the right subtree reads `1` at
-   the parent's split bit, and every leaf's cached bit encoding matches its key.
+   down every path, and the first leaf below each child carries the expected
+   `0`/`1` bit at the parent's split bit. Every leaf stores a unique full key; no
+   second encoded copy of the key is kept.
 5. `TernarySearchTrie` obeys the per-position BST ordering: left characters are
    smaller and right characters are larger than the node character. Each
    character is one code unit.
@@ -146,8 +151,10 @@ ac.search('ushers');
 
 - `tests/unit/tries.test.ts` drives all five dictionaries through the same
   randomized differential suite against a `Map`, plus randomized
-  `longestPrefix`/`startsWith` checks against a linear scan. It covers empty
-  strings, shared prefixes, Unicode keys, case folding, alphabet restrictions,
+  `longestPrefix`/`startsWith` checks against a linear scan. The randomized
+  suite runs on the mixed Unicode alphabet and on single-character, binary, and
+  ASCII alphabets with the matching alphabet option. It covers empty strings,
+  shared prefixes, Unicode keys, case folding, alphabet restrictions,
   pruning on deletion, serialization round trips and malformed payloads, live
   iterator invalidation, and deliberate structural corruption. Aho-Corasick is
   checked against a brute-force multi-pattern scan on randomized inputs,
