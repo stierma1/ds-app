@@ -1,6 +1,7 @@
 import {
   BinarySearchTree,
   BPlusTree,
+  BStarTree,
   BTree,
   TwoThreeFourTree,
 } from "../src/index.ts";
@@ -96,6 +97,36 @@ const rows: Array<Record<string, string | number>> = [];
   });
   rows.push({
     implementation: "BTree(order 8)",
+    "shuffled insert ms": insertMs.toFixed(1),
+    "get us": ((getMs * 1000) / rounds).toFixed(3),
+    "get comparisons": (counter.calls / rounds).toFixed(2),
+    height: tree.height,
+  });
+}
+
+{
+  const counter = countingComparator();
+  const tree = new BStarTree<number, number>({
+    order: 8,
+    compare: counter.compare,
+  });
+  const insertMs = milliseconds(() => {
+    for (const key of shuffled) {
+      tree.set(key, key);
+    }
+  });
+  if (tree.validate() !== true) {
+    throw new Error("BStarTree failed validation after insertion");
+  }
+  counter.calls = 0;
+  const rounds = 30_000;
+  const getMs = milliseconds(() => {
+    for (let index = 0; index < rounds; index++) {
+      tree.get(sorted[(index * 7919) % count] as number);
+    }
+  });
+  rows.push({
+    implementation: "BStarTree(order 8)",
     "shuffled insert ms": insertMs.toFixed(1),
     "get us": ((getMs * 1000) / rounds).toFixed(3),
     "get comparisons": (counter.calls / rounds).toFixed(2),
@@ -218,6 +249,19 @@ console.table(rows);
     throw new Error("BPlusTree bulkLoad produced an invalid tree");
   }
   const plusTree = plus;
+  let star: BStarTree<number, number> | undefined;
+  const starBulkMs = milliseconds(() => {
+    const loaded = new BStarTree<number, number>({
+      order: 8,
+      compare,
+    });
+    loaded.bulkLoad(entries);
+    star = loaded;
+  });
+  if (star === undefined || star.validate() !== true) {
+    throw new Error("BStarTree bulkLoad produced an invalid tree");
+  }
+  const starTree = star;
   const plusRangeMs = milliseconds(() => {
     for (let round = 0; round < 5_000; round++) {
       const index = (round * 7919) % Math.max(1, uniqueSorted.length - 500);
@@ -245,6 +289,11 @@ console.table(rows);
       implementation: "BTree(order 8).bulkLoad",
       "load ms": genericBulkMs.toFixed(1),
       height: genericTree.height,
+    },
+    {
+      implementation: "BStarTree(order 8).bulkLoad",
+      "load ms": starBulkMs.toFixed(1),
+      height: starTree.height,
     },
     {
       implementation: "BPlusTree(order 8).bulkLoad",

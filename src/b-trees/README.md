@@ -1,27 +1,32 @@
-# b-trees — B-tree, B+-tree, and 2-3-4 tree
+# b-trees — B-tree, B+-tree, B*-tree, and 2-3-4 tree
 
 Multiway ordered dictionaries for cache-friendly storage. This module ships
 `BTree`, the general order-parameterized B-tree, `BPlusTree`, the linked-leaf
-B+-tree, and `TwoThreeFourTree`, its order-4 special case; the B*-tree variant
-is planned.
+B+-tree, `BStarTree`, the two-to-three-split B*-tree, and `TwoThreeFourTree`,
+its order-4 special case.
 
 ## Contract
 
-`BTree<K, V>`, `BPlusTree<K, V>`, and `TwoThreeFourTree<K, V>` implement the
-`BTree<K, V>` contract from
+`BTree<K, V>`, `BPlusTree<K, V>`, `BStarTree<K, V>`, and
+`TwoThreeFourTree<K, V>` implement the `BTree<K, V>` contract from
 [`docs/api/14-b-trees.md`](../../docs/api/14-b-trees.md), which extends
 `OrderedMap<K, V>`:
 
 - `set/get/has/delete`, `min/max`, `predecessor/successor`, `at/indexOf`, and
   ascending `range/keys/values/entries` iteration.
-- `BTree` and `BPlusTree` accept any integer `order` of at least 3 and default
-  to 4; `TwoThreeFourTree` always uses order 4 and rejects any other explicit
-  value with `RangeError`. `minFill` is `ceil(order / 2)`, and `height` is the
-  number of edges from the root to a leaf (`-1` when empty). The constructor
-  accepts either a comparator or `BTreeOptions`.
+- `BTree`, `BPlusTree`, and `BStarTree` accept any integer `order` of at least
+  3 and default to 4; `TwoThreeFourTree` always uses order 4 and rejects any
+  other explicit value with `RangeError`. `minFill` is `ceil(order / 2)` for
+  `BTree` and `BPlusTree` and `ceil(2 * order / 3)` for `BStarTree`.
+  `TwoThreeFourTree` reports 2. `height` is the number of edges from the root to
+  a leaf (`-1` when empty). The constructor accepts either a comparator or
+  `BTreeOptions`.
 - `BPlusTree` stores separator keys in internal nodes and all entries in
   linked leaves. `range` performs one root descent and then follows the leaf
   chain, so sequential scans never revisit internal nodes.
+- `BStarTree` redistributes an overflowing node with a sibling that has room;
+  when both siblings are full it splits the pair and its parent separator into
+  three nodes, which raises the average fill factor.
 - `bulkLoad(entries)` requires ascending keys, replaces the contents in linear
   time, and throws `RangeError` before modifying the tree when a key is smaller
   than its predecessor. Comparator-equal keys keep the last value, matching
@@ -30,7 +35,7 @@ is planned.
   child-range containment, parent links, equal leaf depth, cached subtree
   counts, size, and the doubly linked leaf chain.
 - `serialize()` / `deserialize(json, compareOrOptions?)` use the stable
-  `{ type: "BTree" | "BPlusTree" | "TwoThreeFourTree", version: 1, entries }`
+  `{ type: "BTree" | "BPlusTree" | "BStarTree" | "TwoThreeFourTree", version: 1, entries }`
   shape.
 
 ## Complexity
@@ -40,7 +45,7 @@ is planned.
 | Operation | Time | Notes |
 |-----------|------|-------|
 | `get` / `has` | O(log n) | Root descent through up to `order - 1` keys per node. |
-| `set` | O(log n) | Splits at most one node per level on overflow. |
+| `set` | O(log n) | B-tree splits at most one node per level on overflow; B*-tree may promote through a two-to-three split. |
 | `delete` | O(log n) | Predecessor substitution, then borrow/merge up the path. |
 | `min` / `max` | O(log n) | Leftmost or rightmost spine. |
 | `predecessor` / `successor` | O(log n) | Works for absent keys. |
@@ -57,8 +62,9 @@ is planned.
 2. Every node holds at most `order - 1` entries, and an internal node has
    exactly one more child than it has entries. The 2-3-4 tree therefore holds
    1-3 entries per node.
-3. Every non-root node holds at least `ceil(order / 2) - 1` entries; the root
-   may hold a single entry but never zero.
+3. Every non-root node holds at least `ceil(order / 2) - 1` entries; B*-tree
+   redistribution and two-to-three splits normally keep nodes at or above the
+   split threshold. The root may hold a single entry but never zero.
 4. All leaves are at the same depth, and that depth equals `height`.
 5. Every child pointer agrees with its parent pointer, and the root's parent is
    `null`.
@@ -68,7 +74,11 @@ is planned.
    and the leaves form a doubly linked list in ascending key order. An internal
    separator is at most the smallest key of its right subtree and greater than
    every key of its left subtree.
-8. `bulkLoad` produces the same ordered content as repeated `set` over the same
+8. In a B*-tree, an overflowing node is first rebalanced with a sibling that
+   has room. When the sibling is full, the pair and the parent separator become
+   three nodes, with two separators promoted into the parent. Cached counts are
+   refreshed through the parent on every redistribution.
+9. `bulkLoad` produces the same ordered content as repeated `set` over the same
    deduplicated keys.
 
 ## Example
@@ -101,6 +111,25 @@ index.validate();     // true
 index.bulkLoad([[10, 100], [20, 200]]);
 index.size;           // 2
 index.height;         // 0
+```
+
+```js
+import { BStarTree } from 'ds-app/b-trees';
+
+const dense = new BStarTree({ order: 8 });
+for (const key of [3, 1, 4, 1, 5, 9, 2, 6]) {
+  dense.set(key, key * 10);
+}
+
+dense.get(4);          // 40
+dense.minFill;         // 6
+[...dense.keys()];     // [1, 2, 3, 4, 5, 6, 9]
+dense.height;          // 0
+dense.validate();      // true
+
+dense.bulkLoad([[10, 100], [20, 200]]);
+dense.size;            // 2
+dense.height;          // 0
 ```
 
 ```js

@@ -9,13 +9,15 @@ cache-efficient ordered dictionaries: B-trees, B+-trees, B*-trees, and 2-3-4
 trees. All use the ordered-map surface plus bulk loading and height access.
 
 Current implementation: `BTree`, the general order-parameterized tree,
-`BPlusTree`, the linked-leaf B+-tree, and `TwoThreeFourTree`, the order-4
-special case. All ship the full ordered-map surface, top-down search with
-split-on-overflow insertion, borrow/merge underflow repair, linear-time
-`bulkLoad`, cached subtree counts for `at`/`indexOf`, and serialization.
-`BPlusTree` stores separator keys only in internal nodes and all entries in
-doubly linked leaves, so range scans and sequential iteration follow the leaf
-chain after one root descent. The B*-tree variant is planned.
+`BPlusTree`, the linked-leaf B+-tree, `BStarTree`, the two-to-three-split
+B*-tree, and `TwoThreeFourTree`, the order-4 special case. All ship the full
+ordered-map surface, top-down search with split-on-overflow insertion,
+borrow/merge underflow repair, linear-time `bulkLoad`, cached subtree counts
+for `at`/`indexOf`, and serialization. `BPlusTree` stores separator keys only
+in internal nodes and all entries in doubly linked leaves, so range scans and
+sequential iteration follow the leaf chain after one root descent. `BStarTree`
+redistributes an overflowing node with a sibling before splitting and turns two
+full siblings into three nodes, which raises the average fill factor.
 
 ## Common API
 
@@ -73,21 +75,23 @@ Shared members come from [`Container`](./00-common-contract.md#container);
 Definitions: `n` entries, `k` reported entries. With node capacity `B`, a search
 touches `O(log_B n)` nodes. On block storage, B+-tree range scans cost
 `O(log_B n + k/B)` block transfers because leaves are linked. The table lists
-the full family; the B-tree, B+-tree, and 2-3-4 columns are implemented today.
+the full family; every column is implemented.
 
 ### Notes
 
-- `BTree`, `BPlusTree`, and `TwoThreeFourTree` use split-on-overflow insertion
-  and merge/borrow-on-underflow deletion. Each node caches its subtree entry
-  count, so `at` and `indexOf` are `O(log n)` and stay consistent through
-  splits, borrows, merges, and `bulkLoad`.
-- The general `BTree` and `BPlusTree` accept any integer `order` of at least 3,
-  defaulting to 4. `TwoThreeFourTree` is the same algorithm with `order` fixed
-  to 4.
+- `BTree`, `BPlusTree`, and `BStarTree` use split-on-overflow insertion and
+  merge/borrow-on-underflow deletion. Each node caches its subtree entry count,
+  so `at` and `indexOf` are `O(log n)` and stay consistent through splits,
+  borrows, merges, and `bulkLoad`.
+- The general `BTree`, `BPlusTree`, and `BStarTree` accept any integer `order`
+  of at least 3, defaulting to 4. `TwoThreeFourTree` is the same algorithm with
+  `order` fixed to 4.
 - The B+-tree keeps all values in leaves and links leaves in key order; this
   makes range scans and sequential iteration cache-friendly.
 - The B*-tree uses two-to-three redistribution before splitting, raising the
-  average fill factor to about 2/3 and reducing space overhead.
+  average fill factor to about 2/3 and reducing space overhead. An overflowing
+  node first rebalances with a sibling that has room; when both are full, the
+  pair and its parent separator become three nodes.
 - The 2-3-4 tree is the order-4 special case; it is isomorphic to a red-black
   tree and is included for teaching and cross-checking.
 - `bulkLoad` constructs the tree directly in linear time from sorted input. The
@@ -125,6 +129,18 @@ index.validate();         // true
 ```
 
 ```js
+import { BStarTree } from 'ds-app/b-trees';
+
+const dense = new BStarTree({ order: 8 });
+[3, 1, 4, 1, 5, 9, 2, 6].forEach((k) => dense.set(k, k * 10));
+
+dense.get(4);             // 40
+dense.minFill;            // 6
+[...dense.keys()];        // [1, 2, 3, 4, 5, 6, 9]
+dense.validate();         // true
+```
+
+```js
 import { TwoThreeFourTree } from 'ds-app/b-trees';
 
 const tree = new TwoThreeFourTree((a, b) => a - b);
@@ -143,10 +159,13 @@ tree.height;              // 0
 
 - All variants pass the ordered-map conformance suite. `BTree` is covered by
   `tests/unit/b-trees.test.ts`, `BPlusTree` by
-  `tests/unit/b-trees-bplus.test.ts`, and `TwoThreeFourTree` by
+  `tests/unit/b-trees-bplus.test.ts`, `BStarTree` by
+  `tests/unit/b-trees-bstar.test.ts`, and `TwoThreeFourTree` by
   `tests/unit/b-trees-234.test.ts`.
 - Occupancy bounds hold after random insert/delete sequences, including
   underflow at the root.
+- B*-tree insertion rebalances with a sibling when possible and still validates
+  after two-to-three splits at every level.
 - All leaves stay at the same depth; B+-tree leaf links match key order.
 - `bulkLoad` matches repeated `set` and rejects unsorted input.
 - `validate()` detects overfull/underfull nodes, an out-of-range key, a stale
