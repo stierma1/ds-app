@@ -21,8 +21,9 @@ class RandomizedBSTNode<K, V> {
 /**
  * Randomized binary search tree (Martínez–Roura style insertion). A new key becomes the root of a
  * subtree with probability `1 / (n + 1)`, where `n` is that subtree's size; otherwise the insertion
- * recurses into the left or right subtree. No per-node priority is stored, so the shape is
- * distributed like a BST built from a uniformly random insertion order.
+ * recurses into the left or right subtree. Each insertion draws a fresh random number for that
+ * decision and stores no priority on the node, so the shape is distributed like a BST built from a
+ * uniformly random insertion order.
  *
  * Deletion joins the two remaining subtrees by choosing their root in proportion to subtree size,
  * which preserves the random-BST distribution. Expected bounds are O(log n); the worst case is

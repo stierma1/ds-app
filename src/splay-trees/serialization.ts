@@ -22,8 +22,8 @@ export function serializeSplayEntries(
 }
 
 /**
- * O(size of json): parses and validates a splay-tree payload. The entry array is copied, and each
- * entry must be a two-element `[key, value]` pair with neither side undefined.
+ * O(size of json): parses a splay-tree payload and checks the shape of each entry. The entry array
+ * is copied, and each entry must be a two-element `[key, value]` pair with neither side undefined.
  */
 export function readSplayEntries<K, V>(
   json: unknown,

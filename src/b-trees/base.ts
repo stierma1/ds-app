@@ -12,7 +12,8 @@ import { PromiseBTree } from "./async.ts";
  * asynchronously without duplicating wrapper code.
  *
  * Each node is treated as one disk page: `pageReads` counts node visits and `pageWrites` counts
- * pages rewritten by an insertion, deletion, or bulk load. `blockTransfers` is their sum.
+ * logical pages written on the mutation path (`height + 1` for set/delete; one for clear and every
+ * page for bulk load). `blockTransfers` is their sum.
  */
 export abstract class BTreeBase<K, V> extends ContainerBase<[K, V]> {
   protected readonly _pages = new PageCounter();

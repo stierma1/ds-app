@@ -36,7 +36,7 @@ export function updateTreeNode<K, V>(
   node.size = 1 + treeSizeOf(node.left) + treeSizeOf(node.right);
 }
 
-/** O(1): validates the three-valued range endpoint options used by OrderedMap. */
+/** O(1): validates the range endpoint options used by OrderedMap. */
 export function readRangeOptions<K>(options?: RangeOptions<K>): {
   loInclusive: boolean;
   hiInclusive: boolean;

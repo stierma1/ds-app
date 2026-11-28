@@ -597,7 +597,7 @@ export class SplayTree<K, V = K>
     return true;
   }
 
-  /** O(1): creates a tree that adopts `root`; used by join, split, and deserialization. */
+  /** O(1): creates a tree that adopts `root`; used by `join`, `split`, and `deserialize`. */
   private static fromParts<K, V>(
     root: SplayNode<K, V> | null,
     size: number,

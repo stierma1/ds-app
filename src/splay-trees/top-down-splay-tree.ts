@@ -37,9 +37,9 @@ function updateNode<K, V>(node: SplayNode<K, V>): void {
 
 /**
  * Top-down splay tree: the Sleator–Tarjan top-down variant. The search descends once, splitting the
- * tree into a left chain of smaller keys and a right chain of larger keys, then reassembles them
- * around the accessed node. No parent pointers are stored, so each node carries less state than the
- * bottom-up variant.
+ * tree into a left subtree of smaller keys and a right subtree of larger keys, then reassembles
+ * them around the accessed node. No parent pointers are stored, so each node carries less state
+ * than the bottom-up variant.
  *
  * Like `SplayTree`, the listed operations splay the accessed node — or the last node on the search
  * path — to the root; a single operation can be O(n) worst case and a sequence of `m` operations
@@ -572,7 +572,7 @@ export class TopDownSplayTree<K, V = K>
     return true;
   }
 
-  /** O(1): creates a tree that adopts `root`; used by join, split, and deserialization. */
+  /** O(1): creates a tree that adopts `root`; used by `join`, `split`, and `deserialize`. */
   private static fromParts<K, V>(
     root: SplayNode<K, V> | null,
     size: number,

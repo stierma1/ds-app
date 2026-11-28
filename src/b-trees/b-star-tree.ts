@@ -704,8 +704,7 @@ export class BStarTree<K, V = K>
   /**
    * O(log n) worst case: repairs an overflowing node bottom-up. A sibling with room absorbs part of
    * the overflow through a two-node redistribution; when the sibling is full, the pair and the
-   * separator between them become three nodes. Only a node without siblings falls back to a plain
-   * two-way split.
+   * separator between them become three nodes. Only the root falls back to a plain two-way split.
    */
   private repairOverflow(start: BStarNode<K, V>): void {
     let node: BStarNode<K, V> | null = start;

@@ -30,6 +30,33 @@ function rangeKeys(
   return [...iterator].map((entry) => entry[0]);
 }
 
+interface FillNode {
+  keys: unknown[];
+  children?: FillNode[];
+}
+
+function averageOccupancy(
+  tree: BTree<number, number> | BStarTree<number, number>,
+  order: number,
+): number {
+  const root = (tree as unknown as { _root: FillNode | null })._root;
+  if (root === null) {
+    return 0;
+  }
+  let nodes = 0;
+  let keys = 0;
+  const stack: FillNode[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop() as FillNode;
+    nodes++;
+    keys += node.keys.length;
+    for (const child of node.children ?? []) {
+      stack.push(child);
+    }
+  }
+  return keys / (nodes * (order - 1));
+}
+
 test("BStarTree empty state and configuration", () => {
   const tree = new BStarTree<number, string>(asc);
   assert.equal(tree.size, 0);
@@ -457,4 +484,28 @@ test("BStarTree redistributes before splitting and stays denser", () => {
     );
     assert.deepEqual(keysOf(star), [...plain.keys()]);
   }
+});
+
+test("BStarTree average occupancy exceeds the two-thirds target", () => {
+  const order = 8;
+  const random = seeded(0x5eed);
+  const plain = new BTree<number, number>({ order, compare: asc });
+  const star = new BStarTree<number, number>({ order, compare: asc });
+  for (let index = 0; index < 5_000; index++) {
+    const key = Math.floor(random() * 1_000_000);
+    plain.set(key, index);
+    star.set(key, index);
+  }
+  assert.equal(plain.validate(), true);
+  assert.equal(star.validate(), true);
+  const plainFill = averageOccupancy(plain, order);
+  const starFill = averageOccupancy(star, order);
+  assert.ok(
+    starFill >= 2 / 3,
+    `B*-tree average occupancy ${starFill.toFixed(3)} should reach two-thirds`,
+  );
+  assert.ok(
+    starFill > plainFill,
+    `B*-tree occupancy ${starFill.toFixed(3)} should beat B-tree ${plainFill.toFixed(3)}`,
+  );
 });

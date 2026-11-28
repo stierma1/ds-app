@@ -61,7 +61,7 @@ Shared members come from [`Container`](./00-common-contract.md#container);
 | `findFrom(finger, key)` | O(log d) | O(log d) expected | O(log d) |
 | `insertAfter(finger, key, value)` | O(log n) | O(log n) expected | O(1) |
 | `deleteAt(finger)` | O(log n) | O(log n) expected | O(1) |
-| `successorFrom` / `predecessorFrom` | O(1) | O(1) | O(1) |
+| `successorFrom` / `predecessorFrom` | O(1) | O(1) expected | O(1) |
 | `distance` | O(log n) | O(log n) expected | O(log n) |
 | `set` / `get` / `delete` | O(log n) | O(log n) expected | O(log n) |
 | `join` / `splitAt` | O(log n) | O(log n) expected | O(log n) |

@@ -523,3 +523,45 @@ for (const variant of countingVariants) {
     assert.equal(tree.validate(), true);
   });
 }
+
+interface MutableSplayNode {
+  key: number;
+  value: string;
+  size: number;
+  left: MutableSplayNode | null;
+  right: MutableSplayNode | null;
+  parent?: MutableSplayNode | null;
+}
+
+function splayRoot(tree: SplayTreeLike<number, string>): MutableSplayNode {
+  return tree.root as MutableSplayNode;
+}
+
+for (const variant of variants) {
+  test(`${variant.name} validate rejects bad order, bad parent links, and wrong sizes`, () => {
+    const ordered = variant.create();
+    ordered.set(2, "v2").set(1, "v1").set(3, "v3");
+    splayRoot(ordered).key = 0;
+    assert.match(
+      String(ordered.validate()),
+      /binary search tree ordering is violated/,
+    );
+
+    const sized = variant.create();
+    sized.set(2, "v2").set(1, "v1").set(3, "v3");
+    (sized as unknown as { _size: number })._size += 1;
+    assert.match(String(sized.validate()), /size .* does not match node count/);
+
+    const subtree = variant.create();
+    subtree.set(2, "v2").set(1, "v1").set(3, "v3");
+    splayRoot(subtree).size += 1;
+    assert.match(String(subtree.validate()), /stale subtree size/);
+
+    if (variant.name !== "TopDownSplayTree") {
+      const linked = variant.create();
+      linked.set(2, "v2").set(1, "v1").set(3, "v3");
+      (splayRoot(linked).left as MutableSplayNode).parent = null;
+      assert.match(String(linked.validate()), /incorrect parent link/);
+    }
+  });
+}

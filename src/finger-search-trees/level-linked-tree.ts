@@ -1220,7 +1220,7 @@ export class LevelLinkedTree<K, V = K>
     }
   }
 
-  /** O(1): removes one leaf entry and repairs finger indices. */
+  /** O(f) for f fingers on the leaf: removes one entry and repairs the affected finger indices. */
   private removeEntryAt(leaf: LevelNode<K, V>, index: number): void {
     for (const finger of Array.from(leaf.fingers)) {
       if (finger._index === index) {

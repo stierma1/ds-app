@@ -322,8 +322,8 @@ export class SkipList<K, V = K>
   }
 
   /**
-   * O(log n + k) expected: finds the lower bound on level 0, then materializes k bottom-level
-   * entries. Mutating the list invalidates the snapshot iterator.
+   * O(log n + k) expected: descends the express levels to the lower bound, then materializes k
+   * bottom-level entries. Mutating the list invalidates the snapshot iterator.
    */
   range(lo?: K, hi?: K, options?: RangeOptions<K>): IterableIterator<[K, V]> {
     const { loInclusive, hiInclusive } = readRangeOptions(options);

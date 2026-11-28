@@ -491,3 +491,55 @@ test("AVLTree work per operation stays logarithmic", () => {
   tree.indexOf(count >> 1);
   assert.equal(calls <= 20, true, `${calls} comparisons for indexOf`);
 });
+
+interface MutableAvlNode {
+  key: number;
+  value: string;
+  height: number;
+  size: number;
+  left: MutableAvlNode | null;
+  right: MutableAvlNode | null;
+  parent: MutableAvlNode | null;
+}
+
+function mutableAvlRoot(tree: AVLTree<number, string>): {
+  root: MutableAvlNode;
+  mutable: { _root: MutableAvlNode; _size: number };
+} {
+  const mutable = tree as unknown as {
+    _root: MutableAvlNode;
+    _size: number;
+  };
+  return { root: mutable._root, mutable };
+}
+
+test("AVLTree validate rejects a wrong balance factor", () => {
+  const tree = new AVLTree<number, string>(asc);
+  tree.set(2, "v2").set(1, "v1").set(3, "v3");
+  assert.equal(tree.validate(), true);
+
+  const { root } = mutableAvlRoot(tree);
+  const right = root.right as MutableAvlNode;
+  right.height = 2;
+  root.height = 1 + Math.max(root.left?.height ?? -1, right.height);
+  const result = tree.validate();
+  assert.notEqual(result, true);
+  assert.match(String(result), /violates the AVL balance condition/);
+});
+
+test("AVLTree validate rejects stale sizes, bad parent links, and bad order", () => {
+  const sized = new AVLTree<number, string>(asc);
+  sized.set(2, "v2").set(1, "v1").set(3, "v3");
+  mutableAvlRoot(sized).root.size += 1;
+  assert.match(String(sized.validate()), /stale subtree size/);
+
+  const linked = new AVLTree<number, string>(asc);
+  linked.set(2, "v2").set(1, "v1").set(3, "v3");
+  (mutableAvlRoot(linked).root.left as MutableAvlNode).parent = null;
+  assert.match(String(linked.validate()), /incorrect parent link/);
+
+  const ordered = new AVLTree<number, string>(asc);
+  ordered.set(2, "v2").set(1, "v1").set(3, "v3");
+  mutableAvlRoot(ordered).root.key = 0;
+  assert.match(String(ordered.validate()), /ordering is violated/);
+});

@@ -31,7 +31,7 @@ which extends `OrderedMap<K, V>`:
 | Operation | Time | Notes |
 |-----------|------|-------|
 | `get` / `has` | O(log n) | AVL `h ≤ 1.44 log₂(n + 2)`; red-black `h ≤ 2 log₂(n + 1)`; weight-balanced `h ≤ log₄/₃(n + 1)`. |
-| `set` | O(log n) | AVL needs at most one rotation; red-black at most two; weight-balanced rebuilds the modified path. |
+| `set` | O(log n) | AVL needs at most one single or double rotation; red-black at most two; weight-balanced rebuilds the modified path. |
 | `delete` | O(log n) | AVL rotations may cascade; red-black needs at most three; weight-balanced rebuilds the modified path. |
 | `min` / `max` | O(log n) | Spine walk; no cached extreme pointers. |
 | `predecessor` / `successor` | O(log n) | Works for absent keys. |

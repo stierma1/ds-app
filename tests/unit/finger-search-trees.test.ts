@@ -796,3 +796,138 @@ for (const name of ["LevelLinkedTree", "FingerTreap"]) {
     assert.ok(costs.every((cost) => cost <= 4), `${name} edge costs ${costs.join(", ")}`);
   });
 }
+
+interface MutableLevelNode {
+  keys: number[];
+  values: string[];
+  children: MutableLevelNode[];
+  parent: MutableLevelNode | null;
+  next: MutableLevelNode | null;
+  prev: MutableLevelNode | null;
+  subtreeCount: number;
+  minKey: number;
+  maxKey: number;
+  isLeaf: boolean;
+}
+
+function levelLeaves(root: MutableLevelNode): MutableLevelNode[] {
+  const leaves: MutableLevelNode[] = [];
+  const stack: MutableLevelNode[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop() as MutableLevelNode;
+    if (node.isLeaf) {
+      leaves.push(node);
+    } else {
+      for (const child of node.children) {
+        stack.push(child);
+      }
+    }
+  }
+  return leaves;
+}
+
+function filledLevelTree(): LevelLinkedTree<number, string> {
+  const map = new LevelLinkedTree<number, string>(asc);
+  for (let key = 0; key < 40; key++) {
+    map.set(key, `v${key}`);
+  }
+  return map;
+}
+
+test("LevelLinkedTree validate rejects broken counts, links, parents, and fingers", () => {
+  const counted = filledLevelTree();
+  const countedRoot = (counted as unknown as { _root: MutableLevelNode })._root;
+  (levelLeaves(countedRoot)[0] as MutableLevelNode).subtreeCount += 1;
+  assert.match(String(counted.validate()), /stale subtree count/);
+
+  const linkedLeaves = filledLevelTree();
+  const linkedRoot = (linkedLeaves as unknown as { _root: MutableLevelNode })._root;
+  const linked = levelLeaves(linkedRoot).find((leaf) => leaf.next !== null);
+  assert.notEqual(linked, undefined);
+  (linked as MutableLevelNode).next = null;
+  assert.match(
+    String(linkedLeaves.validate()),
+    /incorrect next link|is missing nodes/,
+  );
+
+  const parented = filledLevelTree();
+  const parentedRoot = (parented as unknown as { _root: MutableLevelNode })._root;
+  (parentedRoot.children[0] as MutableLevelNode).parent = null;
+  assert.match(String(parented.validate()), /incorrect parent link/);
+
+  const separated = filledLevelTree();
+  const separatedRoot = (separated as unknown as { _root: MutableLevelNode })._root;
+  separatedRoot.keys[0] = -999;
+  assert.match(
+    String(separated.validate()),
+    /separator .* does not match its child/,
+  );
+
+  const sized = filledLevelTree();
+  (sized as unknown as { _size: number })._size += 1;
+  assert.match(String(sized.validate()), /size .* does not match entry count/);
+
+  const fingered = filledLevelTree();
+  const finger = fingered.fingerAt(10) as Finger<number>;
+  (finger as unknown as { _key: number })._key = 999;
+  assert.match(String(fingered.validate()), /finger key does not match its target/);
+});
+
+interface MutableFingerNode {
+  key: number;
+  value: string;
+  priority: number;
+  left: MutableFingerNode | null;
+  right: MutableFingerNode | null;
+  parent: MutableFingerNode | null;
+  size: number;
+  minKey: number;
+  maxKey: number;
+}
+
+function filledFingerTreap(): FingerTreap<number, string> {
+  const map = new FingerTreap<number, string>(asc, { rng: 0x51a7 });
+  for (let key = 0; key < 40; key++) {
+    map.set(key, `v${key}`);
+  }
+  return map;
+}
+
+function fingerTreapRoot(
+  map: FingerTreap<number, string>,
+): MutableFingerNode {
+  return (map as unknown as { _root: MutableFingerNode })._root;
+}
+
+test("FingerTreap validate rejects heap, order, parent, and size corruption", () => {
+  const heap = filledFingerTreap();
+  const heapRoot = fingerTreapRoot(heap);
+  const child = heapRoot.left as MutableFingerNode;
+  heapRoot.priority = child.priority + 1;
+  assert.match(String(heap.validate()), /heap order is violated/);
+
+  const ordered = filledFingerTreap();
+  fingerTreapRoot(ordered).key = -1;
+  assert.match(String(ordered.validate()), /binary search tree ordering is violated/);
+
+  const linked = filledFingerTreap();
+  (fingerTreapRoot(linked).left as MutableFingerNode).parent = null;
+  assert.match(String(linked.validate()), /incorrect parent link/);
+
+  const sized = filledFingerTreap();
+  (sized as unknown as { _size: number })._size += 1;
+  assert.match(String(sized.validate()), /size .* does not match node count/);
+
+  const stale = filledFingerTreap();
+  fingerTreapRoot(stale).size += 1;
+  assert.match(String(stale.validate()), /stale subtree size/);
+
+  const minimum = filledFingerTreap();
+  fingerTreapRoot(minimum).minKey = -999;
+  assert.match(String(minimum.validate()), /stale minimum/);
+
+  const fingered = filledFingerTreap();
+  const finger = fingered.fingerAt(10) as Finger<number>;
+  (finger as unknown as { _key: number })._key = 999;
+  assert.match(String(fingered.validate()), /finger key does not match its target/);
+});

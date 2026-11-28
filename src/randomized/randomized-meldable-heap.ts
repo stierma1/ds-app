@@ -107,9 +107,10 @@ export class RandomizedMeldableHeap<T>
 
   /**
    * O(log n) expected: destructive meld. `other` must be a RandomizedMeldableHeap with the same
-   * comparator; it is consumed and every later operation on it throws ConsumedError. Merging with
-   * itself or with a heap that uses a different comparator throws TypeError; any other heap
-   * implementation throws UnsupportedError before either heap is changed.
+   * comparator; it is consumed and every later operation on it throws ConsumedError. The
+   * compatibility check runs first, so merging with itself or with a heap that uses a different
+   * comparator throws TypeError; a different heap class with the same comparator throws
+   * UnsupportedError before either heap is changed.
    */
   override merge(other: Heap<T>): RandomizedMeldableHeap<T> {
     this.assertLive();

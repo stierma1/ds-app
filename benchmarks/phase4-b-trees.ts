@@ -394,3 +394,72 @@ console.table(rows);
   console.log("Simulated disk pages: one node = one block; point reads and range scans");
   console.table(pagetraffic);
 }
+
+{
+  interface OccupancyNode {
+    keys: unknown[];
+    children?: OccupancyNode[];
+  }
+
+  const averageOccupancy = (
+    tree: BTreeContract<number, number>,
+    maxKeys: number,
+  ): number => {
+    const root = (tree as unknown as { _root: OccupancyNode | null })._root;
+    if (root === null) {
+      return 0;
+    }
+    let nodes = 0;
+    let keys = 0;
+    const stack: OccupancyNode[] = [root];
+    while (stack.length > 0) {
+      const node = stack.pop() as OccupancyNode;
+      nodes++;
+      keys += node.keys.length;
+      for (const child of node.children ?? []) {
+        stack.push(child);
+      }
+    }
+    return keys / (nodes * maxKeys);
+  };
+
+  const occupancyCount = 20_000;
+  const occupancyKeys = shuffled.slice(0, occupancyCount);
+  const occupancyVariants: Array<{
+    name: string;
+    tree: BTreeContract<number, number>;
+  }> = [
+    {
+      name: "BTree(order 8)",
+      tree: new BTree<number, number>({ order: 8, compare }),
+    },
+    {
+      name: "BStarTree(order 8)",
+      tree: new BStarTree<number, number>({ order: 8, compare }),
+    },
+    {
+      name: "TwoThreeFourTree",
+      tree: new TwoThreeFourTree<number, number>(compare),
+    },
+  ];
+  for (const variant of occupancyVariants) {
+    for (const key of occupancyKeys) {
+      variant.tree.set(key, key);
+    }
+    if (variant.tree.validate() !== true) {
+      throw new Error(`${variant.name} failed validation during occupancy run`);
+    }
+  }
+  console.log(
+    `Average node occupancy after ${occupancyCount} shuffled inserts, order 8`,
+  );
+  console.table(
+    occupancyVariants.map((variant) => ({
+      implementation: variant.name,
+      "average fill": averageOccupancy(
+        variant.tree,
+        variant.tree.order - 1,
+      ).toFixed(3),
+    })),
+  );
+}

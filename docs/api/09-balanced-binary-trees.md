@@ -36,8 +36,7 @@ Shared members come from [`Container`](./00-common-contract.md#container);
 
 - All operations preserve the tree's balance invariant and `O(log n)` height.
 - `set` replaces the value for a comparator-equal key.
-- `at(index)`/`indexOf(key)` require subtree-size augmentation; they throw
-  `UnsupportedError` when the selected implementation does not maintain sizes.
+- `at(index)`/`indexOf(key)` use the cached subtree sizes and run in `O(log n)`.
 - `join(other)` requires every key in the receiver to be smaller than every key
   in `other`; it is destructive and consumes both inputs.
 - `split(key)` returns `[< key, >= key]`; the original tree is consumed.
@@ -82,8 +81,6 @@ variant of BB[α] has amortized bounds, and it is not used here.
   fixes `α = 1/4` (`δ = 3`), which guarantees O(log n) height and lets a single
   or double rotation restore balance after one modification. Updates rebuild
   the affected path; `join`/`split` reuse untouched subtrees.
-- Order-statistic augmentation (`size` per node) is optional; when disabled,
-  `at`/`indexOf` throw.
 - Iterators are invalidated by mutation, as defined in the common contract.
 
 ## Example

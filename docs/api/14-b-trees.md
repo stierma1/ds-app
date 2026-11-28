@@ -75,10 +75,14 @@ Shared members come from [`Container`](./00-common-contract.md#container);
   leaf depth, parent links, cached subtree counts, leaf links (B+-tree), and
   size. It never mutates the tree, so it can be called repeatedly in tests.
 - Each node is treated as one disk page. The tree counts simulated block
-  transfers: `pageReads` increments once per node visited, `pageWrites` once per
-  page rewritten by `set`, `delete`, `clear`, or `bulkLoad`, and
-  `blockTransfers` is their sum. `resetPageCounters()` starts a fresh
-  measurement window.
+  transfers: `pageReads` increments once per node visited. `pageWrites` uses a
+  path-write model: a successful `set` or `delete` records `height + 1` pages,
+  one for each node on the root-to-leaf path; `clear` records one page for the
+  discarded root and `bulkLoad` records every page it builds. A split's new
+  sibling page and the sibling pages touched by delete's borrow/merge are not
+  counted separately, so this is a lower bound on physical writes that still
+  expresses the `O(log_B n)` bound. `blockTransfers` is their sum, and
+  `resetPageCounters()` starts a fresh measurement window.
 - `MemoryBlockStore` (aliases `MemoryPageStore`, `DiskPageStore`) is a
   dependency-free page store with configurable `blockSize`, `memorySize`, and
   asynchronous `readAsync`/`writeAsync` methods for modelling disk latency. It
@@ -117,8 +121,10 @@ the full family; every column is implemented.
   `order` fixed to 4.
 - The B+-tree keeps all values in leaves and links leaves in key order; this
   makes range scans and sequential iteration cache-friendly.
-- The B*-tree uses two-to-three redistribution before splitting, raising the
-  average fill factor to about 2/3 and reducing space overhead. An overflowing
+- The B*-tree uses two-to-three redistribution before splitting, raising measured
+  average occupancy above the nominal two-thirds target and reducing space
+  overhead. The average-fill test in `tests/unit/b-trees-bstar.test.ts` and
+  `npm run benchmark:phase4-b-trees` report the measured values. An overflowing
   node first rebalances with a sibling that has room; when both are full, the
   pair and its parent separator become three nodes.
 - The 2-3-4 tree is the order-4 special case; it is isomorphic to a red-black
@@ -224,7 +230,8 @@ store.blockTransfers;         // 2
 - Occupancy bounds hold after random insert/delete sequences, including
   underflow at the root.
 - B*-tree insertion rebalances with a sibling when possible and still validates
-  after two-to-three splits at every level.
+  after two-to-three splits at every level; its measured average occupancy
+  exceeds the nominal two-thirds target.
 - All leaves stay at the same depth; B+-tree leaf links match key order.
 - `bulkLoad` matches repeated `set` and rejects unsorted input.
 - `validate()` detects overfull/underfull nodes, an out-of-range key, a stale

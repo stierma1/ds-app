@@ -9,10 +9,10 @@ export interface RangeOptions<K> {
 
 /**
  * Ordered-map ADT implemented by the tree containers. Beyond get/set/has/delete it exposes order
- * statistics (`min`, `max`, `predecessor`, `successor`, `at(index)`, `indexOf`) and lazy in-order
- * `range` iteration. `at` and `indexOf` are the operations whose cost differs most between
- * implementations (O(log n) only when subtree sizes are maintained), so check the implementing
- * class. `at` returns `undefined` when `index` is outside `[0, size)`.
+ * statistics (`min`, `max`, `predecessor`, `successor`, `at(index)`, `indexOf`) and `range`
+ * iteration over a materialized in-order snapshot. `at` and `indexOf` are the operations whose cost
+ * differs most between implementations (O(log n) only when subtree sizes are maintained), so check
+ * the implementing class. `at` returns `undefined` when `index` is outside `[0, size)`.
  */
 export interface OrderedMap<K, V = K> extends Container<[K, V]> {
   readonly compare: Comparator<K>;

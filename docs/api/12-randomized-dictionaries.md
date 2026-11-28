@@ -23,7 +23,8 @@ export interface RandomizedMap<K, V = K> extends OrderedMap<K, V> {
   readonly rng: RandomSource;
 }
 
-export interface RandomizedMeldableHeap<T> extends MeldablePriorityQueue<T> {
+export interface RandomizedMeldableHeapContract<T>
+  extends MeldablePriorityQueue<T> {
   readonly compare: Comparator<T>;
   readonly rng: RandomSource;
 }
@@ -32,6 +33,10 @@ export interface RandomOptions {
   rng?: RandomSource | number;
 }
 ```
+
+The concrete `RandomizedMeldableHeap` class implements
+`RandomizedMeldableHeapContract<T>`; the contract is exported under that name
+because `RandomizedMeldableHeap` already names the class.
 
 Shared ordered-map members come from
 [`OrderedMap`](./00-common-contract.md#ordered-map--ordered-set); shared heap
