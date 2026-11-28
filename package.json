@@ -22,7 +22,8 @@
     "./sets": "./src/sets/index.ts",
     "./skew-heaps": "./src/skew-heaps/index.ts",
     "./splay-trees": "./src/splay-trees/index.ts",
-    "./trees": "./src/trees/index.ts"
+    "./trees": "./src/trees/index.ts",
+    "./tries": "./src/tries/index.ts"
   },
   "files": [
     "src"
@@ -42,7 +43,8 @@
     "benchmark:phase4-randomized": "node benchmarks/phase4-randomized.ts",
     "benchmark:phase4-rb": "node benchmarks/phase4-rb.ts",
     "benchmark:phase4-splay": "node benchmarks/phase4-splay.ts",
-    "benchmark:phase4-wb": "node benchmarks/phase4-wb.ts"
+    "benchmark:phase4-wb": "node benchmarks/phase4-wb.ts",
+    "benchmark:phase5-tries": "node benchmarks/phase5-tries.ts"
   },
   "engines": {
     "node": ">=22.18"

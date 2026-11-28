@@ -1,6 +1,6 @@
 # Part 22 — Tries
 
-**Module:** `ds-app/tries` · **Source:** `src/tries/` · **Status:** planned
+**Module:** `ds-app/tries` · **Source:** `src/tries/` · **Status:** done (suffix structures remain in Part 23)
 
 ## Scope
 
@@ -44,13 +44,19 @@ prefix of the query string, which is the primitive used by IP routing.
 
 ### Semantics
 
-- The empty string is a valid key only if the implementation documents it; the
-  default stores it at the root.
+- Keys are JavaScript strings compared as sequences of UTF-16 code units, the
+  same order used by the default string comparator. The empty string is a valid
+  key in every implementation.
+- Constructors accept `alphabet` (`binary`, `ascii`, `unicode`) and
+  `caseSensitive`. Case-insensitive tries fold keys with `toLowerCase()` before
+  storage and return the folded key from iteration.
 - `delete` returns `true` only if a key was removed and prunes nodes that become
   redundant.
 - `startsWith` is `O(L)` and does not allocate the matching keys.
 - `MultiPatternIndex` must be built after all patterns are added; `search`
-  reports overlapping matches, sorted by start position then by pattern length.
+  reports overlapping matches, sorted by start position then by pattern length,
+  with exclusive `end` offsets. Empty patterns match at every position. Adding a
+  pattern invalidates a built automaton until `build()` is called again.
 - `validate()` checks edge labels, terminal flags, node counts, and (for
   Aho-Corasick) failure links.
 
@@ -60,9 +66,9 @@ prefix of the query string, which is the primitive used by IP routing.
 |----------------|--------------------------|----------------|-----------------|-------|
 | `StandardTrie` | O(L) | O(L + k) | O(L) | O(total characters · σ) worst |
 | `CompressedTrie` | O(L) | O(L + k) | O(L) | O(nodes) |
-| `PatriciaTrie` | O(L) | O(L + k) | O(L) | O(nodes) |
-| `TernarySearchTrie` | O(L + log n) avg, O(L·σ) worst | O(L + k) | O(L + log n) avg, O(L·σ) worst | O(nodes) |
-| `DoubleArrayTrie` | O(L) get, O(L + σ) set/delete | O(L + k) | O(L) | O(nodes + transitions) |
+| `PatriciaTrie` | O(L) | O(n log n) | O(L²) | O(nodes) |
+| `TernarySearchTrie` | O(L log σ) avg, O(L·σ) worst | O(L log σ + k) avg | O(L log σ) avg, O(L·σ) worst | O(nodes) |
+| `DoubleArrayTrie` | O(L) get, O(L + σ) amortized set/delete | O(L + k) | O(L) | O(states + transitions) |
 | `AhoCorasick` | — | — | — | O(total pattern length) |
 
 Multi-pattern search:
@@ -85,12 +91,16 @@ lexicographic traversal.
 - **Compressed/radix trie:** collapses single-child chains into edge labels;
   node count is `O(n)` for `n` keys.
 - **Patricia trie:** binary radix trie that stores only branching bits; used for
-  routing tables and IP prefix matching.
+  routing tables and IP prefix matching. This implementation encodes each code
+  unit as 17 bits with a sentinel terminator and stores keys as leaves. Prefix
+  enumeration scans all leaves, so it is O(n log n) rather than O(L + k).
 - **Ternary search trie:** each node has left/equal/right children, trading
   alphabet-wide branching for binary-search-like behavior at each position.
 - **Double-array trie:** encodes transitions in two integer arrays (`base` and
   `check`) for compact, cache-friendly lookup; insert/delete maintain a free
-  list.
+  list. The alphabet is compacted to the distinct code units actually inserted,
+  and a node's child block is relocated when a new child collides with an
+  occupied slot, making updates amortized O(L + σ).
 - **Aho-Corasick:** builds a trie of patterns and failure links; `search` walks
   the text once and reports all matches, including overlaps.
 - **Longest-prefix match:** used by IP router tables; `longestPrefix` walks the

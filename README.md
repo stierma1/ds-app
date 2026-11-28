@@ -179,17 +179,18 @@ counted through the comparator):
 | 7 | Advanced structures | 25-38 | v0.7 |
 | 8 | Applications | A1-A15 | v1.0 |
 
-Status legend: `planned` · `in progress` · `done`. Current status: **Phase 4,
-done**; all Phase 4 modules pass one shared ordered-map conformance suite and
-the Phase 4 exit criteria are covered by automated tests and benchmarks.
+Status legend: `planned` · `in progress` · `done`. Current status: **Phase 5,
+in progress**; `tries` is done and `suffix` is next. All Phase 4 modules pass one
+shared ordered-map conformance suite and the Phase 4 exit criteria are covered by
+automated tests and benchmarks.
 `balanced-trees` ships the AVL, red-black, and weight-balanced trees,
 `splay-trees` ships the bottom-up and top-down variants, `randomized` ships
 treaps, randomized BSTs, skip lists, and randomized meldable heaps,
 `finger-search-trees` ships the level-linked (2,4) tree and the finger treap,
 and `b-trees` ships the general B-tree, the linked-leaf B+-tree, the
 two-to-three-split B*-tree, and the 2-3-4 tree, plus simulated disk pages,
-block-transfer counters, and a Promise API. Phases 1-3 are done; Phase 5 is
-next.
+block-transfer counters, and a Promise API. Phases 1-4 are done. Phase 5 is in
+progress: Part 22 `tries` is complete, and Part 23 `suffix` is next.
 
 Dependencies flow left to right and top to bottom: trees before search trees,
 heaps before priority-queue variants, spatial indexes before GIS and collision
@@ -351,6 +352,21 @@ string search on randomized and adversarial alphabets (single character,
 binary, Unicode); memory behavior is measured on large inputs. The FM-index
 depends on Part 26 and ships with Phase 7; it is the one permitted forward
 dependency.
+
+**Status:** `tries` is done. It ships `StandardTrie` (one node per code unit),
+`CompressedTrie` (radix tree with substring edge labels), `PatriciaTrie` (binary
+radix tree over sentinel-terminated 17-bit code-unit encodings),
+`TernarySearchTrie` (per-position left/equal/right children), `DoubleArrayTrie`
+(`base`/`check` arrays with child-block relocation and a free list), and
+`AhoCorasick` (failure and output links). Every dictionary implements the shared
+`Trie` contract with lexicographic prefix iteration, `longestPrefix`,
+`startsWith`, case folding, binary/ASCII/Unicode alphabet restrictions,
+serialization, and `validate()`. `AhoCorasick` reports overlapping matches with
+exclusive `end` offsets and supports empty patterns. `tests/unit/tries.test.ts`
+differential-tests all six structures against a `Map` and a brute-force
+multi-pattern scan; run `npm run benchmark:phase5-tries` for insertion, lookup,
+prefix, longest-prefix, deletion, heap-growth, and Aho-Corasick versus brute-force
+measurements. `suffix` (Part 23) remains.
 
 ---
 
