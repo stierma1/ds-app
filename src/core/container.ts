@@ -49,6 +49,21 @@ export interface DoubleEndedPriorityQueue<T> extends Container<T> {
   peekMax(): T | undefined;
 }
 
+/**
+ * Static index over one immutable text for substring search and string analysis. Positions are
+ * code-unit offsets. `search` reports occurrence start positions in ascending order and an empty
+ * pattern throws `RangeError` unless a part document says otherwise.
+ */
+export interface StringIndex extends Container<number> {
+  readonly textLength: number;
+  contains(pattern: string): boolean;
+  count(pattern: string): number;
+  search(pattern: string): number[];
+  longestRepeatedSubstring(): { start: number; length: number };
+  suffixArray(): Int32Array;
+  lcpArray(): Int32Array;
+}
+
 /** O(1) argument guard; throws TypeError for non-integers. */
 export function assertInteger(value: number, name = "index"): void {
   if (typeof value !== "number" || !Number.isInteger(value)) {

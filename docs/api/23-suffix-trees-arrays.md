@@ -1,6 +1,6 @@
 # Part 23 — Suffix Trees and Suffix Arrays
 
-**Module:** `ds-app/suffix` · **Source:** `src/suffix/` · **Status:** planned
+**Module:** `ds-app/suffix` · **Source:** `src/suffix/` · **Status:** done (FM-index ships with Phase 7)
 
 ## Scope
 
@@ -14,6 +14,7 @@ trees, suffix arrays, LCP arrays, and the FM-index. All implementations expose
 import type { StringIndex } from 'ds-app/core';
 
 export interface SuffixIndex extends StringIndex {
+  readonly text: string;
   longestCommonSubstring(other: StringIndex): {
     startA: number;
     startB: number;
@@ -35,33 +36,41 @@ export interface SuffixOptions {
   `suffixArray`, and `lcpArray` come from
   [`StringIndex`](./00-common-contract.md#string-index); an empty pattern
   throws `RangeError`.
-- The indexed text is immutable after construction; the index does not store
-  the text as elements, so `size` is `textLength` and iteration yields suffix
-  start positions in suffix-array order.
+- `text` exposes the indexed text. It is fixed after construction, except that
+  `clear()` resets the index to the empty text. The index does not store the
+  text as elements, so `size` is `textLength` and iteration yields suffix start
+  positions in suffix-array order.
 - `search(pattern)` returns start positions in ascending order.
 - `count(pattern)` returns the number of occurrences without materializing them.
-- `longestRepeatedSubstring` returns the leftmost longest repeat on ties.
+- `longestRepeatedSubstring` returns the leftmost longest repeat on ties and
+  `{ start: 0, length: 0 }` when the text has no repeat.
 - `longestCommonSubstring` finds the longest string occurring in both texts,
-  not necessarily a suffix of either.
+  not necessarily a suffix of either. When the other index exposes `text`, a
+  generalized suffix array is used; otherwise the method falls back to
+  containment-based binary search.
 - `lcp(i, j)` returns the longest common prefix length of the suffixes starting
   at `i` and `j`.
-- `bwt()` returns the Burrows-Wheeler last column and the primary index.
+- `bwt()` returns the Burrows-Wheeler last column over the text plus one
+  terminator (`last.length === textLength + 1`) and the row of suffix zero, so
+  inversion recovers `text + terminator`.
 - `validate()` checks suffix order, LCP consistency, and (for suffix trees)
-  edge-label and terminal invariants.
+  edge-label, suffix-link, depth, and cached-leaf-count invariants.
 
 ## Implementations and complexity
 
 | Implementation | Build | `search` | `count` (no report) | Longest repeat | Space |
 |----------------|-------|----------|---------------------|----------------|-------|
-| `SuffixTree` (Ukkonen) | O(n) constant alphabet, O(n log σ) general | O(m + k) | O(m) with leaf counts | O(n) | O(n) |
-| `SuffixArray` (prefix doubling) | O(n log n) | O(m log n + k) | O(m log n) | O(n log n) | O(n) |
-| `SuffixArray` (SA-IS) | O(n) | O(m log n + k), O(m + log n + k) with LCP | O(m + log n) with LCP | O(n) | O(n) |
-| `LCPArray` (Kasai) | O(n) | — | — | O(n) with RMQ | O(n) |
+| `SuffixTree` (Ukkonen) | O(n) constant alphabet, O(n log σ) general | O(m + k log k) | O(m) with leaf counts | O(n) | O(n) |
+| `SuffixArray` (prefix doubling) | O(n log n) | O(m log n + k log k) | O(m log n) | O(n) | O(n) |
+| `SuffixArray` (SA-IS) | O(n) | O(m log n + k log k) | O(m log n) | O(n) | O(n) |
+| `LCPArray` (Kasai) | O(n) | O(m log n + k log k) | O(m log n) | O(n) | O(n) |
 | `FMIndex` | O(n) expected, O(n log σ) worst | O(m + k) | O(m) | O(n log n) | O(n) compressed |
 
 Definitions: `n` = text length, `m` = pattern length, `k` = number of
-occurrences, `σ` = alphabet size. `lcp(i, j)` is O(1) after an `O(n)` RMQ
-preprocessing.
+occurrences, `σ` = alphabet size. `search` sorts the reported start positions
+because suffix-array order is not text order. `lcp(i, j)` is O(1) after an
+`O(n log n)` sparse-table RMQ preprocessing, which adds `O(n log n)` auxiliary
+space; a Part 17 `RangeMinimumQuery` can replace it with an O(n)-space RMQ.
 
 ### Notes
 
@@ -71,11 +80,12 @@ preprocessing.
   not copied substrings.
 - **Suffix array (prefix doubling):** sorts suffixes by doubling the compared
   prefix length; `O(n log n)` time and `O(n)` space.
-- **SA-IS:** induces the suffix array in linear time using LMS substrings; the
-  implementation falls back to prefix doubling for very small alphabets if
-  configured.
+- **SA-IS:** induces the suffix array in linear time using LMS substrings.
+  Passing `{ algorithm: "doubling" }` selects the prefix-doubling implementation
+  instead, which is useful for differential tests and small alphabets.
 - **LCP array (Kasai):** computes LCPs between adjacent suffixes in `O(n)`.
-  Combined with Part 17's `RangeMinimumQuery`, `lcp(i, j)` is `O(1)`.
+  The module builds its own sparse table, so `lcp(i, j)` is `O(1)` without
+  waiting for Part 17.
 - **FM-index:** stores the BWT in a Part 26 wavelet tree over rank/select bit
   vectors, plus sampled suffix-array values; pattern counting is `O(m)` and
   reporting is `O(m + k)`. Because Part 26 ships in Phase 7, the FM-index is

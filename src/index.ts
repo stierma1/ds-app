@@ -13,5 +13,6 @@ export * from "./randomized/index.ts";
 export * from "./sets/index.ts";
 export * from "./skew-heaps/index.ts";
 export * from "./splay-trees/index.ts";
+export * from "./suffix/index.ts";
 export * from "./trees/index.ts";
 export * from "./tries/index.ts";

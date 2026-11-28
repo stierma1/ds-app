@@ -16,6 +16,7 @@ export type {
   MeldablePriorityQueue,
   MergeSource,
   PriorityQueue,
+  StringIndex,
 } from "./container.ts";
 export {
   ConcurrentModificationError,
