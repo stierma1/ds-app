@@ -1,6 +1,6 @@
 # Part 15 — Multidimensional Spatial Data Structures
 
-**Module:** `ds-app/spatial` · **Source:** `src/spatial/` · **Status:** planned
+**Module:** `ds-app/spatial` · **Source:** `src/spatial/` · **Status:** implemented
 
 ## Scope
 
@@ -8,6 +8,11 @@ Indexes for points and objects in `d` dimensions: kd-trees, range trees,
 vantage-point trees, ball trees, cover trees, and spatial hashing. Bounding-box indexes with
 their own storage policy are covered in Part 20; region-partition point indexes
 (quadtrees and octrees) are covered in Part 18.
+
+**Implemented in Phase 6:** `KdTree`, `RangeTreeD`, `VantagePointTree`,
+`MetricTree` (a Burkhard-Keller metric tree, also exported as `BKTree` and
+`BurkhardKellerTree`), `BallTree`, `CoverTree`, and `SpatialHash`. All seven fit
+behind the same `PointIndex<T>` contract. Parts 16-21 remain separate modules.
 
 ## Common API
 
@@ -26,6 +31,10 @@ export interface PointIndexOptions {
   dimensions: number;
   metric?: (a: Point, b: Point) => number;
   leafSize?: number;
+}
+
+export interface SpatialHashOptions extends PointIndexOptions {
+  cellSize?: number;
 }
 ```
 
@@ -51,18 +60,25 @@ results sorted by distance with deterministic tie-breaking.
 | Structure | Build | `insert` | `delete` | Orthogonal range | `nearest` | Space |
 |-----------|-------|----------|----------|------------------|-----------|-------|
 | `KdTree` | O(n log n) | O(log n) avg, O(n) worst | O(log n) avg, O(n) worst | O(n^{1-1/d} + k) balanced, O(n) unbalanced | O(log n) avg, O(n) worst | O(n) |
-| `RangeTreeD` (d-dim) | O(n log^{d-1} n) | O(log^d n) | O(log^d n) | O(log^d n + k) | O(n) unless augmented | O(n log^{d-1} n) |
-| `VantagePointTree` | O(n log n) avg | O(log n) avg | O(log n) avg | O(n) | O(log n) avg, O(n) worst | O(n) |
-| `BallTree` | O(n log n) avg | O(log n) avg | O(log n) avg | O(n), pruned by ball-box distance | O(log n) avg, O(n) worst | O(n) |
-| `CoverTree` | O(c^6 n log n) | O(c^6 log n) | O(c^6 log n) | O(n) | O(c^12 log n) | O(n) |
-| `SpatialHash` | O(n) | O(1) avg, O(n) worst | O(1) avg, O(n) worst | O(1 + k) avg, O(n) worst | O(n) worst | O(n + cells) |
+| `RangeTreeD` (d-dim) | O(n log^{d-1} n) | O(1) recorded, O(n log^{d-1} n) rebuild | O(1) recorded, rebuild | O(log^d n + k) | O(n) unless augmented | O(n log^{d-1} n) |
+| `VantagePointTree` | O(n log² n) avg | O(1) recorded, O(n log² n) rebuild | O(1) recorded, rebuild | O(n) | O(log n) avg, O(n) worst | O(n) |
+| `MetricTree` (BK-tree) | O(n·h) avg, O(n²) worst | O(1) recorded, O(n·h) rebuild | O(1) recorded, rebuild | O(n) | O(log n) avg, O(n) worst | O(n) |
+| `BallTree` | O(n log n) avg | O(h) avg, O(n) worst | O(1) recorded, rebuild when tombstones dominate | O(n), pruned by ball-box distance | O(log n) avg, O(n) worst | O(n) |
+| `CoverTree` | O(n·h) expected | O(h) expected | O(1) recorded, rebuild when tombstones dominate | O(n), pruned by ball-box distance | O(log n) avg, O(n) worst | O(n) |
+| `SpatialHash` | O(n) | O(1) avg, O(n) worst | O(1) avg, O(n) worst | O(cells + k) avg, O(n) worst | O(n log k) | O(n + cells) |
 
-Definitions: `n` points, `k` reported results, `d` dimensions, `c` the
-expansion constant of the point set under the metric. Range-tree bounds
-assume a balanced construction; `RangeTree` is primarily a static structure and
-dynamic updates may rebuild affected subtrees. Vantage-point and ball trees are
-metric structures: they accelerate `nearest` and radius queries, not orthogonal
-range queries.
+Definitions: `n` points, `k` reported results, `d` dimensions, `h` structure
+height, `cells` the number of hash cells enumerated by a query. Range-tree
+bounds assume a balanced construction; `RangeTree` is primarily a static
+structure and dynamic updates may rebuild affected subtrees. Vantage-point,
+metric, ball, and cover trees are metric structures: they accelerate
+`nearest` and radius queries, not orthogonal range queries.
+
+The Phase 6 `RangeTreeD`, `VantagePointTree`, and `MetricTree` implementations
+record mutations against the entry set and rebuild the index on the next
+distance query, so the insertion and deletion rows report the constant-time
+update record plus the amortized rebuild. `BallTree` and `CoverTree` insert
+directly, tombstone deletions, and rebuild once tombstones dominate.
 
 ### Notes
 
@@ -77,21 +93,31 @@ range queries.
   reduces the query to `O(log^{d-1} n + k)`.
 - **vantage-point tree:** partitions by distance to a vantage point; effective
   for high-dimensional metric data but degrades when distances concentrate.
-- **ball tree:** stores points in nested balls; bounding distances prune
-  `nearest` and radius searches.
-- **cover tree:** a leveled hierarchy of nested covers with separation and
-  covering invariants (Beygelzimer, Kakade, and Langford). Its bounds depend
-  on the expansion constant `c` rather than on `d`, so it suits intrinsically
-  low-dimensional data in a high ambient dimension and any metric.
-- **spatial hash:** maps cells to buckets; performance depends on cell size and
-  distribution. Long thin or clustered data can degrade to linear scans.
-- The `leafSize` option controls bucket/leaf capacity for kd-trees, vantage-point
-  trees, and ball trees.
+  Equal distances stay in the inside subtree so the outside invariant is strict.
+- **metric tree:** the Burkhard-Keller form stores one child per distinct
+  distance from the parent pivot. A branch-and-bound heap keys subtrees by the
+  triangle-inequality lower bound `|d(q, pivot) - d(pivot, x)|`; it is exact for
+  any true metric, including discrete distances.
+- **ball tree:** stores points in nested balls and splits with the farthest pair
+  from the first entry, so construction needs only the metric. Bounding
+  distances prune `nearest` and radius searches; box queries use the Euclidean
+  ball-box bound.
+- **cover tree:** a leveled hierarchy of nested covers (Beygelzimer, Kakade, and
+  Langford). The implementation descends through children whose `2^level` cover
+  contains a point, buckets exactly coincident points, and stores conservative
+  cover radii for exact pruning under any metric.
+- **spatial hash:** maps fixed-size cells to buckets; performance depends on
+  cell size and distribution. Long thin or clustered data can degrade to linear
+  scans. A cell-count budget falls back to an exact linear scan for large boxes,
+  and nearest-neighbour search is always linear.
+- The `leafSize` option sets BallTree leaf capacity and defaults to 1. The other
+  point indexes accept it for API compatibility; `SpatialHash` uses `cellSize`
+  instead.
 
 ## Example
 
 ```js
-import { KdTree } from 'ds-app/spatial';
+import { BallTree, KdTree, SpatialHash } from 'ds-app/spatial';
 
 const tree = new KdTree({ dimensions: 2 });
 tree.insert([1, 2], 'a');
@@ -101,6 +127,15 @@ tree.insert([2, 8], 'c');
 tree.search({ min: [0, 0], max: [3, 3] }); // ['a']
 tree.nearest([3, 4], 1);                   // [{ value: 'b', distance: 1.41 }]
 tree.validate();                           // true
+
+const ball = new BallTree({ dimensions: 2, leafSize: 4 });
+ball.build([[[1, 2], 'a'], [[4, 5], 'b'], [[2, 8], 'c']]);
+ball.nearest([3, 4], 2); // ['b', 'a']
+
+const hash = new SpatialHash({ dimensions: 2, cellSize: 4 });
+hash.insert([1, 2], 'a');
+hash.insert([4, 5], 'b');
+hash.search({ min: [0, 0], max: [3, 3] }); // ['a']
 ```
 
 ## Conformance checklist
@@ -112,3 +147,12 @@ tree.validate();                           // true
 - `nearest(k)` returns at most `k` results sorted by distance, with stable ties.
 - `validate()` detects an out-of-bounds point and a broken split invariant.
 - Build and query are benchmarked for 2D, 3D, and a high-dimensional case.
+
+## Phase 6 implementation coverage
+
+`tests/unit/spatial.test.ts` covers the checklist for all seven indexes,
+including duplicate-point ties, BallTree leaf buckets, CoverTree duplicate
+buckets, SpatialHash cell boundaries, 2D and 3D queries, custom metrics,
+serialization, malformed input, and deliberate structural corruption.
+`npm run benchmark:phase6-spatial` reports 2D, 3D, and 4D build, k-NN,
+box-search, and radius-query times against a linear scan.

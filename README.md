@@ -179,20 +179,22 @@ counted through the comparator):
 | 7 | Advanced structures | 25-38 | v0.7 |
 | 8 | Applications | A1-A15 | v1.0 |
 
-Status legend: `planned` · `in progress` · `done`. Current status: **Phase 5
-done**; `tries` and `suffix` are complete, with the FM-index deferred to Phase 7
-because it depends on Part 26. All Phase 4 modules pass one shared ordered-map
-conformance suite and the Phase 4 exit criteria are covered by automated tests
-and benchmarks.
+Status legend: `planned` · `in progress` · `done`. Current status: **Phase 6 in
+progress**; Part 15 `spatial` is complete with `KdTree`, `RangeTreeD`,
+`VantagePointTree`, `MetricTree`, `BallTree`, `CoverTree`, and `SpatialHash`.
+Parts 16-21 remain deferred. Phase 5 is complete except for the FM-index, which
+is deferred to Phase 7 because it depends on Part 26. All Phase 4 modules pass
+one shared ordered-map conformance suite and the Phase 4 exit criteria are
+covered by automated tests and benchmarks.
 `balanced-trees` ships the AVL, red-black, and weight-balanced trees,
 `splay-trees` ships the bottom-up and top-down variants, `randomized` ships
 treaps, randomized BSTs, skip lists, and randomized meldable heaps,
 `finger-search-trees` ships the level-linked (2,4) tree and the finger treap,
 and `b-trees` ships the general B-tree, the linked-leaf B+-tree, the
 two-to-three-split B*-tree, and the 2-3-4 tree, plus simulated disk pages,
-block-transfer counters, and a Promise API. Phases 1-5 are done: Part 22
-`tries` and Part 23 `suffix` are complete; the FM-index is deferred to Phase 7
-with its Part 26 dependency.
+block-transfer counters, and a Promise API. Phases 1-4 are done; Part 22
+`tries` and Part 23 `suffix` complete the Phase 5 work, with the FM-index
+deferred to Phase 7 because it depends on Part 26.
 
 Dependencies flow left to right and top to bottom: trees before search trees,
 heaps before priority-queue variants, spatial indexes before GIS and collision
@@ -404,6 +406,19 @@ with Phase 7.
 against a linear scan; results are exact where the structure is exact and within
 the documented epsilon where it is approximate; degenerate geometry (duplicate
 points, collinear segments, empty input) is covered.
+
+**Status:** Part 15 is complete; Parts 16-21 are still deferred. `spatial`
+provides `KdTree` (median-split dynamic kd-tree), `RangeTreeD` (d-dimensional
+range tree), `VantagePointTree`, `MetricTree` (a Burkhard-Keller metric tree,
+also exported as `BKTree`), `BallTree` (bucket leaves and metric ball pruning),
+`CoverTree` (leveled covers with duplicate buckets), and `SpatialHash` (fixed
+cell hashing with exact fallbacks). All seven implement the shared
+`PointIndex<T>` contract with insertion-order iteration, exact box queries,
+deterministic k-NN and radius results, duplicate points, defensive point copies,
+serialization, and `validate()`. `tests/unit/spatial.test.ts` runs one contract
+suite and a randomized differential comparison against a linear scan for every
+index; run `npm run benchmark:phase6-spatial` for 2D, 3D, and 4D build, k-NN,
+box, and radius measurements against a linear baseline.
 
 ---
 
