@@ -27,9 +27,9 @@ interface FingerprintEntry {
  * Fast: O(1) expected add, and has/delete touch only the two candidate buckets plus the stash, so
  * lookups cost O(bucketSize + |stash|). Unlike the Bloom filters it supports delete; with the
  * defaults the false-positive rate is about 2 * 4 / 255, roughly 3%. Slow: capacity is fixed at
- * buckets * bucketSize and never grows. An add whose two candidate buckets are both full first
- * snapshots EVERY bucket (O(buckets * bucketSize)) so it can roll back, then runs the cuckoo kick
- * loop for up to `maxKicks` (default 500) displacements; if the final displaced entry would
+ * buckets * bucketSize and never grows. An add that might need to kick (either candidate bucket is
+ * full) first snapshots EVERY bucket (O(buckets * bucketSize)) so it can roll back, then runs the
+ * cuckoo kick loop for up to `maxKicks` (default 500) displacements; if the final displaced entry would
  * overflow the stash the snapshot is restored and add returns false, leaving the filter unchanged.
  * The alternate bucket is primary XOR mix32(fingerprint), so it is recomputable from the
  * fingerprint alone during kicks (partial-key cuckoo hashing). Because the stash may hold up to 2%
@@ -98,8 +98,8 @@ export class CuckooFilter {
   }
 
   /**
-   * O(1) expected when either candidate bucket has room. When both are full: O(buckets *
-   * bucketSize) to snapshot the table for rollback, then up to maxKicks O(1) displacements. Returns
+   * O(1) expected when the first candidate bucket has room. When either candidate is full: O(buckets
+   * * bucketSize) to snapshot the table for rollback, then up to maxKicks O(1) displacements. Returns
    * false, with the filter restored to its prior state, if the displaced entry would overflow the
    * stash (the filter is effectively full). Re-adding an existing value consumes another slot.
    */
@@ -110,13 +110,13 @@ export class CuckooFilter {
       fingerprint: this.fingerprint(hash),
       hash,
     };
-    const candidatesFull =
-      this._buckets[this.primaryIndex(hash)].length >= this._bucketSize &&
+    const mayKick =
+      this._buckets[this.primaryIndex(hash)].length >= this._bucketSize ||
       this._buckets[this.altIndex(hash, entry.fingerprint)].length >= this._bucketSize;
-    const buckets = candidatesFull
+    const buckets = mayKick
       ? this._buckets.map((bucket) => bucket.slice())
       : null;
-    const stash = candidatesFull ? this._stash.slice() : null;
+    const stash = mayKick ? this._stash.slice() : null;
     const displaced = this.insertEntry(entry);
     if (displaced !== null) {
       this._stash.push(displaced);

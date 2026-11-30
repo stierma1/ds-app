@@ -556,6 +556,28 @@ test("CuckooFilter reports a full filter instead of growing without bound", () =
   assert.equal(restored.validate(), true);
 });
 
+test("CuckooFilter rolls back a failed add that kicked from a single full bucket", () => {
+  const filter = new CuckooFilter({ seed: 12345 });
+  const words = ["cat", "dog", "fox", "owl", "yak", "wolf"];
+  const live: string[] = [];
+  let failures = 0;
+  for (let index = 1; index <= 400; index++) {
+    const value = `${words[(index - 1) % words.length]}-${index}`;
+    const before = filter.serialize();
+    if (filter.add(value)) {
+      live.push(value);
+      continue;
+    }
+    failures++;
+    assert.equal(filter.serialize(), before);
+    for (const member of live) {
+      assert.equal(filter.has(member), true);
+    }
+  }
+  assert.ok(failures > 0);
+  assert.equal(filter.validate(), true);
+});
+
 test("CuckooFilter supports lookup and deletion", () => {
   const filter = new CuckooFilter({
     buckets: 256,
