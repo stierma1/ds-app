@@ -1,15 +1,15 @@
 /**
  * RedBlackTree adapter — a colour-balanced binary search tree.
  *
- * Like the AVL adapter there is no node accessor: content, `height`, `compare` and
- * `serialize()` (`{ type, version, entries }`) only. The drawing is the honest
- * `treeFromOrdered` logical layout, and `visualizer.note` says so. Colours are never
- * invented — the class does not expose them.
+ * The public surface exposes no node accessors, but `private` is erased at runtime and
+ * the live graph is still reachable as `_root`. `rb-view.ts` reads that field
+ * defensively and draws the real shape and colouring; if the field is missing or
+ * misshapen the page falls back to the honest reconstructed layout. No colour is ever
+ * invented.
  */
 import { RedBlackTree } from "@ds/balanced-trees/index.ts";
 import { arg, defineStructure } from "../../registry/types.ts";
 import { inline } from "../../ui/format.ts";
-import { renderEmpty } from "../../viz/index.ts";
 import {
   formatJoinResult,
   formatKeyList,
@@ -18,12 +18,11 @@ import {
   joinText,
   jsonArrayParam,
   liveKeys,
-  NO_NODE_ACCESS_NOTE,
   orderedMapMethods,
-  renderLogicalTree,
   setResultNote,
   splitText,
 } from "./shared.ts";
+import { probeRedBlack, renderRedBlackTree } from "./rb-view.ts";
 
 const SEED_KEYS: readonly number[] = [50, 30, 70, 20, 40, 60, 80, 10, 25, 35, 45, 65];
 
@@ -51,7 +50,7 @@ export const redBlackTree = defineStructure<RedBlackTree<unknown, unknown>>({
     summary:
       "Ordered map implemented as a red-black tree: nodes carry a colour and the root-to-leaf paths are kept equally black, which bounds the height at 2 log₂(n+1) while rebalancing needs only O(1) rotations per update.",
     useCases:
-      "Choose a red-black tree when the workload mixes reads and writes and you care more about cheap updates than the last 20% of lookup height: its height bound (2 log₂(n+1)) is looser than AVL's, but an insert or delete recolours its way up and rotates at most a constant number of times, so writes are predictable and cheap. That trade-off is why most standard-library ordered maps (Java's TreeMap, C++ std::map, the Linux kernel's rbtrees) are red-black trees: they behave well under sustained insertion and deletion rather than bursty reads. If lookups are almost all you do, an AVL tree gives a shorter tree for the same keys; if you need to split and join by weight, use the weight-balanced tree. Here the class caches subtree sizes, so `at`/`indexOf` are also O(log n). Colours are private, so this demo can show the ordering and the true height but not the colouring.",
+      "Choose a red-black tree when the workload mixes reads and writes and you care more about cheap updates than the last 20% of lookup height: its height bound (2 log₂(n+1)) is looser than AVL's, but an insert or delete recolours its way up and rotates at most a constant number of times, so writes are predictable and cheap. That trade-off is why most standard-library ordered maps (Java's TreeMap, C++ std::map, the Linux kernel's rbtrees) are red-black trees: they behave well under sustained insertion and deletion rather than bursty reads. If lookups are almost all you do, an AVL tree gives a shorter tree for the same keys; if you need to split and join by weight, use the weight-balanced tree. Here the class caches subtree sizes, so `at`/`indexOf` are also O(log n). Colours are not serialized; the demo reads them defensively off the live private nodes.",
     complexity: [
       { operation: "search (get/has)", bound: "O(log n)", note: "height ≤ 2 log₂(n+1)" },
       { operation: "insert (set)", bound: "O(log n)", note: "O(1) rotations plus recolouring up the path" },
@@ -70,7 +69,7 @@ export const redBlackTree = defineStructure<RedBlackTree<unknown, unknown>>({
       "join(other) and split(key) are destructive: join consumes both trees and split consumes its receiver; later calls on a consumed tree throw ConsumedError.",
       "join requires every key in the receiver to be smaller than every key in other — the disposable right-hand tree is built from your JSON array, so an out-of-order array throws.",
       "The height bound is looser than AVL's (2 log₂(n+1) vs 1.44 log₂(n+2)); the payoff is fewer rotations per update.",
-      "Node colours are private and not serialized, so the visualization shows ordering and height, never a colouring.",
+      "Node colours are private and not serialized; the visualization reads the private `_root` field at runtime (defensively) to draw the real shape and colours, and falls back to a reconstructed logical layout if that field is unavailable.",
       "undefined is rejected as a key or value.",
       "Iterators are snapshots; mutating mid-iteration throws ConcurrentModificationError.",
     ],
@@ -167,18 +166,11 @@ export const redBlackTree = defineStructure<RedBlackTree<unknown, unknown>>({
   ],
 
   visualizer: {
-    view: "Logical tree view",
-    note: NO_NODE_ACCESS_NOTE,
+    view: "Real tree with colours",
+    note:
+      "This view reads the private `_root` field at runtime (TypeScript `private` is erased and property names are not mangled) and walks the actual node pointers, so the shape and the red/black colouring are the real tree, not a reconstruction. Every read is defensive: if `_root` is missing, null on a non-empty tree, cyclic or malformed, the page falls back to the reconstructed logical layout and says so. If the boolean `color` field is absent, the real shape is drawn without colours and the caption says colours are unavailable — colours are never invented. Red and black are also encoded as an R/B badge and different stroke weights, not by hue alone.",
     render(host, tree) {
-      if (isConsumed(tree)) {
-        renderEmpty(host, "tree consumed by join/split — press Reset state");
-        return;
-      }
-      renderLogicalTree(
-        host,
-        tree,
-        `${tree.size} keys · real height ${tree.height} · logical balanced layout; colours are not exposed`,
-      );
+      renderRedBlackTree(host, tree);
     },
     dispose(host) {
       host.replaceChildren();
@@ -191,13 +183,49 @@ export const redBlackTree = defineStructure<RedBlackTree<unknown, unknown>>({
     }
     const entries = tree.toArray();
     const keys = entries.map(([key]) => key);
+    const probe = probeRedBlack(tree);
+    const read = probe.kind === "ok";
+    const coloured = read && probe.colour;
+    const checked = (ok: boolean): string => (ok ? "✓ holds" : "✗ violated");
     return [
-      { label: "height", value: String(tree.height), hint: "bound 2 log₂(n+1); empty tree is -1" },
+      { label: "height", value: String(tree.height), hint: "cached root height in edges; 2 log₂(n+1) bound" },
       { label: "size", value: String(tree.size) },
-      { label: "root key", value: "not exposed", hint: "no public node accessor" },
+      {
+        label: "root key",
+        value: read ? inline(probe.root.key) : probe.kind === "empty" ? "— (empty)" : "unavailable",
+        hint: read ? "read from the private `_root` field" : "private `_root` could not be read; drawing falls back",
+      },
+      {
+        label: "root colour",
+        value: coloured ? (probe.rootBlack ? "black" : "red") + ` — ${checked(probe.rootBlack)}` : "unavailable",
+        hint: "invariant: the root is always black",
+      },
+      {
+        label: "red-red edges",
+        value: coloured ? `${probe.redRed} — ${checked(probe.redRed === 0)}` : "unavailable",
+        hint: "invariant: a red node may not have a red child",
+      },
+      {
+        label: "black height",
+        value: read
+          ? probe.blackHeight !== null
+            ? `${probe.blackHeight} — ${checked(true)}`
+            : `${probe.blackHeights.join(" / ")} — ${checked(false)}`
+          : "unavailable",
+        hint: "counted down every root→null path; all must match",
+      },
+      {
+        label: "red / black nodes",
+        value: coloured ? `${probe.red} / ${probe.black}` : "unavailable",
+        hint: coloured ? "counted by walking the real nodes" : "nodes carry no readable boolean colour",
+      },
+      {
+        label: "walked height",
+        value: read ? String(probe.height) : "—",
+        hint: read && probe.cachedHeight !== null && probe.cachedHeight !== probe.height ? "cached root.height disagrees with the walked depth" : "depth in edges, computed from the real pointers",
+      },
       { label: "key range", value: entries.length === 0 ? "—" : `${inline(keys[0])} … ${inline(keys[keys.length - 1])}` },
       { label: "keys (in order)", value: formatKeyList(keys, 16) },
-      { label: "black height", value: "not exposed", hint: "colours are private and not serialized" },
     ];
   },
 });

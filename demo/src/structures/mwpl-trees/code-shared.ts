@@ -427,12 +427,16 @@ export function fromFrequenciesStatic(
   label: string,
   build: (frequencies: ReadonlyMap<string, number>) => unknown,
   doc: string,
+  frequenciesJson?: string,
 ): StaticMethodDescriptor {
+  const param = frequenciesJson
+    ? { ...frequenciesParam, default: frequenciesJson, placeholder: frequenciesJson }
+    : frequenciesParam;
   return {
     name: "fromFrequencies",
     signature: `static fromFrequencies(frequencies: ReadonlyMap<S, number>): ${label}`,
     doc,
-    params: [frequenciesParam],
+    params: [param],
     invoke: (args) => {
       const frequencies = frequenciesFromJson(arg(args, 0, "frequencies"));
       const code = build(frequencies);
