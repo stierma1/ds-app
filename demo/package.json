@@ -1,0 +1,19 @@
+{
+  "name": "ds-app-demo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Interactive playground and visualizer for the ds-app data-structure library. Consumes the library source read-only.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "smoke": "node --import ./scripts/register.mjs ./scripts/smoke.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.8"
+  }
+}

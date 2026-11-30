@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Interactive visualizer for the ds-app dependency-free data-structure library."
+    />
+    <meta name="color-scheme" content="dark" />
+    <title>ds-app visualizer</title>
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar" class="sidebar" aria-label="Structure catalog">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">◧</span>
+          <span class="brand-text">
+            <span class="brand-name">ds-app</span>
+            <span class="brand-sub">visualizer</span>
+          </span>
+        </div>
+
+        <div class="search-wrap">
+          <input
+            id="search"
+            class="search"
+            type="search"
+            placeholder="Filter structures…"
+            aria-label="Filter structures"
+            autocomplete="off"
+          />
+          <kbd class="search-kbd">/</kbd>
+        </div>
+
+        <div id="coverage" class="coverage"></div>
+        <nav id="nav" class="nav" aria-label="Modules"></nav>
+
+        <div class="sidebar-foot">
+          <span>read-only source</span>
+          <span class="dot-sep">·</span>
+          <span>zero runtime deps</span>
+        </div>
+      </aside>
+
+      <div id="scrim" class="scrim" aria-hidden="true"></div>
+
+      <div class="workbench">
+        <header class="topbar">
+          <button id="menu-toggle" class="icon-btn" type="button" aria-label="Toggle catalog">
+            ☰
+          </button>
+          <div id="crumb" class="crumb"></div>
+          <div id="topbar-note" class="topbar-note"></div>
+        </header>
+        <main id="main" class="main" tabindex="-1"></main>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
