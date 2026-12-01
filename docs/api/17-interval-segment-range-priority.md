@@ -1,6 +1,6 @@
 # Part 17 — Interval, Segment, Range, and Priority Search Trees
 
-**Module:** `ds-app/interval-trees` · **Source:** `src/interval-trees/` · **Status:** planned
+**Module:** `ds-app/interval-trees` · **Source:** `src/interval-trees/` · **Status:** done
 
 ## Scope
 
@@ -100,7 +100,7 @@ export interface RangeMinimumQuery<T> {
 
 | Structure | Build | `insert` / `update` | `delete` | Query | Space |
 |-----------|-------|---------------------|----------|-------|-------|
-| `IntervalTree` (centered) | O(n log n) | O(log n) | O(log n) | O(log n + k) stab/overlap | O(n) |
+| `IntervalTree` (centered) | O(n log n) | O(1) recorded | O(1) recorded; next query rebuilds in O(n log n) | O(log n + k) stab/overlap | O(n) |
 | `AugmentedIntervalTree` | O(n log n) | O(log n) | O(log n) | O(min(n, k log n)) stab/overlap | O(n) |
 | `IntervalSegmentTree` | O(n log n) | O(log n) | O(log n) | O(log n + k) stab | O(n log n) |
 | `SegmentTree` (aggregate) | O(n) | O(log n) | O(log n) | O(log n) range, O(log n + k) report | O(n) |
@@ -108,7 +108,7 @@ export interface RangeMinimumQuery<T> {
 | `PrioritySearchTree` | O(n log n) | O(log n) | O(log n) | O(log n + k) three-sided | O(n) |
 | `FenwickTree` | O(n) | O(log n) | — | O(log n) prefix, range, and `lowerBound` | O(n) |
 | `SparseTable` | O(n log n) | — | — | O(1) idempotent range query | O(n log n) |
-| `RangeMinimumQuery` (Fischer-Heun) | O(n) | — | — | O(1) | O(n) |
+| `RangeMinimumQuery` (sparse table) | O(n log n) | — | — | O(1) | O(n log n) |
 
 Definitions: `n` elements, `k` reported results, `d` dimensions. A
 `SegmentTree` supports lazy range updates in `O(log n)`; the reported query
@@ -121,8 +121,9 @@ fractional cascading answers `O(log^{d-1} n + k)`.
   interval is stored at the highest node whose split value it contains, in two
   lists sorted by `lo` and by `hi` (Edelsbrunner, McCreight). A stabbing query
   walks one root-to-leaf path and scans each node's list only as far as the
-  matches, giving `O(log n + k)`. The dynamic version keeps the node lists in
-  balanced trees.
+  matches, giving `O(log n + k)`. The completed implementation records
+  insertions and deletions immediately and rebuilds the centered tree on the
+  next query; `AugmentedIntervalTree` is the fully incremental variant.
 - **Augmented interval tree:** a balanced BST keyed by `lo`, augmented with the
   maximum `hi` in each subtree. Pruning on the subtree maximum finds one
   overlap in `O(log n)` but reports all `k` in `O(min(n, k log n))`. It is kept

@@ -88,7 +88,7 @@ directly, tombstone deletions, and rebuild once tombstones dominate.
   by unbalanced dynamic insertion can reach `O(n)`. Build uses quickselect for
   `O(n log n)` expected time, or presorting for the same bound worst case.
 - **range tree:** a balanced tree on the first dimension with a range tree on
-  each node's secondary structure. `RangeTreeD` is defined in
+  each node's secondary structure. `RangeTreeD` is shared with
   [Part 17](./17-interval-segment-range-priority.md); fractional cascading
   reduces the query to `O(log^{d-1} n + k)`.
 - **vantage-point tree:** partitions by distance to a vantage point; effective

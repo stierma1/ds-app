@@ -183,7 +183,10 @@ Status legend: `planned` · `in progress` · `done`. Current status: **Phase 6 i
 progress**; Part 15 `spatial` is complete with `KdTree`, `RangeTreeD`,
 `VantagePointTree`, `MetricTree`, `BallTree`, `CoverTree`, and `SpatialHash`,
 and Part 16 `pslg` is complete with the DCEL `PlanarGraph`, triangulation,
-overlay, and the trapezoidal map. Parts 17-21 remain deferred. Phase 5 is
+overlay, and the trapezoidal map, and Part 17 `interval-trees` is complete with
+centered and augmented interval trees, the interval and aggregate segment trees,
+1D and d-dimensional range trees, priority search trees, Fenwick trees, sparse
+tables, and range-minimum queries. Parts 18-21 remain deferred. Phase 5 is
 complete except for the FM-index, which
 is deferred to Phase 7 because it depends on Part 26. All Phase 4 modules pass
 one shared ordered-map conformance suite and the Phase 4 exit criteria are
@@ -409,7 +412,7 @@ against a linear scan; results are exact where the structure is exact and within
 the documented epsilon where it is approximate; degenerate geometry (duplicate
 points, collinear segments, empty input) is covered.
 
-**Status:** Parts 15 and 16 are complete; Parts 17-21 are still deferred.
+**Status:** Parts 15, 16, and 17 are complete; Parts 18-21 are still deferred.
 `spatial` provides `KdTree` (median-split dynamic kd-tree), `RangeTreeD`
 (d-dimensional range tree), `VantagePointTree`, `MetricTree` (a
 Burkhard-Keller metric tree, also exported as `BKTree`), `BallTree` (bucket
@@ -427,7 +430,20 @@ differential comparison against a linear scan for every point index;
 `tests/unit/pslg.test.ts` covers the PSLG conformance checklist. Run
 `npm run benchmark:phase6-spatial` for 2D, 3D, and 4D point-index measurements
 and `npm run benchmark:phase6-pslg` for graph construction, location,
-triangulation, trapezoidal-map, and overlay measurements.
+triangulation, trapezoidal-map, and overlay measurements. `interval-trees`
+provides `IntervalTree` (centered), `AugmentedIntervalTree` (dynamic treap),
+`IntervalSegmentTree`, `SegmentTree` (aggregate with lazy range updates),
+`RangeTree` (1D), `RangeTreeD`/`RangeTree2D` (the Part 15 d-dimensional range
+tree), `PrioritySearchTree`, `FenwickTree` (also `BinaryIndexedTree`),
+`SparseTable`, and `RangeMinimumQuery` (also `RMQ`). Every interval index runs
+through one randomized differential suite against a linear scan, including
+empty, touching, nested, point, and duplicate intervals; the aggregate segment
+tree is differential-tested under point and lazy range updates; and the
+range/priority/Fenwick/sparse-table/RMQ structures are checked against
+brute-force folds and scans. `tests/unit/interval-trees.test.ts` covers the Part
+17 conformance checklist, and `npm run benchmark:phase6-interval` compares
+stabbing, range aggregates, closed key ranges, and three-sided queries against
+linear scans.
 
 ---
 

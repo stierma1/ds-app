@@ -4,6 +4,39 @@ export * from "./core/index.ts";
 export * from "./depq/index.ts";
 export * from "./finger-search-trees/index.ts";
 export * from "./graphs/index.ts";
+export {
+  AugmentedIntervalTree,
+  BinaryIndexedTree,
+  CenteredIntervalTree,
+  FenwickTree,
+  IntervalSegmentTree,
+  IntervalTree,
+  PrioritySearchTree,
+  RangeMinimumQuery,
+  RangeTree,
+  RangeTree2D,
+  RMQ,
+  SegmentTree,
+  SparseTable,
+} from "./interval-trees/index.ts";
+export type {
+  FenwickTreeContract,
+  FenwickTreeOptions,
+  Interval,
+  IntervalEntry,
+  IntervalIndex,
+  IntervalSegmentTreeOptions,
+  IntervalTreeOptions,
+  PrioritySearchEntry,
+  PrioritySearchTreeContract,
+  PrioritySearchTreeOptions,
+  RangeMinimumQueryOptions,
+  RangeTreeContract,
+  RangeTreePoint,
+  SegmentTreeContract,
+  SegmentTreeOptions,
+  SparseTableOptions,
+} from "./interval-trees/index.ts";
 export * from "./hash-tables/index.ts";
 export * from "./heaps/index.ts";
 export * from "./leftist-trees/index.ts";

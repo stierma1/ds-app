@@ -91,8 +91,9 @@ and `σ` the alphabet size.
 
 The suffix array and LCP array are O(n). `lcp(i, j)` uses a sparse table over the
 LCP array that is built lazily on the first query or `validate()` call: queries
-are then O(1), at the cost of O(n log n) auxiliary space. A future Part 17
-`RangeMinimumQuery` can replace it with an O(n)-space RMQ.
+are then O(1), at the cost of O(n log n) auxiliary space. The shared Part 17
+`RangeMinimumQuery` can replace the private sparse table; the current Part 17
+implementation also uses a sparse table.
 
 ## Invariants
 

@@ -15,6 +15,7 @@
     "./graphs": "./src/graphs/index.ts",
     "./hash-tables": "./src/hash-tables/index.ts",
     "./heaps": "./src/heaps/index.ts",
+    "./interval-trees": "./src/interval-trees/index.ts",
     "./leftist-trees": "./src/leftist-trees/index.ts",
     "./lists": "./src/lists/index.ts",
     "./mwpl-trees": "./src/mwpl-trees/index.ts",
@@ -49,6 +50,7 @@
     "benchmark:phase4-wb": "node benchmarks/phase4-wb.ts",
     "benchmark:phase5-suffix": "node benchmarks/phase5-suffix.ts",
     "benchmark:phase5-tries": "node benchmarks/phase5-tries.ts",
+    "benchmark:phase6-interval": "node benchmarks/phase6-interval.ts",
     "benchmark:phase6-pslg": "node benchmarks/phase6-pslg.ts",
     "benchmark:phase6-spatial": "node benchmarks/phase6-spatial.ts"
   },

@@ -77,8 +77,9 @@ because suffix-array order is not text order. `lcp(i, j)` is O(1) after an
 `O(n log n)` sparse-table RMQ preprocessing that is built lazily on the first
 `lcp` query or `validate()` call, so construction itself stays linear for SA-IS
 and the LCP array (`O(n log σ)` for the Ukkonen tree on a general alphabet). The
-lazy preprocessing adds `O(n log n)` auxiliary space once used; a Part 17
-`RangeMinimumQuery` can replace it with an O(n)-space RMQ.
+lazy preprocessing adds `O(n log n)` auxiliary space once used; the shared Part
+17 `RangeMinimumQuery` can replace the private table (its current implementation
+also uses a sparse table).
 
 ### Notes
 
@@ -93,7 +94,7 @@ lazy preprocessing adds `O(n log n)` auxiliary space once used; a Part 17
   instead, which is useful for differential tests and small alphabets.
 - **LCP array (Kasai):** computes LCPs between adjacent suffixes in `O(n)`.
   The module lazily builds its own sparse table, so `lcp(i, j)` is `O(1)` after
-  the first query without waiting for Part 17.
+  the first query using the same sparse-table technique as Part 17.
 - **FM-index:** stores the BWT in a Part 26 wavelet tree over rank/select bit
   vectors, plus sampled suffix-array values; pattern counting is `O(m)` and
   reporting is `O(m + k)`. Because Part 26 ships in Phase 7, the FM-index is
