@@ -220,5 +220,6 @@ hash.range([3, 4], 2);                     // [{ value: 'b', distance: Math.SQRT
 
 ## Deferred Phase 6 work
 
-Part 15 is complete. Parts 16-21 — `pslg`, `interval-trees`, `quadtrees`,
-`bsp`, `r-trees`, and `approximate` — remain deferred to later Phase 6 work.
+Part 15 is complete. Parts 17-21 — `interval-trees`, `quadtrees`, `bsp`,
+`r-trees`, and `approximate` — remain deferred to later Phase 6 work. Part 16
+`pslg` now ships in `src/pslg/`.

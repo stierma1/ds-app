@@ -1,11 +1,11 @@
 # Part 16 — Planar Straight Line Graphs
 
-**Module:** `ds-app/pslg` · **Source:** `src/pslg/` · **Status:** planned
+**Module:** `ds-app/pslg` · **Source:** `src/pslg/` · **Status:** done
 
 ## Scope
 
 Planar straight-line graphs (PSLGs) represented with a doubly connected edge
-list (DCEL / half-edge structure), plus sweep-line triangulation, point
+list (DCEL / half-edge structure), plus ear-clipping triangulation, point
 location, and overlay operations. Coordinates are finite numbers; the graph may
 be disconnected.
 
@@ -87,43 +87,59 @@ export function buildTrapezoidalMap(segments: Array<[Point, Point]>, options?: {
 
 ## Implementations and complexity
 
-| Operation | DCEL, naive location | DCEL, trapezoidal location | Sweep-line triangulation |
-|-----------|----------------------|----------------------------|--------------------------|
-| `addVertex` | O(1) | O(1) | O(1) |
-| `addEdge` | O(deg + f) | O(log n + deg + f) | O(log n + deg + f) |
-| `removeEdge` | O(deg + f) | O(log n + deg + f) | O(log n + deg + f) |
-| `incidentHalfEdges` | O(deg) | O(deg) | O(deg) |
-| Face boundary traversal | O(deg) | O(deg) | O(deg) |
-| `locate` | O(n) | O(log n) | O(log n) |
-| `triangulate` | O(n²) naive ear clipping | O(n log n) | O(n log n) |
-| `overlay` | O(n²) | O((n + k) log n) | O((n + k) log n) |
-| Space | O(V + E + F) | O(V + E + F) | O(V + E + F) |
+The shipped implementation is one DCEL with a rebuilt topology, a vertical-slab
+location index, ear-clipping triangulation, and a pairwise-splitting overlay.
+
+| Operation | Implementation | Complexity |
+|-----------|----------------|------------|
+| `addVertex` | append vertex record | O(1) |
+| `addEdge` | validate collision-free segment, rebuild cycles | O(V + E) |
+| `removeEdge` | deactivate half-edge pair, rebuild cycles | O(V + E) |
+| `removeVertex` | deactivate incident pairs, rebuild cycles | O(V + E) |
+| `incidentHalfEdges` | stored outgoing list | O(deg) |
+| Face boundary traversal | half-edge `next` cycle | O(deg) |
+| `locate` | linear face scan | O(n) |
+| `locate` after `buildLocation` | slab binary search | O(log n) typical, O(n) on a slab boundary |
+| `triangulate` | per-face ear clipping, hole bridges | O(n²) simple faces; O(n³) with holes |
+| `overlay` | pairwise intersections, split, deduplicate | O(n² + k log k) |
+| Space | DCEL and slab index | O(V + E + F) |
 
 | Operation | `TrapezoidalMap` |
 |-----------|------------------|
-| `buildTrapezoidalMap` / `buildLocation` | O(n log n) expected |
-| `locate` | O(log n) expected |
-| Space | O(n) expected |
+| `buildTrapezoidalMap` | O(n²) |
+| `locate` | O(log n) typical, O(n) on a slab boundary |
+| Space | O(n²) worst case |
 
 Definitions: `n` = number of vertices/edges, `k` = number of intersections in
-the overlay, `deg` = vertex degree, `f` = boundary length of the face that an
-edge insertion splits or an edge removal merges (its half-edges are relabeled).
-A planar graph with `C` connected components satisfies `V - E + F = 1 + C`,
-which is `2` when connected; `validate()` checks the global formula.
+the overlay, `deg` = vertex degree. A planar graph with `C` connected components
+satisfies `V - E + F = 1 + C`, which is `2` when connected; `validate()` checks
+the global formula.
 
 ### Notes
 
 - The DCEL stores, per half-edge, its origin, twin, next, previous, and incident
   face. Vertex records hold one outgoing half-edge.
-- Face records hold one boundary half-edge; the outer face is represented
-  explicitly with a clockwise boundary.
-- The trapezoidal point-location structure is the randomized incremental
-  construction of Mulmuley and of Seidel: expected `O(n log n)` build and
-  `O(log n)` query, with a seed for reproducibility. The naive scan is the
-  default until `buildLocation()` is called.
-- Sweep-line triangulation handles simple polygons with no self-intersections.
-  For general PSLGs, run overlay or segment intersection first.
-- `overlay` uses a Bentley-Ottmann-style sweep and reports all intersections.
+- Face records hold one boundary cycle for each boundary component; the outer
+  face is represented explicitly and owns every outermost boundary cycle.
+  Disconnected components nested inside a bounded face become hole boundaries of
+  that face.
+- Every structural mutation rebuilds the half-edge cycles from the active
+  vertices and edges. This keeps the twin/next/prev identities exact for
+  disconnected graphs, bridges, and holes.
+- `buildLocation` builds a vertical-slab decomposition from the sorted vertex
+  x-coordinates. Each slab stores its spanning edges in vertical order, and the
+  face of each gap follows from the face on the upper side of the edge below it.
+  The `rng` option is validated and accepted for interface compatibility; the
+  construction itself is deterministic.
+- `triangulate` runs ear clipping per bounded face. Faces with holes first add a
+  visible bridge from each hole to the outer ring, then triangulate the resulting
+  weak polygon. Simple polygons with no self-intersections are supported
+  directly; general PSLGs should be refined with `overlay` first.
+- `overlay` reports every pairwise intersection, splits both inputs at the
+  intersection parameters, deduplicates coincident subsegments, and rebuilds a
+  new graph without mutating either input.
+- `TrapezoidalMap` uses the same slab decomposition over non-crossing segments
+  and reports the segment directly above and below each query point.
 
 ## Example
 
@@ -156,3 +172,13 @@ g.validate();         // true
 - `validate()` detects a broken twin link and a corrupted face cycle.
 - `TrapezoidalMap.locate` matches a direct above/below scan on random
   non-crossing segment sets, including shared endpoints and vertical segments.
+
+## Phase 6 implementation coverage
+
+`tests/unit/pslg.test.ts` covers the checklist: randomized grid insertion and
+removal with a `validate()` pass after every mutation, Euler's formula over
+isolated vertices, bridges, and disconnected and nested components, indexed
+`locate` parity with the linear scan, simple and holed polygon triangulation,
+and overlay of disjoint, touching, crossing, and coincident edges.
+`npm run benchmark:phase6-pslg` reports grid construction, naive and indexed
+point location, triangulation, trapezoidal-map queries, and overlay times.

@@ -181,8 +181,10 @@ counted through the comparator):
 
 Status legend: `planned` · `in progress` · `done`. Current status: **Phase 6 in
 progress**; Part 15 `spatial` is complete with `KdTree`, `RangeTreeD`,
-`VantagePointTree`, `MetricTree`, `BallTree`, `CoverTree`, and `SpatialHash`.
-Parts 16-21 remain deferred. Phase 5 is complete except for the FM-index, which
+`VantagePointTree`, `MetricTree`, `BallTree`, `CoverTree`, and `SpatialHash`,
+and Part 16 `pslg` is complete with the DCEL `PlanarGraph`, triangulation,
+overlay, and the trapezoidal map. Parts 17-21 remain deferred. Phase 5 is
+complete except for the FM-index, which
 is deferred to Phase 7 because it depends on Part 26. All Phase 4 modules pass
 one shared ordered-map conformance suite and the Phase 4 exit criteria are
 covered by automated tests and benchmarks.
@@ -395,7 +397,7 @@ with Phase 7.
 | # | Module | Scope |
 |---|--------|-------|
 | 15 | `spatial` | kd-tree, range trees, vantage-point and metric trees, ball trees, cover trees, nearest-neighbor and k-NN search, spatial hashing. |
-| 16 | `pslg` | Planar straight-line graphs: DCEL/half-edge representation, segment intersection, sweep-line triangulation, monotone polygons, trapezoidal-map point location, overlay. |
+| 16 | `pslg` | Planar straight-line graphs: DCEL/half-edge representation, segment intersection, ear-clipping triangulation with hole bridges, trapezoidal-map point location, overlay. |
 | 17 | `interval-trees` | Interval tree, segment tree, range tree, priority search tree; stabbing, window, and 3-sided queries; lazy propagation for segment trees; Fenwick tree, sparse table, and range-minimum query. |
 | 18 | `quadtrees` | Region, point, PR, and linear quadtrees; octrees; neighbor finding; spatial decomposition and compression. |
 | 19 | `bsp` | BSP tree construction with splitter selection, front-to-back traversal, CSG operations, visibility ordering, polygon classification. |
@@ -407,18 +409,25 @@ against a linear scan; results are exact where the structure is exact and within
 the documented epsilon where it is approximate; degenerate geometry (duplicate
 points, collinear segments, empty input) is covered.
 
-**Status:** Part 15 is complete; Parts 16-21 are still deferred. `spatial`
-provides `KdTree` (median-split dynamic kd-tree), `RangeTreeD` (d-dimensional
-range tree), `VantagePointTree`, `MetricTree` (a Burkhard-Keller metric tree,
-also exported as `BKTree`), `BallTree` (bucket leaves and metric ball pruning),
-`CoverTree` (leveled covers with duplicate buckets), and `SpatialHash` (fixed
-cell hashing with exact fallbacks). All seven implement the shared
-`PointIndex<T>` contract with insertion-order iteration, exact box queries,
-deterministic k-NN and radius results, duplicate points, defensive point copies,
-serialization, and `validate()`. `tests/unit/spatial.test.ts` runs one contract
-suite and a randomized differential comparison against a linear scan for every
-index; run `npm run benchmark:phase6-spatial` for 2D, 3D, and 4D build, k-NN,
-box, and radius measurements against a linear baseline.
+**Status:** Parts 15 and 16 are complete; Parts 17-21 are still deferred.
+`spatial` provides `KdTree` (median-split dynamic kd-tree), `RangeTreeD`
+(d-dimensional range tree), `VantagePointTree`, `MetricTree` (a
+Burkhard-Keller metric tree, also exported as `BKTree`), `BallTree` (bucket
+leaves and metric ball pruning), `CoverTree` (leveled covers with duplicate
+buckets), and `SpatialHash` (fixed cell hashing with exact fallbacks). All seven
+implement the shared `PointIndex<T>` contract with insertion-order iteration,
+exact box queries, deterministic k-NN and radius results, duplicate points,
+defensive point copies, serialization, and `validate()`. `pslg` provides the
+DCEL `PlanarGraph` with half-edge navigation, collision-checked edge insertion,
+Euler-validated disconnected graphs with holes, slab point location,
+ear-clipping triangulation with hole bridges, and a pairwise-splitting overlay,
+plus `buildTrapezoidalMap` for above/below queries over non-crossing segments.
+`tests/unit/spatial.test.ts` runs one contract suite and a randomized
+differential comparison against a linear scan for every point index;
+`tests/unit/pslg.test.ts` covers the PSLG conformance checklist. Run
+`npm run benchmark:phase6-spatial` for 2D, 3D, and 4D point-index measurements
+and `npm run benchmark:phase6-pslg` for graph construction, location,
+triangulation, trapezoidal-map, and overlay measurements.
 
 ---
 
