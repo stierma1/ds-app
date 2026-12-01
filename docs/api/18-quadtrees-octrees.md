@@ -1,6 +1,6 @@
 # Part 18 — Quadtrees and Octrees
 
-**Module:** `ds-app/quadtrees` · **Source:** `src/quadtrees/` · **Status:** planned
+**Module:** `ds-app/quadtrees` · **Source:** `src/quadtrees/` · **Status:** done
 
 ## Scope
 

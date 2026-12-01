@@ -186,8 +186,9 @@ and Part 16 `pslg` is complete with the DCEL `PlanarGraph`, triangulation,
 overlay, and the trapezoidal map, and Part 17 `interval-trees` is complete with
 centered and augmented interval trees, the interval and aggregate segment trees,
 1D and d-dimensional range trees, priority search trees, Fenwick trees, sparse
-tables, and range-minimum queries. Parts 18-21 remain deferred. Phase 5 is
-complete except for the FM-index, which
+tables, and range-minimum queries. Part 18 `quadtrees` is complete with region,
+point, PR, and linear quadtrees plus the three-dimensional octree. Parts 19-21
+remain deferred. Phase 5 is complete except for the FM-index, which
 is deferred to Phase 7 because it depends on Part 26. All Phase 4 modules pass
 one shared ordered-map conformance suite and the Phase 4 exit criteria are
 covered by automated tests and benchmarks.
@@ -412,7 +413,8 @@ against a linear scan; results are exact where the structure is exact and within
 the documented epsilon where it is approximate; degenerate geometry (duplicate
 points, collinear segments, empty input) is covered.
 
-**Status:** Parts 15, 16, and 17 are complete; Parts 18-21 are still deferred.
+**Status:** Parts 15, 16, 17, and 18 are complete; Parts 19-21 are still
+deferred.
 `spatial` provides `KdTree` (median-split dynamic kd-tree), `RangeTreeD`
 (d-dimensional range tree), `VantagePointTree`, `MetricTree` (a
 Burkhard-Keller metric tree, also exported as `BKTree`), `BallTree` (bucket
@@ -443,7 +445,19 @@ range/priority/Fenwick/sparse-table/RMQ structures are checked against
 brute-force folds and scans. `tests/unit/interval-trees.test.ts` covers the Part
 17 conformance checklist, and `npm run benchmark:phase6-interval` compares
 stabbing, range aggregates, closed key ranges, and three-sided queries against
-linear scans.
+linear scans. `quadtrees` provides `RegionQuadtree` (bucket leaves with
+uniform-cell compression), `PointQuadtree` (pivot-point subdivision with
+duplicate and depth-limited overflow buckets), `PRQuadtree` (equal-quadrant
+split on leaf overflow), `LinearQuadtree` (occupied leaves addressed by sorted
+Morton codes), and `Octree` (the three-dimensional eight-way analogue). All five
+implement the shared `Quadtree<T>` point-index contract with a fixed closed
+universe, bounded `maxDepth`, `leafCapacity`, exact closed-box searches,
+deterministic k-NN and radius results, duplicate points, serialization, and
+`validate()`. `tests/unit/quadtrees.test.ts` runs one contract suite and a
+randomized differential comparison against a linear scan in 2D and 3D, checks
+degenerate duplicate and collinear distributions at the depth limit, and
+verifies linear-versus-PR parity; run `npm run benchmark:phase6-quadtrees` for
+build, k-NN, and box-search measurements.
 
 ---
 

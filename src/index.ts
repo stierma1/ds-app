@@ -43,6 +43,7 @@ export * from "./leftist-trees/index.ts";
 export * from "./lists/index.ts";
 export * from "./mwpl-trees/index.ts";
 export * from "./pslg/index.ts";
+export * from "./quadtrees/index.ts";
 export * from "./randomized/index.ts";
 export * from "./sets/index.ts";
 export * from "./skew-heaps/index.ts";

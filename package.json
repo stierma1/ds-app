@@ -20,6 +20,7 @@
     "./lists": "./src/lists/index.ts",
     "./mwpl-trees": "./src/mwpl-trees/index.ts",
     "./pslg": "./src/pslg/index.ts",
+    "./quadtrees": "./src/quadtrees/index.ts",
     "./randomized": "./src/randomized/index.ts",
     "./sets": "./src/sets/index.ts",
     "./skew-heaps": "./src/skew-heaps/index.ts",
@@ -52,6 +53,7 @@
     "benchmark:phase5-tries": "node benchmarks/phase5-tries.ts",
     "benchmark:phase6-interval": "node benchmarks/phase6-interval.ts",
     "benchmark:phase6-pslg": "node benchmarks/phase6-pslg.ts",
+    "benchmark:phase6-quadtrees": "node benchmarks/phase6-quadtrees.ts",
     "benchmark:phase6-spatial": "node benchmarks/phase6-spatial.ts"
   },
   "engines": {
