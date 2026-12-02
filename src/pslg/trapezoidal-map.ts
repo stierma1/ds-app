@@ -2,6 +2,7 @@ import { resolveRandomSource } from "../core/index.ts";
 import type { Point } from "../core/index.ts";
 
 import {
+  coordinateTolerance,
   distanceSquared,
   EPSILON,
   readPoint,
@@ -57,7 +58,8 @@ function assertNonCrossing(segments: readonly Segment[]): void {
 }
 
 function makeSegment(a: XY, b: XY): Segment {
-  if (distanceSquared(a, b) <= EPSILON * EPSILON) {
+  const tolerance = coordinateTolerance(a, b);
+  if (distanceSquared(a, b) <= tolerance * tolerance) {
     throw new RangeError("segment must have positive length");
   }
   return {
@@ -78,9 +80,11 @@ function makeSegment(a: XY, b: XY): Segment {
  */
 class SlabTrapezoidalMap implements TrapezoidalMap {
   readonly segmentCount: number;
+  readonly trapezoidCount: number;
   private readonly segments: Segment[];
   private readonly xs: number[];
   private readonly slabs: Slab[] = [];
+  private readonly tolerance: number;
 
   private constructor(segments: Segment[]) {
     this.segments = segments;
@@ -91,7 +95,24 @@ class SlabTrapezoidalMap implements TrapezoidalMap {
       xs.add(segment.b[0]);
     }
     this.xs = [...xs].sort((a, b) => a - b);
+    let magnitude = 0;
+    for (const segment of segments) {
+      magnitude = Math.max(
+        magnitude,
+        Math.abs(segment.a[0]),
+        Math.abs(segment.a[1]),
+        Math.abs(segment.b[0]),
+        Math.abs(segment.b[1]),
+      );
+    }
+    this.tolerance = Number.EPSILON * magnitude * 64;
     this.buildSlabs();
+    // Id 0 is the single unbounded region outside every slab; slab intervals are numbered 1..S.
+    this.trapezoidCount =
+      this.slabs.reduce(
+        (total, slab) => total + slab.spanning.length + 1,
+        0,
+      ) + 1;
   }
 
   static create(input: readonly (readonly [Point, Point])[], options?: LocationOptions): SlabTrapezoidalMap {
@@ -118,7 +139,11 @@ class SlabTrapezoidalMap implements TrapezoidalMap {
     return new SlabTrapezoidalMap(segments);
   }
 
-  /** O(n log n): buckets every segment endpoint x and sorts the spanning segments per slab. */
+  /**
+   * O(n² log n) worst case: splits the plane at every endpoint x and sorts the segments spanning
+   * each of the O(n) slabs. Stacked long segments put Θ(n) segments in every slab, so the slab
+   * table holds O(n²) entries.
+   */
   private buildSlabs(): void {
     let base = 0;
     for (let index = 0; index + 1 < this.xs.length; index++) {
@@ -131,7 +156,10 @@ class SlabTrapezoidalMap implements TrapezoidalMap {
         if (segment.vertical) {
           continue;
         }
-        if (segment.minX <= x0 + EPSILON && segment.maxX >= x1 - EPSILON) {
+        if (
+          segment.minX <= x0 + this.tolerance &&
+          segment.maxX >= x1 - this.tolerance
+        ) {
           spanning.push(s);
         }
       }
@@ -145,14 +173,14 @@ class SlabTrapezoidalMap implements TrapezoidalMap {
     }
   }
 
-  /** O(1): index of the open slab containing `x`, or undefined on a slab boundary. */
+  /** O(log n): the open slab containing `x`, or undefined on a slab boundary or outside all slabs. */
   private findSlab(x: number): Slab | undefined {
     let lo = 0;
     let hi = this.xs.length - 1;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
       const value = this.xs[mid] as number;
-      if (Math.abs(value - x) <= EPSILON) {
+      if (Math.abs(value - x) <= this.tolerance) {
         return undefined;
       }
       if (value < x) {
@@ -174,20 +202,20 @@ class SlabTrapezoidalMap implements TrapezoidalMap {
     let aboveY = Number.POSITIVE_INFINITY;
     let belowY = Number.NEGATIVE_INFINITY;
     let belowCount = 0;
-    const boundary = EPSILON * Math.max(1, Math.abs(point[1]));
+    const boundary = this.tolerance * Math.max(1, Math.abs(point[1]));
     for (let index = 0; index < this.segments.length; index++) {
       const segment = this.segments[index] as Segment;
       if (segment.vertical) {
-        if (Math.abs(point[0] - segment.a[0]) > EPSILON) {
+        if (Math.abs(point[0] - segment.a[0]) > this.tolerance) {
           continue;
         }
-        if (segment.maxY < point[1] - EPSILON) {
+        if (segment.maxY < point[1] - boundary) {
           belowCount++;
           if (segment.maxY > belowY) {
             belowY = segment.maxY;
             below = index;
           }
-        } else if (segment.minY > point[1] + EPSILON) {
+        } else if (segment.minY > point[1] + boundary) {
           if (segment.minY < aboveY) {
             aboveY = segment.minY;
             above = index;
@@ -196,8 +224,8 @@ class SlabTrapezoidalMap implements TrapezoidalMap {
         continue;
       }
       if (
-        point[0] < segment.minX - EPSILON ||
-        point[0] > segment.maxX + EPSILON
+        point[0] < segment.minX - this.tolerance ||
+        point[0] > segment.maxX + this.tolerance
       ) {
         continue;
       }
@@ -218,7 +246,7 @@ class SlabTrapezoidalMap implements TrapezoidalMap {
     return { above, below, trapezoid: belowCount };
   }
 
-  /** O(log n) expected on the built slabs, O(n) on a slab boundary. */
+  /** O(log n) inside a slab; O(n) on a slab boundary or within tolerance of a segment (direct scan). */
   locate(point: Point): TrapezoidalMapLocation {
     const query = readPoint(point);
     if (this.segments.length === 0) {
@@ -226,10 +254,31 @@ class SlabTrapezoidalMap implements TrapezoidalMap {
     }
     const slab = this.findSlab(query[0]);
     if (slab === undefined) {
-      return this.scan(query);
+      const boundarySlab = this.findBoundarySlab(query[0]);
+      if (boundarySlab !== undefined) {
+        // Above/below must include segments ending exactly on this x (and vertical segments), so
+        // use the direct scan; the trapezoid id still comes from the adjacent slab.
+        const location = this.scan(query);
+        return {
+          above: location.above,
+          below: location.below,
+          trapezoid: this.slabTrapezoid(boundarySlab, query),
+        };
+      }
+      const location = this.scan(query);
+      return {
+        above: location.above,
+        below: location.below,
+        trapezoid: 0,
+      };
     }
+    return this.locateInSlab(slab, query);
+  }
+
+  /** O(log n): locates `query` inside one slab's vertical interval decomposition. */
+  private locateInSlab(slab: Slab, query: XY): TrapezoidalMapLocation {
     const spanning = slab.spanning;
-    const boundary = EPSILON * Math.max(1, Math.abs(query[1]));
+    const boundary = this.tolerance * Math.max(1, Math.abs(query[1]));
     let lo = 0;
     let hi = spanning.length;
     while (lo < hi) {
@@ -238,7 +287,12 @@ class SlabTrapezoidalMap implements TrapezoidalMap {
       const y = yAtX(segment.a, segment.b, query[0]);
       const difference = y - query[1];
       if (Math.abs(difference) <= boundary) {
-        return this.scan(query);
+        const location = this.scan(query);
+        return {
+          above: location.above,
+          below: location.below,
+          trapezoid: this.slabTrapezoid(slab, query),
+        };
       }
       if (difference < 0) {
         lo = mid + 1;
@@ -249,8 +303,52 @@ class SlabTrapezoidalMap implements TrapezoidalMap {
     return {
       above: lo < spanning.length ? spanning[lo] : undefined,
       below: lo > 0 ? spanning[lo - 1] : undefined,
-      trapezoid: slab.base + lo,
+      trapezoid: slab.base + lo + 1,
     };
+  }
+
+  /** O(log n): the 1-based trapezoid id of `query` within `slab`, regardless of boundary hits. */
+  private slabTrapezoid(slab: Slab, query: XY): number {
+    const spanning = slab.spanning;
+    let lo = 0;
+    let hi = spanning.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const segment = this.segments[spanning[mid] as number] as Segment;
+      const difference = yAtX(segment.a, segment.b, query[0]) - query[1];
+      if (difference < 0) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return slab.base + lo + 1;
+  }
+
+  /**
+   * O(log n): the slab to use for an `x` that lies exactly on a slab boundary. The right slab is
+   * preferred (falling back to the left at the last boundary) so boundary trapezoids use their
+   * own ids instead of colliding with the linear-scan fallback count.
+   */
+  private findBoundarySlab(x: number): Slab | undefined {
+    let lo = 0;
+    let hi = this.xs.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const value = this.xs[mid] as number;
+      if (Math.abs(value - x) <= this.tolerance) {
+        if (mid < this.slabs.length) {
+          return this.slabs[mid];
+        }
+        return mid > 0 ? this.slabs[mid - 1] : undefined;
+      }
+      if (value < x) {
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return undefined;
   }
 
   /** O(n²): revalidates the segment set and the per-slab vertical order. */

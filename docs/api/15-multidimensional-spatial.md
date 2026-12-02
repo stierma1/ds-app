@@ -10,8 +10,9 @@ their own storage policy are covered in Part 20; region-partition point indexes
 (quadtrees and octrees) are covered in Part 18.
 
 **Implemented in Phase 6:** `KdTree`, `RangeTreeD`, `VantagePointTree`,
-`MetricTree` (a Burkhard-Keller metric tree, also exported as `BKTree` and
-`BurkhardKellerTree`), `BallTree`, `CoverTree`, and `SpatialHash`. All seven fit
+`MetricTree` (a balanced metric tree; the legacy `BKTree` and
+`BurkhardKellerTree` aliases are retained), `BallTree`, `CoverTree`, and
+`SpatialHash`. All seven fit
 behind the same `PointIndex<T>` contract. Parts 16-21 remain separate modules.
 
 ## Common API
@@ -62,7 +63,7 @@ results sorted by distance with deterministic tie-breaking.
 | `KdTree` | O(n log n) | O(log n) avg, O(n) worst | O(log n) avg, O(n) worst | O(n^{1-1/d} + k) balanced, O(n) unbalanced | O(log n) avg, O(n) worst | O(n) |
 | `RangeTreeD` (d-dim) | O(n log^{d-1} n) | O(1) recorded, O(n log^{d-1} n) rebuild | O(1) recorded, rebuild | O(log^d n + k) | O(n) unless augmented | O(n log^{d-1} n) |
 | `VantagePointTree` | O(n log² n) avg | O(1) recorded, O(n log² n) rebuild | O(1) recorded, rebuild | O(n) | O(log n) avg, O(n) worst | O(n) |
-| `MetricTree` (BK-tree) | O(n·h) avg, O(n²) worst | O(1) recorded, O(n·h) rebuild | O(1) recorded, rebuild | O(n) | O(log n) avg, O(n) worst | O(n) |
+| `MetricTree` (balanced) | O(n log n) expected | O(1) recorded, rebuild | O(1) recorded, rebuild | O(n) | O(log n) avg, O(n) worst | O(n) |
 | `BallTree` | O(n log n) avg | O(h) avg, O(n) worst | O(1) recorded, rebuild when tombstones dominate | O(n), pruned by ball-box distance | O(log n) avg, O(n) worst | O(n) |
 | `CoverTree` | O(n·h) expected | O(h) expected | O(1) recorded, rebuild when tombstones dominate | O(n), pruned by ball-box distance | O(log n) avg, O(n) worst | O(n) |
 | `SpatialHash` | O(n) | O(1) avg, O(n) worst | O(1) avg, O(n) worst | O(cells + k) avg, O(n) worst | O(n log k) | O(n + cells) |
@@ -94,10 +95,11 @@ directly, tombstone deletions, and rebuild once tombstones dominate.
 - **vantage-point tree:** partitions by distance to a vantage point; effective
   for high-dimensional metric data but degrades when distances concentrate.
   Equal distances stay in the inside subtree so the outside invariant is strict.
-- **metric tree:** the Burkhard-Keller form stores one child per distinct
-  distance from the parent pivot. A branch-and-bound heap keys subtrees by the
-  triangle-inequality lower bound `|d(q, pivot) - d(pivot, x)|`; it is exact for
-  any true metric, including discrete distances.
+- **metric tree:** a balanced metric tree splits at a median pivot distance and
+  prunes the near and far subtrees with the triangle-inequality bounds
+  `d - r` and `d + r`. Entries that stay equidistant across every level
+  (duplicates or cocircular sets) share a bucket. It is exact for any true
+  metric, including discrete distances.
 - **ball tree:** stores points in nested balls and splits with the farthest pair
   from the first entry, so construction needs only the metric. Bounding
   distances prune `nearest` and radius searches; box queries use the Euclidean

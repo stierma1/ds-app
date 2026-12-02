@@ -83,29 +83,45 @@ reports the segments directly above and below the query point.
 | Operation | Complexity |
 |-----------|------------|
 | `addVertex` | O(1) |
-| `addEdge`, `removeEdge`, `removeVertex` | O(V + E) |
+| `addEdge`, `removeEdge`, `removeVertex` | O(V + E) typical; O(V + E log Δ + H·r) worst |
 | `incidentHalfEdges`, face traversal | O(deg) |
 | `locate` | O(n) |
 | `locate` after `buildLocation` | O(log n) typical, O(n) on a slab boundary |
 | `triangulate` | O(n²) simple faces, O(n³) with holes |
-| `overlay` | O(n² + k log k) |
+| `overlay` | O((n + k)²) |
 | `buildTrapezoidalMap` | O(n²) |
-| Space | O(V + E + F) |
+| Space | O(V + E + F); O(n²) worst case once `buildLocation` has run |
 
 Every mutation rebuilds the half-edge cycles from the active vertices and
 edges. The rebuild keeps `next`/`prev` correct for disconnected graphs,
-bridges, and holes, at the cost of an O(V + E) insertion and removal.
+bridges, and holes, at the cost of an O(V + E) insertion and removal (plus the
+O(deg log deg) angular sort at each vertex). Hole cycles are assigned to their
+enclosing faces incrementally: a boundary cycle that the mutation did not touch
+keeps its previous enclosing face unless a face created by the mutation is
+smaller and contains it, so untouched components are not re-located against
+every face. The remaining worst case is a mutation that creates or dissolves a
+face directly enclosing many hole cycles; those holes are checked against the
+new face (bounding-box filtered), costing O(H·r) for `H` enclosed holes and a
+new face of `r` vertices, which reaches O(V²) when both grow with the graph.
+A batched point-in-polygon sweep could reduce this to O((H + r) log(H + r)),
+and mutations to O((V + E) log V); see doc 16's notes for why it is not yet
+implemented.
+
+Geometric predicates use tolerances scaled to the coordinate magnitude
+(about 64 ulps), so tiny and huge coordinates behave like unit-scale input.
 
 `buildLocation` sweeps the sorted vertex x-coordinates into vertical slabs.
 Each slab keeps its spanning edges in vertical order; the face of a gap is the
-face above the edge below it, so query location needs two binary searches. The
+face above the edge below it, so query location needs two binary searches.
+Queries on a slab boundary or within tolerance of an edge fall back to the
+linear face scan. The slab table holds O(n²) entries in the worst case. The
 `rng` option is validated and accepted for interface compatibility, but the
 slab construction is deterministic.
 
-`triangulate` ear-clips each bounded face. A face with holes first adds a
-visible bridge from each hole to the outer ring, then triangulates the resulting
-weak polygon. `overlay` splits both inputs at every pairwise intersection and
-deduplicates coincident subsegments.
+`triangulate` batch-ear-clips simple bounded faces. Faces with holes, or with
+isolated vertices inside them, add validated bridges/diagonals and continue from
+the live embedding so no crossing diagonal is created. `overlay` splits both
+inputs at every pairwise intersection and deduplicates coincident subsegments.
 
 ## Invariants
 

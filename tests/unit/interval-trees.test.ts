@@ -547,3 +547,267 @@ test("validate detects a wrong subtree bound, a stale lazy tag, and misordered s
   sorted[1] = first;
   assert.equal(typeof range.validate(), "string");
 });
+
+/* ---- Phase 6 mid-point audit (2026-12-01): failing tests that pin confirmed bugs ---- */
+
+test("BUG: SegmentTree toArray/serialize compose ancestor and descendant lazy tags in the wrong order", () => {
+  const tree = new SegmentTree<number>({
+    combine: (a, b) => a + b,
+    identity: 0,
+    apply: (_aggregate, value, length) => value * length,
+    compose: (_previous, next) => next,
+  });
+  tree.build([0, 0, 0, 0]);
+  tree.rangeUpdate(0, 2, 1);
+  tree.rangeUpdate(0, 4, 2);
+  assert.equal(tree.query(0, 4), 8);
+  assert.deepEqual(tree.toArray(), [2, 2, 2, 2]);
+  assert.deepEqual(JSON.parse(tree.serialize()).values, [2, 2, 2, 2]);
+});
+
+test("BUG: SegmentTree.validate reports a false invariant failure after floating-point range adds", () => {
+  const tree = new SegmentTree<number>([0.1]);
+  tree.rangeUpdate(0, 1, 0.2);
+  tree.rangeUpdate(0, 1, 0.3);
+  assert.equal(tree.validate(), true);
+});
+
+test("BUG: FenwickTree.validate reports a false invariant failure after floating-point updates", () => {
+  const tree = new FenwickTree<number>([0.1, 0.1]);
+  tree.update(0, 0.1);
+  tree.update(0, 0.3);
+  assert.equal(tree.validate(), true);
+});
+
+test("BUG: interval deserialize throws TypeError (not RangeError) for a malformed reversed entry", () => {
+  const cases: Array<[string, (json: string) => unknown]> = [
+    ["IntervalTree", (json) => IntervalTree.deserialize(json)],
+    ["AugmentedIntervalTree", (json) => AugmentedIntervalTree.deserialize(json)],
+    ["IntervalSegmentTree", (json) => IntervalSegmentTree.deserialize(json)],
+  ];
+  for (const [type, deserialize] of cases) {
+    const json = JSON.stringify({ type, version: 1, coordinates: [1, 2], entries: [[2, 1, "a"]] });
+    assert.throws(() => deserialize(json), TypeError, type);
+  }
+});
+
+/* ---- Phase 6 re-audit (2026-12-01): failing tests for bugs found after the first fix round ---- */
+
+test("BUG: FenwickTree.lowerBound keeps rejecting after a negative value is restored to non-negative", () => {
+  const tree = new FenwickTree<number>([1, 1]);
+  tree.update(0, -2);
+  tree.update(0, 2);
+  assert.deepEqual(tree.toArray(), [1, 1]);
+  assert.equal(tree.lowerBound(2), 1);
+});
+
+test("BUG: SegmentTree and FenwickTree validate report NaN leaves as corruption", () => {
+  assert.equal(new SegmentTree<number>([1, Number.NaN, 2]).validate(), true);
+  assert.equal(new FenwickTree<number>([1, Number.NaN, 2]).validate(), true);
+});
+
+test("BUG: validate tolerance hides real corruption of large integer aggregates", () => {
+  const fenwick = new FenwickTree<number>([1e12, 1e12, 1e12, 1e12]);
+  (fenwick as unknown as { _tree: number[] })._tree[4] += 1000;
+  assert.equal(typeof fenwick.validate(), "string");
+
+  const segment = new SegmentTree<number>([1e12, 1e12]);
+  (segment as unknown as { _tree: number[] })._tree[1] += 1000;
+  assert.equal(typeof segment.validate(), "string");
+});
+
+test("BUG: PrioritySearchTree nodes do not satisfy heap order on y", () => {
+  const tree = new PrioritySearchTree<number>({ seed: 1 });
+  for (let index = 0; index < 64; index++) {
+    tree.insert(index, (index * 37) % 101, index);
+  }
+  type Node = { entry: { y: number }; left: Node | null; right: Node | null } | null;
+  const violations = (node: Node): number => {
+    if (node === null) return 0;
+    let count = 0;
+    for (const child of [node.left, node.right]) {
+      if (child !== null && child.entry.y < node.entry.y) count++;
+    }
+    return count + violations(node.left) + violations(node.right);
+  };
+  assert.equal(violations((tree as unknown as { _root: Node })._root), 0);
+});
+
+/* ---- Phase 6 re-audit round 3 (2026-12-01): failing tests for bugs found after the second fix round ---- */
+
+test("BUG: PrioritySearchTree degenerates to a path and overflows the stack on x/y-sorted input", () => {
+  const tree = new PrioritySearchTree<number>();
+  const count = 20_000;
+  for (let index = 0; index < count; index++) {
+    tree.insert(index, index, index);
+  }
+  assert.equal(tree.size, count);
+  assert.deepEqual(tree.query3Sided(count - 1, count - 1, count), [count - 1]);
+  assert.equal(tree.validate(), true);
+});
+
+test("BUG: FenwickTree.validate tolerance hides integer corruption below 2^53", () => {
+  const tree = new FenwickTree<number>([1e15, 1e15]);
+  (tree as unknown as { _tree: number[] })._tree[2] += 50;
+  assert.equal(typeof tree.validate(), "string");
+});
+
+test("BUG: SegmentTree.validate reports a false failure after cancelling range adds", () => {
+  const tree = new SegmentTree<number>([1e16, 1e16]);
+  tree.rangeUpdate(0, 2, -1e16);
+  tree.rangeUpdate(0, 1, 1);
+  assert.deepEqual(tree.toArray(), [1, 0]);
+  assert.equal(tree.validate(), true);
+});
+
+test("BUG: deleted interval entries are retained forever (space grows with history, not size)", () => {
+  // Same white-box check as the spatial/quadtree tombstone tests: storage must be O(size).
+  for (const index of [
+    new IntervalTree<number>(),
+    new AugmentedIntervalTree<number>(),
+  ] as IntervalIndex<number>[]) {
+    for (let step = 0; step < 2000; step++) {
+      index.insert({ lo: step, hi: step + 1 }, step);
+      assert.equal(index.delete({ lo: step, hi: step + 1 }, step), true);
+    }
+    assert.equal(index.size, 0);
+    const stored = (index as unknown as { entries: unknown[] }).entries.length;
+    assert.ok(stored <= 200, `${index.constructor.name} retains ${stored} entries for size 0`);
+  }
+});
+
+/* ---- Phase 6 re-audit round 4 (2026-12-02): failing tests for bugs found after the third fix round ---- */
+
+test("BUG: PrioritySearchTree.delete crashes when an emptied bucket node has two children", () => {
+  const tree = new PrioritySearchTree<number>();
+  for (let index = 0; index < 64; index++) {
+    tree.insert(index, 0, index);
+  }
+  for (let step = 0; step < 64; step++) {
+    const x = (step * 37) % 64;
+    assert.equal(tree.delete(x, 0), true, `delete(${x}, 0)`);
+    assert.equal(tree.validate(), true, `validate after delete(${x}, 0)`);
+  }
+  assert.equal(tree.size, 0);
+  assert.deepEqual(tree.query3Sided(0, 63, 0), []);
+});
+
+test("BUG: SegmentTree.validate tolerance hides corruption of exact integer aggregates", () => {
+  const tree = new SegmentTree<number>([4e15, 4e15]);
+  (tree as unknown as { _tree: number[] })._tree[1] += 8;
+  assert.equal(typeof tree.validate(), "string");
+});
+
+test("BUG: FenwickTree.validate reports a false failure after cancelling float updates", () => {
+  const tree = new FenwickTree<number>([1e16, -1e16]);
+  tree.update(0, 1);
+  assert.equal(tree.validate(), true);
+});
+
+test("BUG: PrioritySearchTree and 1D RangeTree retain deleted entries forever (space grows with history)", () => {
+  // Same white-box check as the other tombstone tests: storage must be O(size).
+  const pst = new PrioritySearchTree<number>();
+  const range = new RangeTree<number>();
+  for (let step = 0; step < 2000; step++) {
+    pst.insert(step, step, step);
+    assert.equal(pst.delete(step, step), true);
+    range.insert(step, step);
+    assert.equal(range.delete(step, step), true);
+  }
+  assert.equal(pst.size, 0);
+  assert.equal(range.size, 0);
+  const pstStored = (pst as unknown as { _entries: unknown[] })._entries.length;
+  const rangeStored = (range as unknown as { entries: unknown[] }).entries.length;
+  assert.ok(pstStored <= 200, `PrioritySearchTree retains ${pstStored} entries for size 0`);
+  assert.ok(rangeStored <= 200, `RangeTree retains ${rangeStored} entries for size 0`);
+});
+
+/* ---- Phase 6 fix round 5 (2026-12-02): regression tests for the round-4 fixes ---- */
+
+test("PrioritySearchTree matches a filtered scan under equal-x, duplicate, insert, and delete churn", () => {
+  const random = seeded(0x5e71);
+  for (let trial = 0; trial < 20; trial++) {
+    const tree = new PrioritySearchTree<number>({ seed: trial });
+    const model: Array<{ x: number; y: number; value: number; active: boolean }> = [];
+    for (let step = 0; step < 150; step++) {
+      const live = model.filter((point) => point.active);
+      if (live.length > 0 && random() < 0.4) {
+        const pick = live[randomInt(random, 0, live.length - 1)] as { x: number; y: number };
+        assert.equal(tree.delete(pick.x, pick.y), true);
+        const first = model.find(
+          (point) => point.active && point.x === pick.x && point.y === pick.y,
+        ) as { active: boolean };
+        first.active = false;
+      } else {
+        const x = randomInt(random, 0, 3);
+        const y = randomInt(random, 0, 3);
+        tree.insert(x, y, step);
+        model.push({ x, y, value: step, active: true });
+      }
+      assert.equal(tree.validate(), true, `trial ${trial} step ${step}`);
+      const xMin = randomInt(random, -1, 4);
+      const xMax = randomInt(random, xMin, 4);
+      const yMax = randomInt(random, -1, 4);
+      assert.deepEqual(
+        tree.query3Sided(xMin, xMax, yMax),
+        model
+          .filter(
+            (point) =>
+              point.active && point.x >= xMin && point.x <= xMax && point.y <= yMax,
+          )
+          .map((point) => point.value),
+      );
+    }
+    assert.deepEqual(
+      tree.toArray(),
+      model.filter((point) => point.active).map((point) => [point.x, point.y, point.value]),
+    );
+  }
+});
+
+test("RangeTree delete removes the earliest matching entry and compaction keeps insertion order", () => {
+  const tree = new RangeTree<string>();
+  for (let step = 0; step < 100; step++) {
+    tree.insert(step % 3, `v${step}`);
+  }
+  for (let step = 0; step < 90; step++) {
+    assert.equal(tree.delete(step % 3), true);
+  }
+  assert.deepEqual(tree.range(0, 2), ["v90", "v93", "v96", "v99", "v91", "v94", "v97", "v92", "v95", "v98"]);
+  assert.deepEqual(
+    JSON.parse(tree.serialize()).entries.map((entry: [number, string]) => entry[1]),
+    ["v90", "v91", "v92", "v93", "v94", "v95", "v96", "v97", "v98", "v99"],
+  );
+  assert.equal(tree.delete(1, "v91"), true);
+  assert.equal(tree.delete(1, "v91"), false);
+  assert.equal(tree.validate(), true);
+});
+
+test("SegmentTree and FenwickTree validate: exact on integers, rounding-aware on floats", () => {
+  const random = seeded(0xf10a7);
+  for (let trial = 0; trial < 300; trial++) {
+    const scale = (): number => 10 ** randomInt(random, -3, 18);
+    const values = Array.from({ length: 8 }, () => (random() - 0.5) * scale());
+    const fenwick = new FenwickTree<number>(values);
+    const segment = new SegmentTree<number>(values);
+    for (let step = 0; step < 20; step++) {
+      fenwick.update(randomInt(random, 0, 7), (random() - 0.5) * scale());
+      const lo = randomInt(random, 0, 7);
+      segment.rangeUpdate(lo, randomInt(random, lo + 1, 8), (random() - 0.5) * scale());
+    }
+    assert.equal(fenwick.validate(), true, `fenwick trial ${trial}`);
+    assert.equal(segment.validate(), true, `segment trial ${trial}`);
+  }
+
+  const fenwick = new FenwickTree<number>([3e15, 3e15, 1]);
+  fenwick.update(2, 5);
+  assert.equal(fenwick.validate(), true);
+  (fenwick as unknown as { _tree: number[] })._tree[2] += 1;
+  assert.equal(typeof fenwick.validate(), "string");
+
+  const segment = new SegmentTree<number>([3e15, 3e15, 1]);
+  segment.rangeUpdate(0, 3, 2);
+  assert.equal(segment.validate(), true);
+  (segment as unknown as { _tree: number[] })._tree[1] += 1;
+  assert.equal(typeof segment.validate(), "string");
+});

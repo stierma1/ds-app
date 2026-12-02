@@ -5,6 +5,7 @@ import {
   pointInBounds,
   quickselect,
   sortCandidates,
+  withinRadius,
 } from "./geometry.ts";
 import type { DistanceCandidate } from "./geometry.ts";
 import { readSpatialEntries } from "./serialization.ts";
@@ -126,20 +127,71 @@ function buildRange<T>(
     }
   }
 
-  if (dim < dimensions - 1) {
-    node.secondary = buildRange(entries, dim + 1, dimensions);
-  } else {
+  if (dim === dimensions - 1) {
+    // Only reached for d = 1: the primary tree is the whole index. A fully covered subtree is
+    // reported by walking it, so no per-node array is stored and space stays O(n).
+  } else if (dim === dimensions - 2) {
+    // The final dimension only needs a sorted array: a fully covered node binary-searches it,
+    // which removes one logarithmic rebuild factor from the construction.
     node.sorted = mergeSorted(
       node.left?.sorted ?? [],
       entry,
       node.right?.sorted ?? [],
-      dim,
+      dim + 1,
     );
+  } else {
+    node.secondary = buildRange(entries, dim + 1, dimensions);
   }
   return node;
 }
 
-/** O(log^{d-1} n + k): canonical-decomposition orthogonal range reporting. */
+/** O(log n + k): pushes entries from a last-dimension-sorted list within `[lo, hi]`. */
+function pushSortedRange<T>(
+  entries: readonly SpatialEntry<T>[],
+  lo: number,
+  hi: number,
+  axis: number,
+  out: SpatialEntry<T>[],
+): void {
+  let start = 0;
+  let end = entries.length;
+  while (start < end) {
+    const mid = (start + end) >> 1;
+    if (((entries[mid] as SpatialEntry<T>).point[axis] as number) < lo) {
+      start = mid + 1;
+    } else {
+      end = mid;
+    }
+  }
+  for (let index = start; index < entries.length; index++) {
+    const entry = entries[index] as SpatialEntry<T>;
+    if ((entry.point[axis] as number) > hi) {
+      break;
+    }
+    out.push(entry);
+  }
+}
+
+/** O(k): reports every entry of a fully covered 1-D subtree. */
+function reportSubtree<T>(node: RangeNode<T>, out: SpatialEntry<T>[]): void {
+  const stack: RangeNode<T>[] = [node];
+  while (stack.length > 0) {
+    const current = stack.pop() as RangeNode<T>;
+    out.push(current.entry);
+    if (current.left !== null) {
+      stack.push(current.left);
+    }
+    if (current.right !== null) {
+      stack.push(current.right);
+    }
+  }
+}
+
+/**
+ * O(log^d n + k): canonical-decomposition orthogonal range reporting. Each of the d - 1 tree levels
+ * visits O(log n) canonical nodes and the last coordinate is a binary search in a sorted array
+ * (no fractional cascading), so the bound is O(log^d n + k) for d ≥ 2 and O(log n + k) for d = 1.
+ */
 function queryRange<T>(
   node: RangeNode<T> | null,
   bounds: Bounds,
@@ -161,11 +213,17 @@ function queryRange<T>(
     (node.max[dim] as number) <= (bounds.max[dim] as number)
   ) {
     if (dim === lastDimension) {
-      for (const entry of node.sorted ?? []) {
-        out.push(entry);
-      }
+      reportSubtree(node, out);
     } else if (node.secondary !== null) {
       queryRange(node.secondary, bounds, lastDimension, out);
+    } else if (node.sorted !== null) {
+      pushSortedRange(
+        node.sorted,
+        bounds.min[lastDimension] as number,
+        bounds.max[lastDimension] as number,
+        lastDimension,
+        out,
+      );
     } else {
       // Defensive fallback: a malformed node still reports its own subtree.
       if (pointInBounds(node.entry.point, bounds)) {
@@ -184,9 +242,11 @@ function queryRange<T>(
 }
 
 /**
- * d-dimensional range tree. The primary tree splits on coordinate `0`; every node carries a
- * secondary range tree over the remaining coordinates of its whole subtree, and the last-level
- * structures are sorted entry arrays.
+ * d-dimensional range tree. The primary tree splits on coordinate `0`. Nodes on coordinates
+ * `0 .. d-3` carry a secondary range tree over the next coordinate of their whole subtree; nodes on
+ * coordinate `d-2` carry their subtree sorted by the last coordinate instead, which a fully covered
+ * node binary-searches. A 1-D index is a plain balanced tree with no auxiliary arrays, so space is
+ * O(n log^{d-1} n) for every d.
  *
  * Mutations are applied to the entry set and mark the tree stale; the next range query rebuilds
  * the structure from the live entries. This keeps the update path simple and exact, at the cost of
@@ -280,21 +340,12 @@ export class RangeTreeD<T> extends PointIndexBase<T> {
     return found.map((entry) => entry.value);
   }
 
+  /** O(n log k + k log k): the range tree is not augmented for distance, so this is a linear scan. */
   protected override nearestCandidates(
     point: Point,
     k: number,
   ): DistanceCandidate<T>[] {
-    const candidates: DistanceCandidate<T>[] = [];
-    for (const entry of this.entries) {
-      if (entry.active) {
-        candidates.push({
-          value: entry.value,
-          distance: this.distance(point, entry.point),
-          seq: entry.seq,
-        });
-      }
-    }
-    return sortCandidates(candidates).slice(0, k);
+    return this.scanNearest(point, k);
   }
 
   protected override rangeCandidates(
@@ -307,7 +358,7 @@ export class RangeTreeD<T> extends PointIndexBase<T> {
         continue;
       }
       const distance = this.distance(point, entry.point);
-      if (distance <= radius) {
+      if (withinRadius(distance, radius)) {
         candidates.push({ value: entry.value, distance, seq: entry.seq });
       }
     }
@@ -403,7 +454,7 @@ export class RangeTreeD<T> extends PointIndexBase<T> {
       }
     }
 
-    if (dim < this.dimensions - 1) {
+    if (dim < this.dimensions - 2) {
       if (node.secondary === null) {
         return "range-tree node is missing its secondary structure";
       }
@@ -414,9 +465,16 @@ export class RangeTreeD<T> extends PointIndexBase<T> {
       if (secondary.count !== count) {
         return "range-tree secondary structure has the wrong size";
       }
+    } else if (dim === this.dimensions - 1) {
+      // Only the 1-D index has last-coordinate tree nodes; they carry no auxiliary structure.
+      if (node.sorted !== null || node.secondary !== null) {
+        return "range-tree 1-D node carries an auxiliary structure";
+      }
     } else {
+      // Nodes on the second-to-last coordinate store their subtree sorted by the last coordinate.
+      const sortedAxis = dim + 1;
       if (node.sorted === null) {
-        return "range-tree leaf is missing its sorted array";
+        return "range-tree node is missing its sorted array";
       }
       if (node.sorted.length !== count) {
         return "range-tree sorted array has the wrong length";
@@ -426,7 +484,7 @@ export class RangeTreeD<T> extends PointIndexBase<T> {
           compareAxis(
             node.sorted[index - 1] as SpatialEntry<T>,
             node.sorted[index] as SpatialEntry<T>,
-            dim,
+            sortedAxis,
           ) >= 0
         ) {
           return "range-tree sorted array is out of order";

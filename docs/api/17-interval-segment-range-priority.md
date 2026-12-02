@@ -6,8 +6,8 @@
 
 Indexes for intervals, points, and orthogonal ranges: interval trees, segment
 trees, range trees, and priority search trees, plus the one-dimensional
-prefix and range-minimum helpers (Fenwick tree, sparse table, Fischer-Heun
-RMQ) that other parts reuse. These structures answer stabbing, overlap,
+prefix and range-minimum helpers (Fenwick tree and sparse table RMQ) that other
+parts reuse. These structures answer stabbing, overlap,
 window, three-sided, prefix, and range-minimum queries.
 
 ## Common API
@@ -100,20 +100,20 @@ export interface RangeMinimumQuery<T> {
 
 | Structure | Build | `insert` / `update` | `delete` | Query | Space |
 |-----------|-------|---------------------|----------|-------|-------|
-| `IntervalTree` (centered) | O(n log n) | O(1) recorded | O(1) recorded; next query rebuilds in O(n log n) | O(log n + k) stab/overlap | O(n) |
+| `IntervalTree` (centered) | O(n log n) | O(1) recorded | O(1) recorded; next query rebuilds in O(n log n) | O(log n + k) `stab`; O(n) worst `overlap`; O(log n + k) `enclosing` | O(n) |
 | `AugmentedIntervalTree` | O(n log n) | O(log n) | O(log n) | O(min(n, k log n)) stab/overlap | O(n) |
-| `IntervalSegmentTree` | O(n log n) | O(log n) | O(log n) | O(log n + k) stab | O(n log n) |
-| `SegmentTree` (aggregate) | O(n) | O(log n) | O(log n) | O(log n) range, O(log n + k) report | O(n) |
-| `RangeTreeD` (d-dim) | O(n log^{d-1} n) | O(log^d n) | O(log^d n) | O(log^d n + k) | O(n log^{d-1} n) |
-| `PrioritySearchTree` | O(n log n) | O(log n) | O(log n) | O(log n + k) three-sided | O(n) |
+| `IntervalSegmentTree` | O(m) over `m` coordinates | O(log m) | O(log m) | O(log m + k) `stab`; O(n) `overlap`/`enclosing` | O(m + n log m) |
+| `SegmentTree` (aggregate) | O(n) | O(log n) point and range | — | O(log n) range aggregate | O(n) |
+| `RangeTreeD` (d-dim) | O(n log^{d-1} n) | O(1) recorded, O(n log^{d-1} n) rebuild | O(1) recorded, rebuild | O(log^d n + k) | O(n log^{d-1} n) |
+| `PrioritySearchTree` | O(n log n) expected | O(log n) expected | O(log n) expected plus O(m) for same-`x` points | O(log n + k) typical three-sided | O(n) |
 | `FenwickTree` | O(n) | O(log n) | — | O(log n) prefix, range, and `lowerBound` | O(n) |
 | `SparseTable` | O(n log n) | — | — | O(1) idempotent range query | O(n log n) |
 | `RangeMinimumQuery` (sparse table) | O(n log n) | — | — | O(1) | O(n log n) |
 
-Definitions: `n` elements, `k` reported results, `d` dimensions. A
-`SegmentTree` supports lazy range updates in `O(log n)`; the reported query
-cost is `O(log n + k)` when enumerating covered segments. A range tree with
-fractional cascading answers `O(log^{d-1} n + k)`.
+Definitions: `n` elements, `m` elementary coordinates for
+`IntervalSegmentTree`, `k` reported results, `d` dimensions. A `SegmentTree`
+supports lazy range updates in `O(log n)`. A range tree with fractional
+cascading answers `O(log^{d-1} n + k)`.
 
 ### Notes
 
@@ -136,18 +136,17 @@ fractional cascading answers `O(log^{d-1} n + k)`.
   propagation defers range assignments/additions to children.
 - **Range tree:** a balanced tree on the primary coordinate; each node stores a
   sorted secondary structure. Fractional cascading is optional.
-- **Priority search tree:** a balanced tree on `x` whose nodes also satisfy
-  heap order on `y` (McCreight). A three-sided query descends the two boundary
-  paths for `[xMin, xMax]` and explores the canonical subtrees between them only
-  while `y <= yMax`.
+- **Priority search tree:** a treap on `x` whose nodes satisfy heap order on
+  `y` and whose subtrees cache their minimum `y`. A three-sided query prunes
+  subtrees outside `[xMin, xMax]` or entirely above `yMax`.
 - **Fenwick tree:** implicit binary indexed tree over an array; each prefix
   decomposes into O(log n) stored partial sums. `lowerBound` walks the tree
   top-down.
 - **Sparse table:** stores the aggregate of every power-of-two window; an
   idempotent query overlaps two windows.
-- **Range minimum query:** Fischer and Heun's block decomposition with
-  Cartesian-tree types inside blocks and a sparse table over block minima.
-  Part 23 uses it for `lcp(i, j)`.
+- **Range minimum query:** a sparse table over the array indexes; an idempotent
+  query overlaps two power-of-two windows. Part 23 uses the same sparse-table
+  technique for `lcp(i, j)`.
 - All structures use O(n) or O(n log n) space; the range tree's extra factor is
   the dominant memory cost for high dimensions.
 

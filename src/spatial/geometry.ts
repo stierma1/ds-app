@@ -2,7 +2,11 @@ import type { Bounds, Point } from "../core/index.ts";
 
 import type { Metric, PointIndexOptions } from "./types.ts";
 
-/** Squared Euclidean distance; the default pruning metric. O(d). */
+/**
+ * Squared Euclidean distance; the default pruning metric. O(d). The sum of squares may overflow to
+ * Infinity for finite coordinates of very large magnitude; use `euclideanDistance` when the result
+ * itself must stay finite.
+ */
 export function euclideanDistanceSquared(a: Point, b: Point): number {
   let sum = 0;
   for (let index = 0; index < a.length; index++) {
@@ -12,9 +16,127 @@ export function euclideanDistanceSquared(a: Point, b: Point): number {
   return sum;
 }
 
-/** Euclidean distance; the default metric for every point index. O(d). */
+/** Smallest positive normal double. A sum of squares below it has lost relative precision. */
+const MIN_NORMAL = 2 ** -1022;
+
+/** Reused buffer for squared terms, so computing a distance never allocates. */
+let scratch = new Float64Array(16);
+
+/**
+ * Sums `scratch[0..n)` in ascending order. O(d²) insertion sort for d ≤ 16 (cheaper than a sort
+ * call at these sizes), otherwise an O(d log d) typed-array sort.
+ */
+function sumAscending(n: number): number {
+  if (n <= 16) {
+    for (let index = 1; index < n; index++) {
+      const value = scratch[index] as number;
+      let slot = index - 1;
+      while (slot >= 0 && (scratch[slot] as number) > value) {
+        scratch[slot + 1] = scratch[slot] as number;
+        slot--;
+      }
+      scratch[slot + 1] = value;
+    }
+  } else {
+    scratch.subarray(0, n).sort();
+  }
+  let sum = 0;
+  for (let index = 0; index < n; index++) {
+    sum += scratch[index] as number;
+  }
+  return sum;
+}
+
+/**
+ * O(d log d): Euclidean distance with every difference divided by the largest one first, so no
+ * square can overflow or become subnormal. Used only when the plain sum of squares is unsafe.
+ */
+function scaledDistance(a: Point, b: Point): number {
+  const n = a.length;
+  let largest = 0;
+  for (let index = 0; index < n; index++) {
+    const magnitude = Math.abs((a[index] as number) - (b[index] as number));
+    if (magnitude > largest) {
+      largest = magnitude;
+    }
+  }
+  if (largest === 0 || largest === Number.POSITIVE_INFINITY) {
+    // A difference of two finite doubles can itself overflow; the distance is then Infinity.
+    return largest;
+  }
+  for (let index = 0; index < n; index++) {
+    const ratio = ((a[index] as number) - (b[index] as number)) / largest;
+    scratch[index] = ratio * ratio;
+  }
+  return largest * Math.sqrt(sumAscending(n));
+}
+
+/**
+ * Euclidean distance; the default metric for every point index. O(d) for d ≤ 2, otherwise
+ * O(d²) up to d = 16 and O(d log d) above, with no allocation.
+ *
+ * The squared terms are summed in ascending order, so the result depends only on the multiset of
+ * coordinate differences. Permuting coordinates therefore never changes a distance, mathematically
+ * equal distances stay bit-for-bit equal, and their ties keep insertion order. When the sum
+ * overflows, or falls below the smallest normal double (where squares have lost relative
+ * precision), the differences are rescaled by their largest magnitude and summed again.
+ */
 export function euclideanDistance(a: Point, b: Point): number {
-  return Math.sqrt(euclideanDistanceSquared(a, b));
+  const n = a.length;
+  if (n === 1) {
+    return Math.abs((a[0] as number) - (b[0] as number));
+  }
+  if (n === 2) {
+    const x = (a[0] as number) - (b[0] as number);
+    const y = (a[1] as number) - (b[1] as number);
+    // Two-term addition is commutative, so no ordering is needed for permutation invariance.
+    const sum = x * x + y * y;
+    if (sum >= MIN_NORMAL && sum !== Number.POSITIVE_INFINITY) {
+      return Math.sqrt(sum);
+    }
+    return scaledDistance(a, b);
+  }
+  if (n > scratch.length) {
+    scratch = new Float64Array(Math.max(n, scratch.length * 2));
+  }
+  for (let index = 0; index < n; index++) {
+    const difference = (a[index] as number) - (b[index] as number);
+    scratch[index] = difference * difference;
+  }
+  const sum = sumAscending(n);
+  if (sum >= MIN_NORMAL && sum !== Number.POSITIVE_INFINITY) {
+    return Math.sqrt(sum);
+  }
+  return scaledDistance(a, b);
+}
+
+/**
+ * O(1): finite, relative slack for pruning comparisons. It is far larger than the rounding error
+ * of the compared quantities, so a point exactly on a ball, cell, or radius boundary is never
+ * pruned; the exact predicate still filters the reported results. The slack scales with the
+ * largest finite operand and has no absolute floor beyond a few subnormal units, so a universe of
+ * tiny coordinates keeps its pruning. Non-finite operands (an unfilled k-NN threshold) are ignored.
+ */
+export function pruneTolerance(a: number, b = 0, c = 0): number {
+  let scale = 0;
+  if (Number.isFinite(a)) {
+    scale = Math.abs(a);
+  }
+  if (Number.isFinite(b) && Math.abs(b) > scale) {
+    scale = Math.abs(b);
+  }
+  if (Number.isFinite(c) && Math.abs(c) > scale) {
+    scale = Math.abs(c);
+  }
+  return 1e-9 * scale + 64 * Number.MIN_VALUE;
+}
+
+/**
+ * O(1): strict closed-radius predicate used for reported results. Tolerance belongs in pruning
+ * comparisons only; applying it here would report points genuinely outside the radius.
+ */
+export function withinRadius(distance: number, radius: number): boolean {
+  return distance <= radius;
 }
 
 /** O(1): validates a dimension count and throws TypeError/RangeError for invalid values. */
@@ -137,57 +259,128 @@ export function sortCandidates<T>(
 }
 
 /**
- * Bounded top-k collector. Candidates are kept in ascending (distance, sequence) order; the last
- * entry is the current worst result, so `threshold` is the pruning radius for branch-and-bound
- * nearest-neighbour searches.
+ * Bounded top-k collector: a max-heap on (distance, sequence) whose root is the current worst
+ * kept result, so `threshold` is the pruning radius for branch-and-bound nearest-neighbour
+ * searches. A candidate replaces the root only when it orders strictly before it, which keeps
+ * exactly the k smallest candidates under the deterministic (distance, insertion order) order.
  */
 export class NearestCollector<T> {
-  private readonly items: DistanceCandidate<T>[] = [];
+  private readonly heap: DistanceCandidate<T>[] = [];
   private readonly limit: number;
 
   constructor(limit: number) {
     this.limit = limit;
   }
 
-  /** O(k): inserts one candidate and drops the worst when the limit is exceeded. */
+  /** O(log k): offers one candidate, evicting the current worst once `limit` are kept. */
   add(value: T, distance: number, seq: number): void {
+    const heap = this.heap;
     if (this.limit <= 0) {
       return;
     }
-    const candidate: DistanceCandidate<T> = { value, distance, seq };
-    let lo = 0;
-    let hi = this.items.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (compareCandidates(this.items[mid] as DistanceCandidate<T>, candidate) <= 0) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
+    if (heap.length < this.limit) {
+      heap.push({ value, distance, seq });
+      let index = heap.length - 1;
+      while (index > 0) {
+        const parent = (index - 1) >> 1;
+        const above = heap[parent] as DistanceCandidate<T>;
+        const below = heap[index] as DistanceCandidate<T>;
+        if (compareCandidates(below, above) <= 0) {
+          break;
+        }
+        heap[parent] = below;
+        heap[index] = above;
+        index = parent;
       }
+      return;
     }
-    this.items.splice(lo, 0, candidate);
-    if (this.items.length > this.limit) {
-      this.items.pop();
+    const root = heap[0] as DistanceCandidate<T>;
+    if (distance > root.distance || (distance === root.distance && seq >= root.seq)) {
+      return;
     }
+    const candidate: DistanceCandidate<T> = { value, distance, seq };
+    let index = 0;
+    const length = heap.length;
+    while (true) {
+      const left = index * 2 + 1;
+      if (left >= length) {
+        break;
+      }
+      const right = left + 1;
+      let larger = left;
+      if (
+        right < length &&
+        compareCandidates(
+          heap[right] as DistanceCandidate<T>,
+          heap[left] as DistanceCandidate<T>,
+        ) > 0
+      ) {
+        larger = right;
+      }
+      if (compareCandidates(heap[larger] as DistanceCandidate<T>, candidate) <= 0) {
+        break;
+      }
+      heap[index] = heap[larger] as DistanceCandidate<T>;
+      index = larger;
+    }
+    heap[index] = candidate;
   }
 
-  /** O(1): true once `limit` results are buffered. */
+  /** O(1): true once `limit` results are kept. */
   get full(): boolean {
-    return this.items.length >= this.limit;
+    return this.heap.length >= this.limit;
   }
 
-  /** O(1): current worst distance, or Infinity while the buffer is not full. */
+  /** O(1): current worst kept distance, or Infinity while fewer than `limit` are kept. */
   get threshold(): number {
-    if (!this.full || this.items.length === 0) {
+    if (!this.full || this.heap.length === 0) {
       return Number.POSITIVE_INFINITY;
     }
-    return (this.items[this.items.length - 1] as DistanceCandidate<T>).distance;
+    return (this.heap[0] as DistanceCandidate<T>).distance;
   }
 
-  /** O(k): a sorted snapshot. */
+  /** O(k log k): the kept candidates sorted by (distance, insertion order). */
   results(): DistanceCandidate<T>[] {
-    return this.items.slice();
+    return this.heap.slice().sort(compareCandidates);
   }
+}
+
+/**
+ * O(d): Euclidean distance from a point to a closed box (zero inside). Pruning bound for ball and
+ * cover trees; it rescales like `euclideanDistance` so huge or tiny coordinates neither overflow to
+ * Infinity (which would prune a reachable node) nor underflow.
+ */
+export function boxDistance(point: Point, bounds: Bounds): number {
+  let sum = 0;
+  let largest = 0;
+  for (let index = 0; index < point.length; index++) {
+    const coordinate = point[index] as number;
+    const min = bounds.min[index] as number;
+    const max = bounds.max[index] as number;
+    const difference =
+      coordinate < min ? min - coordinate : coordinate > max ? coordinate - max : 0;
+    sum += difference * difference;
+    if (difference > largest) {
+      largest = difference;
+    }
+  }
+  if (largest === 0 || largest === Number.POSITIVE_INFINITY) {
+    return largest;
+  }
+  if (sum >= MIN_NORMAL && sum !== Number.POSITIVE_INFINITY) {
+    return Math.sqrt(sum);
+  }
+  let scaled = 0;
+  for (let index = 0; index < point.length; index++) {
+    const coordinate = point[index] as number;
+    const min = bounds.min[index] as number;
+    const max = bounds.max[index] as number;
+    const difference =
+      coordinate < min ? min - coordinate : coordinate > max ? coordinate - max : 0;
+    const ratio = difference / largest;
+    scaled += ratio * ratio;
+  }
+  return largest * Math.sqrt(scaled);
 }
 
 /**

@@ -23,6 +23,8 @@ export abstract class IntervalIndexBase<T>
   implements IntervalIndex<T>
 {
   protected entries: IntervalEntry<T>[] = [];
+  /** Live entries keyed by their endpoints, so deletion does not scan every entry. */
+  private _byInterval = new Map<string, IntervalEntry<T>[]>();
   protected _nextSeq = 0;
 
   /** Serialized `type` tag used by `serialize` and the static `deserialize` factories. */
@@ -55,30 +57,43 @@ export abstract class IntervalIndexBase<T>
       active: true,
     };
     this.entries.push(entry);
+    const key = intervalKey(copy);
+    const bucket = this._byInterval.get(key);
+    if (bucket === undefined) {
+      this._byInterval.set(key, [entry]);
+    } else {
+      bucket.push(entry);
+    }
     this._size++;
     this.onInsert(entry);
     this.touch();
   }
 
-  /** O(n): removes the first active entry matching the endpoints and, when supplied, the value. */
+  /**
+   * O(m): removes the first active entry matching the endpoints and, when supplied, the value,
+   * where `m` is the number of entries with those endpoints. An endpoint lookup replaces the full
+   * scan, so delete no longer costs O(n).
+   */
   delete(interval: Interval, value?: T): boolean {
     const target = validateInterval(interval);
-    for (const entry of this.entries) {
-      if (!entry.active) {
-        continue;
-      }
-      if (
-        entry.interval.lo !== target.lo ||
-        entry.interval.hi !== target.hi
-      ) {
-        continue;
-      }
+    const key = intervalKey(target);
+    const bucket = this._byInterval.get(key);
+    if (bucket === undefined) {
+      return false;
+    }
+    for (let index = 0; index < bucket.length; index++) {
+      const entry = bucket[index] as IntervalEntry<T>;
       if (value !== undefined && entry.value !== value) {
         continue;
       }
       entry.active = false;
+      bucket.splice(index, 1);
+      if (bucket.length === 0) {
+        this._byInterval.delete(key);
+      }
       this._size--;
       this.onDelete(entry);
+      this.compactEntries();
       this.touch();
       return true;
     }
@@ -88,10 +103,23 @@ export abstract class IntervalIndexBase<T>
   /** O(1): discards all entries and resets structure-specific state. */
   override clear(): void {
     this.entries = [];
+    this._byInterval = new Map();
     this._size = 0;
     this._nextSeq = 0;
     this.onClear();
     this.touch();
+  }
+
+  /**
+   * O(n): drops tombstoned entries once they outnumber the live entries, keeping the stored list
+   * proportional to `size` at amortized O(1) cost per deletion.
+   */
+  protected compactEntries(): void {
+    const inactive = this.entries.length - this._size;
+    if (inactive < 32 || inactive < this._size) {
+      return;
+    }
+    this.entries = this.entries.filter((entry) => entry.active);
   }
 
   /** O(n): active interval/value pairs in insertion order, with fresh interval copies. */
@@ -184,4 +212,9 @@ export abstract class IntervalIndexBase<T>
     }
     return values;
   }
+}
+
+/** O(1): exact endpoint key for the deletion index. */
+function intervalKey(interval: Interval): string {
+  return `${interval.lo}:${interval.hi}`;
 }

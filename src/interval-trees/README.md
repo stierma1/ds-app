@@ -106,33 +106,48 @@ interface RangeMinimumQuery<T> {
 |-----------|-------|---------------------|----------|-------|-------|
 | `IntervalTree` (centered) | O(n log n) | O(1) recorded | O(1) recorded; next query rebuilds in O(n log n) | O(log n + k) `stab`; O(n) worst `overlap`; O(log n + k) `enclosing` | O(n) |
 | `AugmentedIntervalTree` | O(n log n) expected | O(log n) expected | O(log n) expected | O(log n + k) average, O(n) worst | O(n) |
-| `IntervalSegmentTree` | O(m) over `m` coordinates | O(log m) | O(1) tombstone | O(log m + k) `stab`; O(n) `overlap`/`enclosing` | O(m + n log m) |
+| `IntervalSegmentTree` | O(m) over `m` coordinates | O(log m) | O(log m) | O(log m + k) `stab`; O(n) `overlap`/`enclosing` | O(m + n log m) |
 | `SegmentTree` | O(n) | O(log n) point and range | — | O(log n) range | O(n) |
-| `RangeTree` (1D) | O(n log n) | O(1) recorded | O(1) recorded; next query rebuilds in O(n log n) | O(log n + k) | O(n) |
-| `PrioritySearchTree` | O(n log n) expected | O(log n) expected | O(log n) expected plus O(n) lookup | O(log n + k) typical | O(n) |
+| `RangeTree` (1D) | O(n log n) | O(n) sorted insert | O(log n + m) lookup plus O(n) splice | O(log n + k) | O(n) |
+| `PrioritySearchTree` | O(n log n) expected | O(log n) expected | O(log n) expected plus O(m) for `m` identical `(x, y)` points | O(log n + k) typical, O(k log n) worst | O(n) |
 | `FenwickTree` | O(n) | O(log n) | — | O(log n) prefix, range, `lowerBound` | O(n) |
 | `SparseTable` | O(n log n) | — | — | O(1) idempotent | O(n log n) |
 | `RangeMinimumQuery` | O(n log n) | — | — | O(1) | O(n log n) |
-| `RangeTreeD` (d-dim) | O(n log^{d-1} n) | O(log^d n) | O(log^d n) | O(log^d n + k) | O(n log^{d-1} n) |
+| `RangeTreeD` (d-dim) | O(n log^{d-1} n) | O(1) recorded, rebuild | O(1) recorded, rebuild | O(log^d n + k) | O(n log^{d-1} n) |
 
 Implementation notes:
 
 - The centered tree rebuilds after mutations; a stabbing query then walks one
   root-to-leaf path and scans one sorted center list only as far as matches.
-  Overlap queries prune by the subtree `lo`/`hi` bounds.
+  Overlap queries prune by the subtree `lo`/`hi` bounds and, at each node, scan
+  only the prefix of the `byLo` or `byHi` list that can intersect the query.
 - `AugmentedIntervalTree` is a treap keyed by `(lo, seq)` with heap priority and
   subtree `minLo`/`maxHi` bounds. All three queries prune on those bounds, so the
   dynamic variant is the fully incremental reference implementation.
 - `IntervalSegmentTree` decomposes each interval into canonical elementary cells.
-  A stabbing query visits the cell containing the point and, at an exact
-  coordinate, the adjacent cell so intervals ending there are reported.
+  Deletions remove the entry from those cells immediately. A stabbing query
+  visits the cell containing the point and, at an exact coordinate, the adjacent
+  cell so intervals ending there are reported.
 - `SegmentTree` stores four-node-per-leaf aggregates and lazily defers range
   updates. `validate()` checks every internal aggregate against its children and
-  every leaf against its base value plus its own lazy tag.
-- `RangeTree` keeps a sorted view with a dirty flag; mutations are recorded and
-  the next query rebuilds the sorted array.
-- `PrioritySearchTree` stores the minimum `y` of every subtree, so a three-sided
-  query prunes subtrees entirely above `yMax` or outside the `x` window.
+  every leaf against its base value plus its own lazy tag. Numeric comparisons
+  are exact while every value and update is a safe integer (and the running
+  absolute total stays below 2^53); otherwise they allow only the rounding error
+  that the recorded magnitudes and operation count can explain. `FenwickTree`
+  uses the same rule.
+- `RangeTree` keeps the sorted view current: an insertion splices into its key
+  order and a deletion binary-searches the key and removes the earliest matching
+  entry, so queries never re-sort.
+- The interval indexes, `PrioritySearchTree`, and `RangeTree` keep an
+  insertion-order entry list for iteration and serialization. Deleted entries are
+  dropped from it once they outnumber the live ones, so storage stays `O(n)`.
+- `PrioritySearchTree` is a treap keyed by `(x, seq)`, one node per point, so
+  random priorities keep it balanced for sorted, reversed, equal-`x`, and
+  duplicate input. Every node caches the minimum-`y` entry of its subtree (heap
+  order on `y`) and its `x` bounds, so a three-sided query prunes subtrees outside
+  the `x` window or entirely above `yMax`. It is not McCreight's leaf-oriented
+  tree: thinly spread matches can cost `O(k log n)` node visits. A per-point
+  index finds the earliest insertion for `delete(x, y)`.
 - `FenwickTree` stores partial aggregates and walks index bits for prefix sums.
   `lowerBound` walks the implicit tree top-down.
 - `SparseTable` answers any idempotent aggregate from two overlapping
@@ -156,9 +171,11 @@ Implementation notes:
    base value plus its pending tag.
 5. **Range tree:** the active entries appear in ascending `(key, seq)` order in
    the sorted view.
-6. **Priority search tree:** treap search order is `(x, seq)`, parent priority is
-   at least each child's priority, every subtree caches `minX`/`maxX`/`minY`,
-   and the active node count matches `size`.
+6. **Priority search tree:** treap search order is `(x, seq)` with one node per
+   point, parent priority is at least each child's priority, every node caches
+   the minimum-`y` entry of its subtree (ties by insertion order) and its
+   `minX`/`maxX`, the per-point deletion index holds exactly the live points in
+   insertion order, and the node count matches `size`.
 7. **Fenwick tree:** every stored partial aggregate equals the fold of the
    corresponding implicit range of base values.
 8. **Sparse table / RMQ:** every power-of-two window stores the aggregate (or

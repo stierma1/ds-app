@@ -14,51 +14,64 @@ import type {
 } from "./types.ts";
 import { validateFinite } from "./validation.ts";
 
-/** One treap node keyed by `(x, seq)` with subtree coordinate bounds. */
+/** O(1): the better (smaller `y`, then earlier insertion) of two entries. */
+function betterEntry<T>(
+  a: PrioritySearchEntry<T>,
+  b: PrioritySearchEntry<T>,
+): PrioritySearchEntry<T> {
+  return a.y < b.y || (a.y === b.y && a.seq <= b.seq) ? a : b;
+}
+
+/** O(1): orders entries by the composite treap key `(x, seq)`. */
+function compareKey<T>(
+  a: PrioritySearchEntry<T>,
+  b: PrioritySearchEntry<T>,
+): number {
+  return a.x < b.x ? -1 : a.x > b.x ? 1 : a.seq - b.seq;
+}
+
+/**
+ * One treap node. The search key is the composite `(x, seq)`, so points sharing an `x` occupy
+ * separate nodes and the random priority keeps the tree balanced for any input order. `entry` caches
+ * the minimum-`y` entry of the whole subtree, which makes the cached entries heap-ordered on `y`.
+ */
 class PriorityNode<T> {
-  readonly entry: PrioritySearchEntry<T>;
+  readonly point: PrioritySearchEntry<T>;
   readonly priority: number;
+  entry: PrioritySearchEntry<T>;
   left: PriorityNode<T> | null = null;
   right: PriorityNode<T> | null = null;
   minX: number;
   maxX: number;
   minY: number;
 
-  constructor(entry: PrioritySearchEntry<T>, priority: number) {
-    this.entry = entry;
+  constructor(point: PrioritySearchEntry<T>, priority: number) {
+    this.point = point;
     this.priority = priority;
-    this.minX = entry.x;
-    this.maxX = entry.x;
-    this.minY = entry.y;
+    this.entry = point;
+    this.minX = point.x;
+    this.maxX = point.x;
+    this.minY = point.y;
   }
 }
 
-/** O(1): compares two entries by `x`, then insertion order. */
-function comparePoint<T>(
-  a: PrioritySearchEntry<T>,
-  b: PrioritySearchEntry<T>,
-): number {
-  return a.x - b.x || a.seq - b.seq;
-}
-
-/** O(1): refreshes the subtree bounds. */
+/** O(1): refreshes the cached minimum entry and subtree coordinate bounds. */
 function updatePriorityNode<T>(node: PriorityNode<T>): void {
-  let minX = node.entry.x;
-  let maxX = node.entry.x;
-  let minY = node.entry.y;
+  let entry = node.point;
+  let minX = node.point.x;
+  let maxX = node.point.x;
   if (node.left !== null) {
-    minX = Math.min(minX, node.left.minX);
-    maxX = Math.max(maxX, node.left.maxX);
-    minY = Math.min(minY, node.left.minY);
+    entry = betterEntry(node.left.entry, entry);
+    minX = node.left.minX;
   }
   if (node.right !== null) {
-    minX = Math.min(minX, node.right.minX);
-    maxX = Math.max(maxX, node.right.maxX);
-    minY = Math.min(minY, node.right.minY);
+    entry = betterEntry(entry, node.right.entry);
+    maxX = node.right.maxX;
   }
+  node.entry = entry;
   node.minX = minX;
   node.maxX = maxX;
-  node.minY = minY;
+  node.minY = entry.y;
 }
 
 /** O(1): promotes `node.right`. */
@@ -81,22 +94,21 @@ function rotatePriorityRight<T>(node: PriorityNode<T>): PriorityNode<T> {
   return next;
 }
 
-/** O(log n) expected: treap insertion by `(x, seq)` with max-heap priorities. */
+/** O(log n) expected: treap insertion by the composite key `(x, seq)`. */
 function insertPriorityNode<T>(
   root: PriorityNode<T> | null,
-  entry: PrioritySearchEntry<T>,
-  priority: number,
+  node: PriorityNode<T>,
 ): PriorityNode<T> {
   if (root === null) {
-    return new PriorityNode(entry, priority);
+    return node;
   }
-  if (comparePoint(entry, root.entry) < 0) {
-    root.left = insertPriorityNode(root.left, entry, priority);
+  if (compareKey(node.point, root.point) < 0) {
+    root.left = insertPriorityNode(root.left, node);
     if ((root.left as PriorityNode<T>).priority > root.priority) {
       return rotatePriorityRight(root);
     }
   } else {
-    root.right = insertPriorityNode(root.right, entry, priority);
+    root.right = insertPriorityNode(root.right, node);
     if ((root.right as PriorityNode<T>).priority > root.priority) {
       return rotatePriorityLeft(root);
     }
@@ -105,7 +117,7 @@ function insertPriorityNode<T>(
   return root;
 }
 
-/** O(log n) expected: merges two treaps whose keys are ordered. */
+/** O(log n) expected: joins two treaps whose keys are ordered (`left` before `right`). */
 function mergePriorityNodes<T>(
   left: PriorityNode<T> | null,
   right: PriorityNode<T> | null,
@@ -126,7 +138,7 @@ function mergePriorityNodes<T>(
   return right;
 }
 
-/** O(log n) expected: removes `target` by key. */
+/** O(log n) expected: removes the node holding `target`, found by its `(x, seq)` key. */
 function removePriorityNode<T>(
   root: PriorityNode<T> | null,
   target: PrioritySearchEntry<T>,
@@ -134,7 +146,7 @@ function removePriorityNode<T>(
   if (root === null) {
     return null;
   }
-  const order = comparePoint(target, root.entry);
+  const order = compareKey(target, root.point);
   if (order === 0) {
     return mergePriorityNodes(root.left, root.right);
   }
@@ -147,18 +159,30 @@ function removePriorityNode<T>(
   return root;
 }
 
+/** O(1): exact `(x, y)` key for the deletion index; `-0` and `0` share a key. */
+function pointKey(x: number, y: number): string {
+  return `${x}:${y}`;
+}
+
 /**
- * McCreight priority search tree over points `(x, y)`. A treap keeps `x` search order while every
- * subtree caches the minimum `y`, so a three-sided query descends only the boundary paths and
- * reports `O(log n + k)` results. Duplicate points are allowed and `delete(x, y)` removes the first
- * matching insertion.
+ * Priority search tree over points `(x, y)`, implemented as a treap keyed by `(x, seq)`. Every node
+ * caches the minimum-`y` entry of its subtree, so the cached entries are heap-ordered on `y` and a
+ * three-sided query prunes any subtree that lies outside the `x` window or entirely above `yMax`.
+ * Random treap priorities keep the depth `O(log n)` expected for sorted, reversed, duplicate, or
+ * equal-`x` input. This is not McCreight's leaf-oriented structure: a query visits `O(log n + k)`
+ * nodes when matches cluster in `x` and up to `O(k log n)` when they are spread thinly.
+ *
+ * Duplicate points are allowed and `delete(x, y)` removes the earliest matching insertion.
  */
 export class PrioritySearchTree<T>
   extends ContainerBase<[number, number, T]>
   implements PrioritySearchTreeContract<T>
 {
   private _root: PriorityNode<T> | null = null;
+  /** Insertion-order list for iteration and serialization; tombstones are compacted. */
   private _entries: PrioritySearchEntry<T>[] = [];
+  /** Live entries per exact `(x, y)` point, in insertion order, for `delete`. */
+  private _byPoint = new Map<string, PrioritySearchEntry<T>[]>();
   private _nextSeq = 0;
   private readonly _random: SeededRandom;
 
@@ -201,39 +225,58 @@ export class PrioritySearchTree<T>
       seq: this._nextSeq++,
       active: true,
     };
+    this._root = insertPriorityNode(
+      this._root,
+      new PriorityNode(entry, this._random.next()),
+    );
     this._entries.push(entry);
+    const key = pointKey(px, py);
+    const bucket = this._byPoint.get(key);
+    if (bucket === undefined) {
+      this._byPoint.set(key, [entry]);
+    } else {
+      bucket.push(entry);
+    }
     this._size++;
-    this._root = insertPriorityNode(this._root, entry, this._random.next());
     this.touch();
   }
 
-  /** O(log n) expected plus O(n) lookup: removes the first active `(x, y)` point. */
+  /**
+   * O(log n) expected plus O(m) for `m` identical `(x, y)` points: removes the earliest active
+   * insertion of the point. Returns `false` when no such point is stored.
+   */
   delete(x: number, y: number): boolean {
     const px = validateFinite(x, "x");
     const py = validateFinite(y, "y");
-    for (const entry of this._entries) {
-      if (!entry.active || entry.x !== px || entry.y !== py) {
-        continue;
-      }
-      entry.active = false;
-      this._size--;
-      this._root = removePriorityNode(this._root, entry);
-      this.touch();
-      return true;
+    const key = pointKey(px, py);
+    const bucket = this._byPoint.get(key);
+    if (bucket === undefined) {
+      return false;
     }
-    return false;
+    const entry = bucket[0] as PrioritySearchEntry<T>;
+    this._root = removePriorityNode(this._root, entry);
+    bucket.shift();
+    if (bucket.length === 0) {
+      this._byPoint.delete(key);
+    }
+    entry.active = false;
+    this._size--;
+    this.compactEntries();
+    this.touch();
+    return true;
   }
 
   /** O(1): discards every point. */
   override clear(): void {
     this._entries = [];
+    this._byPoint = new Map();
     this._root = null;
     this._size = 0;
     this._nextSeq = 0;
     this.touch();
   }
 
-  /** O(log n + k): values with `xMin <= x <= xMax` and `y <= yMax`, in insertion order. */
+  /** Values with `xMin <= x <= xMax` and `y <= yMax`, in insertion order. See the class notes. */
   query3Sided(xMin: number, xMax: number, yMax: number): T[] {
     const minX = validateFinite(xMin, "xMin");
     const maxX = validateFinite(xMax, "xMax");
@@ -263,7 +306,10 @@ export class PrioritySearchTree<T>
     return this.snapshotIterator(this.toArray());
   }
 
-  /** O(n): validates coordinates, values, size, search order, and subtree bounds. */
+  /**
+   * O(n): validates coordinates, values, the size counter, the deletion index, treap order and
+   * priorities, the cached minimum entries (heap order on `y`), and the subtree `x` bounds.
+   */
   override validate(): true | string {
     let active = 0;
     for (const entry of this._entries) {
@@ -282,6 +328,22 @@ export class PrioritySearchTree<T>
     }
     if (active !== this._size) {
       return `size is ${this._size} but ${active} entries are active`;
+    }
+    let indexed = 0;
+    for (const [key, bucket] of this._byPoint) {
+      for (let index = 0; index < bucket.length; index++) {
+        const entry = bucket[index] as PrioritySearchEntry<T>;
+        if (!entry.active || pointKey(entry.x, entry.y) !== key) {
+          return "the deletion index holds a stale point";
+        }
+        if (index > 0 && (bucket[index - 1] as PrioritySearchEntry<T>).seq > entry.seq) {
+          return "the deletion index is out of insertion order";
+        }
+      }
+      indexed += bucket.length;
+    }
+    if (indexed !== this._size) {
+      return `the deletion index holds ${indexed} points but size is ${this._size}`;
     }
     if (this._size === 0) {
       return this._root === null ? true : "priority tree root is not empty";
@@ -309,6 +371,15 @@ export class PrioritySearchTree<T>
     return serializeRecord("PrioritySearchTree", { entries });
   }
 
+  /** Amortized O(1): drops tombstones once they outnumber the live entries. */
+  private compactEntries(): void {
+    const inactive = this._entries.length - this._size;
+    if (inactive < 32 || inactive < this._size) {
+      return;
+    }
+    this._entries = this._entries.filter((entry) => entry.active);
+  }
+
   private collect(
     node: PriorityNode<T> | null,
     xMin: number,
@@ -316,20 +387,18 @@ export class PrioritySearchTree<T>
     yMax: number,
     found: PrioritySearchEntry<T>[],
   ): void {
-    if (
-      node === null ||
-      node.maxX < xMin ||
-      node.minX > xMax ||
-      node.minY > yMax
-    ) {
-      return;
+    while (node !== null) {
+      if (node.maxX < xMin || node.minX > xMax || node.minY > yMax) {
+        return;
+      }
+      const point = node.point;
+      if (point.x >= xMin && point.x <= xMax && point.y <= yMax) {
+        found.push(point);
+      }
+      // Recurse on the left subtree and continue the right one iteratively.
+      this.collect(node.left, xMin, xMax, yMax, found);
+      node = node.right;
     }
-    const entry = node.entry;
-    if (entry.x >= xMin && entry.x <= xMax && entry.y <= yMax) {
-      found.push(entry);
-    }
-    this.collect(node.left, xMin, xMax, yMax, found);
-    this.collect(node.right, xMin, xMax, yMax, found);
   }
 
   private inspectNode(
@@ -337,66 +406,66 @@ export class PrioritySearchTree<T>
   ):
     | {
         count: number;
-        minEntry: PrioritySearchEntry<T>;
-        maxEntry: PrioritySearchEntry<T>;
+        first: PrioritySearchEntry<T>;
+        last: PrioritySearchEntry<T>;
+        best: PrioritySearchEntry<T>;
         minX: number;
         maxX: number;
-        minY: number;
       }
     | string {
-    if (!node.entry.active) {
+    const point = node.point;
+    if (!point.active) {
       return "priority tree contains an inactive point";
     }
     let count = 1;
-    let minEntry = node.entry;
-    let maxEntry = node.entry;
-    let minX = node.entry.x;
-    let maxX = node.entry.x;
-    let minY = node.entry.y;
+    let first = point;
+    let last = point;
+    let best = point;
+    let minX = point.x;
+    let maxX = point.x;
 
     if (node.left !== null) {
       if (node.left.priority > node.priority) {
-        return "priority tree violates heap order";
+        return "priority tree violates treap heap order";
       }
       const left = this.inspectNode(node.left);
       if (typeof left === "string") {
         return left;
       }
-      if (comparePoint(left.maxEntry, node.entry) >= 0) {
+      if (compareKey(left.last, point) >= 0) {
         return "priority tree violates search order";
       }
       count += left.count;
-      minEntry = left.minEntry;
+      first = left.first;
+      best = betterEntry(left.best, best);
       minX = Math.min(minX, left.minX);
       maxX = Math.max(maxX, left.maxX);
-      minY = Math.min(minY, left.minY);
     }
 
     if (node.right !== null) {
       if (node.right.priority > node.priority) {
-        return "priority tree violates heap order";
+        return "priority tree violates treap heap order";
       }
       const right = this.inspectNode(node.right);
       if (typeof right === "string") {
         return right;
       }
-      if (comparePoint(right.minEntry, node.entry) <= 0) {
+      if (compareKey(right.first, point) <= 0) {
         return "priority tree violates search order";
       }
       count += right.count;
-      maxEntry = right.maxEntry;
+      last = right.last;
+      best = betterEntry(best, right.best);
       minX = Math.min(minX, right.minX);
       maxX = Math.max(maxX, right.maxX);
-      minY = Math.min(minY, right.minY);
     }
 
-    if (
-      node.minX !== minX ||
-      node.maxX !== maxX ||
-      node.minY !== minY
-    ) {
+    if (node.entry !== best || node.minY !== best.y) {
+      return "priority tree has a stale subtree minimum";
+    }
+    if (node.minX !== minX || node.maxX !== maxX) {
       return "priority tree has a stale subtree bound";
     }
-    return { count, minEntry, maxEntry, minX, maxX, minY };
+    return { count, first, last, best, minX, maxX };
   }
 }

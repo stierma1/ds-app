@@ -9,6 +9,7 @@ import {
   serializeRecord,
   UnsupportedError,
 } from "../core/index.ts";
+import { NumericErrorBudget } from "./numeric.ts";
 import type { SegmentTree as SegmentTreeContract, SegmentTreeOptions } from "./types.ts";
 
 function isIterable<T>(value: unknown): value is Iterable<T> {
@@ -47,7 +48,9 @@ export class SegmentTree<T>
   private _apply: ((aggregate: T, update: T, length: number) => T) | undefined =
     numericApply;
   private _compose: ((previous: T, next: T) => T) | undefined = numericCombine;
-  private _equals: (a: T, b: T) => boolean = Object.is;
+  /** Custom `validate` equality; `undefined` uses the rounding-aware numeric budget. */
+  private _equals: ((a: T, b: T) => boolean) | undefined = undefined;
+  private readonly _budget = new NumericErrorBudget();
 
   private _values: T[] = [];
   private _tree: T[] = [];
@@ -104,6 +107,10 @@ export class SegmentTree<T>
     this._values = collected;
     this._length = collected.length;
     this._size = collected.length;
+    this._budget.reset();
+    for (const value of collected) {
+      this._budget.record(value);
+    }
     this.resetArrays();
     if (this._length > 0) {
       this.buildNode(1, 0, this._length - 1);
@@ -117,6 +124,8 @@ export class SegmentTree<T>
     assertInteger(index);
     assertInRange(index, 0, this._length - 1);
     this._values[index] = value;
+    this._budget.record(value);
+    this._budget.countOperation();
     this.updateNode(1, 0, this._length - 1, index, value);
     this.touch();
   }
@@ -142,6 +151,8 @@ export class SegmentTree<T>
         "rangeUpdate requires apply and compose options",
       );
     }
+    this._budget.record(value, hi - lo);
+    this._budget.countOperation();
     this.rangeUpdateNode(1, 0, this._length - 1, lo, hi, value);
     this.touch();
   }
@@ -153,6 +164,7 @@ export class SegmentTree<T>
     this._lazy = [];
     this._length = 0;
     this._size = 0;
+    this._budget.reset();
     this.touch();
   }
 
@@ -214,7 +226,7 @@ export class SegmentTree<T>
       options.apply ?? (customCombine ? undefined : numericApply);
     this._compose =
       options.compose ?? (customCombine ? undefined : numericCombine);
-    this._equals = options.equals ?? Object.is;
+    this._equals = options.equals;
   }
 
   private resetArrays(): void {
@@ -368,14 +380,29 @@ export class SegmentTree<T>
     const tag = this._lazy[node];
     let next = inherited;
     if (tag !== undefined) {
+      // A node's own tag predates any still-pending ancestor tag: a later update that covered an
+      // ancestor would have pushed the older tags down first. Compose the descendant tag first and
+      // let the ancestor tag apply last.
       next =
         inherited === undefined
           ? tag
-          : (this._compose as (previous: T, next: T) => T)(inherited, tag);
+          : (this._compose as (previous: T, next: T) => T)(tag, inherited);
     }
     const mid = (left + right) >> 1;
     this.collectLeaves(node * 2, left, mid, next, output);
     this.collectLeaves(node * 2 + 1, mid + 1, right, next, output);
+  }
+
+  /** O(1): `validate` equality: the custom `equals` option, or the numeric error budget. */
+  private valuesEqual(expected: T, actual: T): boolean {
+    if (this._equals !== undefined) {
+      return this._equals(expected, actual);
+    }
+    return this._budget.equal(
+      expected,
+      actual,
+      Math.ceil(Math.log2(this._length + 1)) + 1,
+    );
   }
 
   private validateNode(
@@ -392,7 +419,7 @@ export class SegmentTree<T>
         }
         expected = this._apply(expected, tag, 1);
       }
-      return this._equals(expected, this._tree[node] as T)
+      return this.valuesEqual(expected, this._tree[node] as T)
         ? true
         : "a leaf aggregate does not match its value";
     }
@@ -412,7 +439,7 @@ export class SegmentTree<T>
       }
       expected = this._apply(expected, tag, right - left + 1);
     }
-    if (!this._equals(expected, this._tree[node] as T)) {
+    if (!this.valuesEqual(expected, this._tree[node] as T)) {
       return "an internal aggregate does not match its children";
     }
     const mid = (left + right) >> 1;

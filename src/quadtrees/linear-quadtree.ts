@@ -1,14 +1,16 @@
 import type { Bounds, Point } from "../core/index.ts";
 import { QuadtreeBase, requireDimensions } from "./base.ts";
 import {
-  boxDistanceSquared,
+  boxDistance as boundsDistance,
   boxesIntersect,
+  exceedsPruneBound,
   mortonCellBounds,
   mortonCode,
 } from "./geometry.ts";
 import {
   NearestCollector,
   pointInBounds,
+  withinRadius,
 } from "../spatial/geometry.ts";
 import type { DistanceCandidate } from "../spatial/geometry.ts";
 import { readQuadtreePayload, resolveDeserializeOptions } from "./serialization.ts";
@@ -27,50 +29,18 @@ export class LinearCell<T> {
   }
 }
 
-/** O(log c): inserts a code into the sorted code index, ignoring duplicates. */
-function insertCode(codes: bigint[], code: bigint): void {
-  let lo = 0;
-  let hi = codes.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if ((codes[mid] as bigint) < code) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
-  }
-  if (codes[lo] === code) {
-    return;
-  }
-  codes.splice(lo, 0, code);
-}
-
-/** O(log c): removes a code from the sorted code index. */
-function removeCode(codes: bigint[], code: bigint): void {
-  let lo = 0;
-  let hi = codes.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if ((codes[mid] as bigint) < code) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
-  }
-  if (codes[lo] === code) {
-    codes.splice(lo, 1);
-  }
-}
-
 /**
- * Linear quadtree: occupied leaves are stored as Morton-coded cells in a sorted code index plus a
- * code-to-bucket map. There are no child pointers, so the representation is compact and can be
- * written out in code order. Duplicates share a cell bucket, and queries use each cell's decoded
- * box for pruning before an exact point test.
+ * Linear quadtree: occupied leaves are Morton-coded cells at the fixed `maxDepth` resolution, held
+ * in a code-to-bucket map. The ascending code order is materialized lazily (only when
+ * `codesInOrder()` asks for it after the cell set changed), so insert and delete stay O(1) average
+ * and O(b). There are no child pointers, so the representation is compact and can be written out
+ * in code order. Duplicates share a cell bucket, and queries use each cell's decoded box for
+ * pruning before an exact point test.
  */
 export class LinearQuadtree<T> extends QuadtreeBase<T> {
   private readonly cells = new Map<bigint, LinearCell<T>>();
   private codes: bigint[] = [];
+  private codesDirty = false;
 
   /** O(1); requires a 2D bounded universe. */
   constructor(options: QuadtreeOptions) {
@@ -94,13 +64,17 @@ export class LinearQuadtree<T> extends QuadtreeBase<T> {
     return tree;
   }
 
-  /** O(1): the code of the leaf cell that stores `point`. */
+  /** O(d·maxDepth): the code of the leaf cell that stores `point`. */
   mortonCode(point: Point): bigint {
     return mortonCode(point, this.bounds, this.maxDepth);
   }
 
-  /** O(c): occupied Morton codes in ascending order. */
+  /**
+   * Occupied Morton codes in ascending order: O(c log c) to re-sort after the cell set changed,
+   * otherwise O(c) to copy the cached order.
+   */
   codesInOrder(): bigint[] {
+    this.ensureCodes();
     return this.codes.slice();
   }
 
@@ -127,13 +101,14 @@ export class LinearQuadtree<T> extends QuadtreeBase<T> {
     cell.entries.splice(index, 1);
     if (cell.entries.length === 0) {
       this.cells.delete(code);
-      removeCode(this.codes, code);
+      this.codesDirty = true;
     }
   }
 
   protected override onClear(): void {
     this.cells.clear();
     this.codes = [];
+    this.codesDirty = false;
   }
 
   protected override searchBounds(bounds: Bounds): T[] {
@@ -163,7 +138,10 @@ export class LinearQuadtree<T> extends QuadtreeBase<T> {
     for (const cell of this.cells.values()) {
       if (
         collector.full &&
-        boxDistanceSquared(point, cell.bounds) > collector.threshold ** 2
+        exceedsPruneBound(
+          boundsDistance(point, cell.bounds),
+          collector.threshold,
+        )
       ) {
         continue;
       }
@@ -189,7 +167,7 @@ export class LinearQuadtree<T> extends QuadtreeBase<T> {
     }
     const found: DistanceCandidate<T>[] = [];
     for (const cell of this.cells.values()) {
-      if (boxDistanceSquared(point, cell.bounds) > radius * radius) {
+      if (exceedsPruneBound(boundsDistance(point, cell.bounds), radius)) {
         continue;
       }
       for (const entry of cell.entries) {
@@ -197,7 +175,7 @@ export class LinearQuadtree<T> extends QuadtreeBase<T> {
           continue;
         }
         const distance = this.distance(point, entry.point);
-        if (distance <= radius) {
+        if (withinRadius(distance, radius)) {
           found.push({ value: entry.value, distance, seq: entry.seq });
         }
       }
@@ -206,20 +184,23 @@ export class LinearQuadtree<T> extends QuadtreeBase<T> {
   }
 
   protected override validateStructure(): true | string {
+    // Never mutates: a stale (dirty) code cache is checked against a freshly sorted copy instead
+    // of being refreshed in place.
+    const codes = this.codesDirty ? this.sortedCellCodes() : this.codes;
     if (this._size === 0) {
-      return this.cells.size === 0 && this.codes.length === 0
+      return this.cells.size === 0 && codes.length === 0
         ? true
         : "linear quadtree is not empty";
     }
     if (this.cells.size === 0) {
       return "linear quadtree has no cells";
     }
-    if (this.codes.length !== this.cells.size) {
+    if (codes.length !== this.cells.size) {
       return "linear quadtree code index length does not match its cells";
     }
     let previous: bigint | null = null;
     let active = 0;
-    for (const code of this.codes) {
+    for (const code of codes) {
       if (previous !== null && previous >= code) {
         return "linear quadtree codes are not strictly increasing";
       }
@@ -263,9 +244,24 @@ export class LinearQuadtree<T> extends QuadtreeBase<T> {
   protected override rebuild(): void {
     this.cells.clear();
     this.codes = [];
+    this.codesDirty = true;
     for (const entry of this.activeEntries()) {
       this.addEntry(entry);
     }
+  }
+
+  /** O(c log c) only after the cell set changed; otherwise reuses the cached code order. */
+  private ensureCodes(): void {
+    if (!this.codesDirty) {
+      return;
+    }
+    this.codes = this.sortedCellCodes();
+    this.codesDirty = false;
+  }
+
+  /** O(c log c): a fresh ascending copy of the occupied cell codes. */
+  private sortedCellCodes(): bigint[] {
+    return [...this.cells.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   }
 
   private addEntry(entry: SpatialEntry<T>): void {
@@ -277,7 +273,7 @@ export class LinearQuadtree<T> extends QuadtreeBase<T> {
         mortonCellBounds(code, this.bounds, this.maxDepth),
       );
       this.cells.set(code, cell);
-      insertCode(this.codes, code);
+      this.codesDirty = true;
     }
     cell.entries.push(entry);
   }

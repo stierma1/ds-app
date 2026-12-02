@@ -73,10 +73,20 @@ export function readIntervalEntries<T>(
     if (!Array.isArray(item) || item.length !== 3) {
       throw new TypeError(`entries[${index}] must be a [lo, hi, value] triple`);
     }
-    const interval = validateInterval(
-      { lo: item[0] as number, hi: item[1] as number },
-      `entries[${index}]`,
-    );
+    let interval: Interval;
+    try {
+      interval = validateInterval(
+        { lo: item[0] as number, hi: item[1] as number },
+        `entries[${index}]`,
+      );
+    } catch (error) {
+      // Malformed serialized data is a payload/type problem, not a caller range error.
+      if (error instanceof TypeError) {
+        throw error;
+      }
+      const detail = error instanceof Error ? `: ${error.message}` : "";
+      throw new TypeError(`entries[${index}] is not a valid interval${detail}`);
+    }
     const value = readValue<T>(item[2], `entries[${index}][2]`);
     entries.push({ interval, value });
   }

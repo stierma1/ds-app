@@ -2,7 +2,11 @@ import type { Bounds, Point } from "../core/index.ts";
 import { parseSerialized, readNumber } from "../core/index.ts";
 
 import { PointIndexBase } from "./base.ts";
-import { pointInBounds } from "./geometry.ts";
+import {
+  pointInBounds,
+  pruneTolerance,
+  withinRadius,
+} from "./geometry.ts";
 import type { DistanceCandidate } from "./geometry.ts";
 import {
   readSpatialEntries,
@@ -144,10 +148,13 @@ export class SpatialHash<T> extends PointIndexBase<T> {
     }
     const min = new Array<number>(this.dimensions);
     const max = new Array<number>(this.dimensions);
+    const pad = pruneTolerance(radius);
     for (let index = 0; index < this.dimensions; index++) {
       const coordinate = point[index] as number;
-      min[index] = coordinate - radius;
-      max[index] = coordinate + radius;
+      // Widen by a rounding slack so a point exactly on the radius boundary is never assigned to
+      // a cell just outside the enumerated index range; the exact distance test still filters.
+      min[index] = coordinate - radius - pad;
+      max[index] = coordinate + radius + pad;
     }
     const found = this.collectCells({ min, max });
     if (found === null) {
@@ -159,7 +166,7 @@ export class SpatialHash<T> extends PointIndexBase<T> {
         continue;
       }
       const distance = this.distance(point, entry.point);
-      if (distance <= radius) {
+      if (withinRadius(distance, radius)) {
         candidates.push({ value: entry.value, distance, seq: entry.seq });
       }
     }
@@ -254,19 +261,31 @@ export class SpatialHash<T> extends PointIndexBase<T> {
     for (let index = 0; index < this.dimensions; index++) {
       const min = Math.floor((bounds.min[index] as number) / this.cellSize);
       const max = Math.floor((bounds.max[index] as number) / this.cellSize);
-      if (!Number.isFinite(min) || !Number.isFinite(max)) {
+      // Above 2^53 successive integers are not representable, so a cell odometer cannot advance
+      // and would loop forever. Such queries fall back to the exact linear scan.
+      if (
+        !Number.isFinite(min) ||
+        !Number.isFinite(max) ||
+        !Number.isSafeInteger(min) ||
+        !Number.isSafeInteger(max)
+      ) {
         return null;
       }
       minimums[index] = min;
       maximums[index] = max;
       const span = max - min + 1;
-      if (span < 1) {
+      if (span < 1 || !Number.isSafeInteger(span)) {
         return null;
       }
       total *= span;
       if (total > MAX_CELL_SCAN || !Number.isFinite(total)) {
         return null;
       }
+    }
+    // Enumerating empty cells is never cheaper than scanning the live entries: when the box
+    // covers more cells than the index actually occupies, use the linear fallback instead.
+    if (total > this._cells.size) {
+      return null;
     }
 
     const found: SpatialEntry<T>[] = [];

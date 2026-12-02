@@ -2,11 +2,14 @@ import type { Bounds, Point } from "../core/index.ts";
 
 import { PointIndexBase } from "./base.ts";
 import {
+  boxDistance,
   NearestCollector,
   pointInBounds,
   pointsEqual,
+  pruneTolerance,
   sortCandidates,
   validatePoint,
+  withinRadius,
 } from "./geometry.ts";
 import type { DistanceCandidate } from "./geometry.ts";
 import { readSpatialEntries } from "./serialization.ts";
@@ -26,9 +29,9 @@ class CoverNode<T> {
   }
 }
 
-/** O(1): finite comparison tolerance for conservative radius checks. */
+/** O(1): relative comparison tolerance for conservative radius checks in `validate()`. */
 function tolerance(radius: number): number {
-  return 1e-9 * Math.max(1, radius);
+  return pruneTolerance(radius);
 }
 
 /** O(1): the cover distance at a level. Levels below the double exponent floor cover nothing. */
@@ -76,6 +79,11 @@ function insertCover<T>(
   }
 
   const rootDistance = distance(root.entry.point, entry.point);
+  if (root.children.length === 0 && rootDistance > 0) {
+    // A childless root has no level constraint yet: start at the scale of the data, so a universe
+    // of tiny (or huge) coordinates does not descend through ~1000 empty cover levels.
+    root.level = Math.max(-1074, Math.min(1023, Math.ceil(Math.log2(rootDistance))));
+  }
   while (rootDistance > coverDistance(root.level)) {
     root.level++;
   }
@@ -112,20 +120,6 @@ function insertCover<T>(
   }
   refreshRadii(path, distance);
   return root;
-}
-
-/** O(1): Euclidean distance from a point to a closed box. */
-function boxDistanceSquared(point: Point, bounds: Bounds): number {
-  let sum = 0;
-  for (let index = 0; index < point.length; index++) {
-    const coordinate = point[index] as number;
-    const min = bounds.min[index] as number;
-    const max = bounds.max[index] as number;
-    const difference =
-      coordinate < min ? min - coordinate : coordinate > max ? coordinate - max : 0;
-    sum += difference * difference;
-  }
-  return sum;
 }
 
 /**
@@ -267,7 +261,10 @@ export class CoverTree<T> extends PointIndexBase<T> {
     if (node === null) {
       return;
     }
-    if (boxDistanceSquared(node.entry.point, bounds) > node.radius * node.radius) {
+    if (
+      boxDistance(node.entry.point, bounds) >
+      node.radius + pruneTolerance(node.radius)
+    ) {
       return;
     }
     if (pointInBounds(node.entry.point, bounds)) {
@@ -294,7 +291,12 @@ export class CoverTree<T> extends PointIndexBase<T> {
       return;
     }
     const centerDistance = this.distance(point, node.entry.point);
-    if (collector.full && centerDistance - node.radius > collector.threshold) {
+    if (
+      collector.full &&
+      centerDistance - node.radius >
+        collector.threshold +
+          pruneTolerance(centerDistance, node.radius, collector.threshold)
+    ) {
       return;
     }
     if (node.entry.active) {
@@ -313,7 +315,12 @@ export class CoverTree<T> extends PointIndexBase<T> {
       }))
       .sort((a, b) => a.bound - b.bound);
     for (const item of children) {
-      if (collector.full && item.bound > collector.threshold) {
+      if (
+        collector.full &&
+        item.bound >
+          collector.threshold +
+            pruneTolerance(item.bound, collector.threshold)
+      ) {
         break;
       }
       this.nearestNode(item.child, point, collector);
@@ -330,17 +337,20 @@ export class CoverTree<T> extends PointIndexBase<T> {
       return;
     }
     const centerDistance = this.distance(point, node.entry.point);
-    if (centerDistance - node.radius > radius) {
+    if (
+      centerDistance - node.radius >
+      radius + pruneTolerance(centerDistance, node.radius, radius)
+    ) {
       return;
     }
-    if (node.entry.active && centerDistance <= radius) {
+    if (node.entry.active && withinRadius(centerDistance, radius)) {
       found.push({
         value: node.entry.value,
         distance: centerDistance,
         seq: node.entry.seq,
       });
     }
-    if (centerDistance <= radius) {
+    if (withinRadius(centerDistance, radius)) {
       for (const entry of node.bucket) {
         if (entry.active) {
           found.push({
@@ -353,7 +363,10 @@ export class CoverTree<T> extends PointIndexBase<T> {
     }
     for (const child of node.children) {
       const childDistance = this.distance(point, child.entry.point);
-      if (childDistance - child.radius <= radius) {
+      if (
+        childDistance - child.radius <=
+        radius + pruneTolerance(childDistance, child.radius, radius)
+      ) {
         this.rangeNode(child, point, radius, found);
       }
     }

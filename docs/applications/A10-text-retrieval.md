@@ -43,7 +43,7 @@ of their content.
 4. **Autocomplete.** The query prefix is located in the dictionary trie and
    the subtree is enumerated by stored popularity with a heap-bounded search,
    returning the top completions without visiting the whole subtree.
-5. **Spelling correction.** Vocabulary terms are placed in a BK-tree (a Part
+5. **Spelling correction.** Vocabulary terms are placed in a metric tree (a Part
    15 metric tree over Levenshtein distance); a query term retrieves all
    terms within distance 1 or 2 by pruning on the triangle inequality. For
    very long vocabularies, Part 35's Shift-Or approximate matcher scans the
@@ -61,7 +61,7 @@ of their content.
 | 26 | `EliasFanoSequence` | Posting lists with `nextGEQ` |
 | 22 | `CompressedTrie` | Dictionary and prefix completion |
 | 6 | `BinaryHeap` | Top-k and heap-bounded completion |
-| 15 | `VantagePointTree` / BK-tree | Edit-distance neighbors |
+| 15 | `VantagePointTree` / `MetricTree` | Edit-distance neighbors |
 | 8 | `HashMap` | Minhash LSH bands, term statistics |
 | 35 | `ShiftOr` | Approximate term scan |
 

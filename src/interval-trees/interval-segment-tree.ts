@@ -143,8 +143,25 @@ export class IntervalSegmentTree<T> extends IntervalIndexBase<T> {
     }
   }
 
-  protected override onDelete(_entry: IntervalEntry<T>): void {
-    // Deleted entries stay in their canonical nodes and are filtered by their active flag.
+  protected override onDelete(entry: IntervalEntry<T>): void {
+    // Remove the entry from its canonical nodes immediately so stabbing does not slow down as
+    // deleted intervals accumulate.
+    const loIndex = this._coordinateIndex.get(entry.interval.lo);
+    const hiIndex = this._coordinateIndex.get(entry.interval.hi);
+    if (loIndex === undefined || hiIndex === undefined) {
+      return;
+    }
+    if (loIndex === hiIndex) {
+      const bucket = this._points[loIndex] as IntervalEntry<T>[];
+      const index = bucket.indexOf(entry);
+      if (index >= 0) {
+        bucket.splice(index, 1);
+      }
+      return;
+    }
+    if (this._tree.length > 0) {
+      this.removeCanonical(1, 0, this.cellCount() - 1, loIndex, hiIndex - 1, entry);
+    }
   }
 
   protected override onClear(): void {
@@ -320,6 +337,38 @@ export class IntervalSegmentTree<T> extends IntervalIndexBase<T> {
       }
     }
     return lo;
+  }
+
+  private removeCanonical(
+    node: number,
+    left: number,
+    right: number,
+    queryLeft: number,
+    queryRight: number,
+    entry: IntervalEntry<T>,
+  ): void {
+    if (queryLeft <= left && right <= queryRight) {
+      const bucket = this._tree[node] as IntervalEntry<T>[];
+      const index = bucket.indexOf(entry);
+      if (index >= 0) {
+        bucket.splice(index, 1);
+      }
+      return;
+    }
+    const mid = (left + right) >> 1;
+    if (queryLeft <= mid) {
+      this.removeCanonical(node * 2, left, mid, queryLeft, queryRight, entry);
+    }
+    if (queryRight > mid) {
+      this.removeCanonical(
+        node * 2 + 1,
+        mid + 1,
+        right,
+        queryLeft,
+        queryRight,
+        entry,
+      );
+    }
   }
 
   private addCanonical(

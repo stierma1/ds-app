@@ -3,9 +3,11 @@
 Space-decomposition point indexes from Part 18. This module ships five structures:
 
 - `RegionQuadtree` — bucket leaves with uniform-sibling compression after deletion.
-- `PointQuadtree` — one pivot point per node; quadrants split at that point.
+- `PointQuadtree` — one pivot point per node; quadrants split at that point. Deleting a pivot
+  never rebuilds its subtree (see Invariants).
 - `PRQuadtree` — the fixed region is split into four equal quadrants on leaf overflow.
-- `LinearQuadtree` — occupied leaves stored as Morton-coded cells in a sorted code index.
+- `LinearQuadtree` — occupied leaves stored as Morton-coded cells in a code-to-bucket map; the
+  ascending code order is materialized lazily.
 - `Octree` — the three-dimensional analogue with eight octant children.
 
 Every structure implements the shared `Quadtree<T>` contract. A quadtree is a
@@ -64,9 +66,11 @@ new Octree<string>({ dimensions: 3, bounds3d });
   tree invalidates a live snapshot iterator with `ConcurrentModificationError`.
 - The deepest occupied cell depth is exposed as `depth`; an empty tree reports
   `0`.
-- The `LinearQuadtree` resolves the universe at `maxDepth` bits per axis. Its
-  cells are stored in ascending Morton-code order, and `mortonCode(point)` /
-  `codesInOrder()` expose the encoding. Its public query results match the
+- The `LinearQuadtree` resolves the universe at `maxDepth` bits per axis and
+  ignores `leafCapacity`. Its cells live in a code-to-bucket map;
+  `codesInOrder()` returns them in ascending Morton-code order (re-sorted in
+  O(c log c) only after the cell set changed), and `mortonCode(point)` exposes
+  the encoding. Its public query results match the
   pointer-based variants.
 
 ## Complexity
@@ -76,16 +80,19 @@ new Octree<string>({ dimensions: 3, bounds3d });
 | Structure | `insert` | `delete` | Region query | `nearest` | Space |
 |-----------|----------|----------|--------------|-----------|-------|
 | `RegionQuadtree` | O(h) average, O(n) worst | O(h) average, O(n) worst | O(n^{1-1/d} + k) balanced, O(n) worst | O(n) worst | O(n + cells) |
-| `PointQuadtree` | O(h) average, O(n) worst | O(h) average, O(n) worst | O(h + k) average, O(n) worst | O(n) worst | O(n) |
+| `PointQuadtree` | O(h) average, O(n) worst | O(h + b) amortized, O(n) worst | O(h + k) average, O(n) worst | O(n) worst | O(n) |
 | `PRQuadtree` | O(h) average, O(n) worst | O(h) average, O(n) worst | O(n^{1-1/d} + k) balanced, O(n) worst | O(n) worst | O(n) |
-| `LinearQuadtree` | O(log c + n) code-index insertion | O(log c + bucket) | O(c + k) | O(c + bucket) | O(n + c) |
+| `LinearQuadtree` | O(1) average | O(bucket) | O(c + k) | O(c + bucket) | O(n + c) |
 | `Octree` | O(h) average, O(n) worst | O(h) average, O(n) worst | O(n^{2/3} + k) balanced, O(n) worst | O(n) worst | O(n) |
 
-`c` is the number of occupied cells and `h <= maxDepth`. Nearest-neighbour
-search uses cell-to-query distance as a lower bound for Euclidean queries and
-falls back to an exact linear scan for a custom metric. The linear quadtree's
-cell index is sorted for deterministic serialization and code-range inspection;
-its queries still need to visit candidate cells because Morton cells are not
+`c` is the number of occupied cells, `b` a bucket's size, and `h <= maxDepth`.
+Nearest-neighbour and radius search use the cell-to-query distance as a lower
+bound for Euclidean queries and fall back to an exact linear scan for a custom
+metric. The box distance is computed in a scaled, allocation-free form, and the
+pruning slack is purely relative (about 2^-40 of the compared distances, plus a
+few subnormal ulps), so pruning works identically in universes from subnormal
+size to 1e308; reported results always use the exact closed predicate. The
+linear quadtree's queries visit every occupied cell because Morton cells are not
 range-separable by ordinary coordinate order.
 
 ## Invariants
@@ -96,16 +103,24 @@ range-separable by ordinary coordinate order.
 3. Internal region/PR/octree nodes hold no entries; child cells are exactly the
    `2^d` equal halves of their parent. The point quadtree splits at its pivot
    point and keeps coincident points in a duplicate bucket.
-4. The active entry count equals `size`. Deleted entries are removed from the
-   tree, not left as visible tombstones.
+4. The active entry count equals `size`, and the shared entry list is compacted
+   once tombstones reach the live count. Region/PR/octree leaves hold only live
+   entries and merge back after deletions. A deleted point-quadtree pivot is
+   replaced by a coincident duplicate or, at `maxDepth`, an overflow entry;
+   otherwise it stays as an unreported "ghost" pivot that only routes its live
+   children, is revived by an equal insert, and is dropped when its subtree
+   empties. Ghosts never exceed `max(32, size)`: past that the tree is rebuilt,
+   which is O(n·h) charged to at least `size` deletions.
 5. Linear quadtree cells are unique, non-empty, sorted by strictly increasing
    Morton code, and every entry re-encodes to its cell's code.
 6. Query results are ordered by `(distance, insertion sequence)` for nearest and
    radius queries and by insertion sequence for region queries.
 
 `validate()` checks the size counter, stored points, universe containment, cell
-bounds, depth limits, child counts, parent/child consistency, leaf occupancy, and
-the linear code index. It returns the first failure as a string and never mutates
+bounds, depth limits, child counts, parent/child consistency, leaf occupancy,
+ghost pivots (each must still have children and hold no entries, and their count
+must match), and the linear code index (a stale cached order is checked against
+a fresh sort rather than refreshed). It returns the first failure as a string and never mutates
 the structure.
 
 ## Serialization

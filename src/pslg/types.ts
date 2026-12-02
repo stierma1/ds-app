@@ -34,6 +34,8 @@ export interface TrapezoidalMapLocation {
  */
 export interface TrapezoidalMap {
   readonly segmentCount: number;
+  /** Total number of trapezoids (vertical intervals) in the map. */
+  readonly trapezoidCount: number;
   locate(point: Point): TrapezoidalMapLocation;
   validate(): true | string;
 }

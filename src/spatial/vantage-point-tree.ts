@@ -1,15 +1,23 @@
 import type { Bounds, Point } from "../core/index.ts";
 
 import { PointIndexBase } from "./base.ts";
-import { NearestCollector, sortCandidates } from "./geometry.ts";
+import {
+  NearestCollector,
+  pruneTolerance,
+  sortCandidates,
+  withinRadius,
+} from "./geometry.ts";
 import type { DistanceCandidate } from "./geometry.ts";
+import { ballDepthLimit, splitByDistance } from "./ball-split.ts";
 import { readSpatialEntries } from "./serialization.ts";
 import type { PointIndexOptions, SpatialEntry } from "./types.ts";
 
 /** One vantage-point node: the pivot, its split radius, and the inside/outside subtrees. */
 class VpNode<T> {
   readonly entry: SpatialEntry<T>;
-  readonly radius: number;
+  radius: number;
+  /** Entries whose distance from the vantage equals `radius` but cannot be separated. */
+  readonly bucket: SpatialEntry<T>[] = [];
   left: VpNode<T> | null = null;
   right: VpNode<T> | null = null;
 
@@ -19,39 +27,34 @@ class VpNode<T> {
   }
 }
 
-/** O(n log n) expected: recursively partitions by distance to the first entry. */
+/**
+ * O(n log n) expected: recursively partitions by distance to the first entry. Each level
+ * quickselects the lower-median distance (O(m) expected for m entries), and depth is capped by
+ * `ballDepthLimit`, so adversarial inputs also build in O(n log n) and recurse only O(log n) deep.
+ */
 function buildVp<T>(
-  entries: SpatialEntry<T>[],
+  entries: readonly SpatialEntry<T>[],
   distance: (a: Point, b: Point) => number,
+  depth: number,
+  limit: number,
 ): VpNode<T> | null {
   if (entries.length === 0) {
     return null;
   }
   const vantage = entries[0] as SpatialEntry<T>;
-  if (entries.length === 1) {
-    return new VpNode(vantage, 0);
-  }
-  const items = entries.slice(1).map((entry) => ({
-    entry,
-    distance: distance(vantage.point, entry.point),
-  }));
-  items.sort(
-    (a, b) => a.distance - b.distance || a.entry.seq - b.entry.seq,
+  const split = splitByDistance(
+    vantage.point,
+    entries.slice(1),
+    distance,
+    depth,
+    limit,
   );
-  const median = items.length >> 1;
-  const radius = (items[median] as { distance: number }).distance;
-  const inside: SpatialEntry<T>[] = [];
-  const outside: SpatialEntry<T>[] = [];
-  for (const item of items) {
-    if (item.distance <= radius) {
-      inside.push(item.entry);
-    } else {
-      outside.push(item.entry);
-    }
+  const node = new VpNode(vantage, split.radius);
+  for (const entry of split.bucket) {
+    node.bucket.push(entry);
   }
-  const node = new VpNode(vantage, radius);
-  node.left = buildVp(inside, distance);
-  node.right = buildVp(outside, distance);
+  node.left = buildVp(split.inside, distance, depth + 1, limit);
+  node.right = buildVp(split.outside, distance, depth + 1, limit);
   return node;
 }
 
@@ -190,9 +193,12 @@ export class VantagePointTree<T> extends PointIndexBase<T> {
   }
 
   private rebuildTree(): void {
+    const entries = this.activeEntries();
     this._root = buildVp(
-      this.activeEntries(),
+      entries,
       (a, b) => this.distance(a, b),
+      0,
+      ballDepthLimit(entries.length),
     );
     this._dirty = false;
   }
@@ -207,12 +213,31 @@ export class VantagePointTree<T> extends PointIndexBase<T> {
     }
     const distance = this.distance(point, node.entry.point);
     collector.add(node.entry.value, distance, node.entry.seq);
-    const threshold = collector.threshold;
-    if (distance - threshold <= node.radius) {
-      this.nearestNode(node.left, point, collector);
+    for (const entry of node.bucket) {
+      if (entry.active) {
+        collector.add(
+          entry.value,
+          this.distance(point, entry.point),
+          entry.seq,
+        );
+      }
     }
-    if (distance + threshold >= node.radius) {
+    // Visit the side that contains the query first: it usually tightens the threshold enough to
+    // prune the other side.
+    if (distance <= node.radius) {
+      this.nearestNode(node.left, point, collector);
+      const threshold = collector.threshold;
+      const slack = pruneTolerance(distance, node.radius, threshold);
+      if (distance + threshold >= node.radius - slack) {
+        this.nearestNode(node.right, point, collector);
+      }
+    } else {
       this.nearestNode(node.right, point, collector);
+      const threshold = collector.threshold;
+      const slack = pruneTolerance(distance, node.radius, threshold);
+      if (distance - threshold <= node.radius + slack) {
+        this.nearestNode(node.left, point, collector);
+      }
     }
   }
 
@@ -226,17 +251,31 @@ export class VantagePointTree<T> extends PointIndexBase<T> {
       return;
     }
     const distance = this.distance(point, node.entry.point);
-    if (distance <= radius) {
+    if (withinRadius(distance, radius)) {
       found.push({
         value: node.entry.value,
         distance,
         seq: node.entry.seq,
       });
     }
-    if (distance - radius <= node.radius) {
+    for (const entry of node.bucket) {
+      if (!entry.active) {
+        continue;
+      }
+      const bucketDistance = this.distance(point, entry.point);
+      if (withinRadius(bucketDistance, radius)) {
+        found.push({
+          value: entry.value,
+          distance: bucketDistance,
+          seq: entry.seq,
+        });
+      }
+    }
+    const slack = pruneTolerance(distance, node.radius, radius);
+    if (distance - radius <= node.radius + slack) {
       this.rangeNode(node.left, point, radius, found);
     }
-    if (distance + radius >= node.radius) {
+    if (distance + radius >= node.radius - slack) {
       this.rangeNode(node.right, point, radius, found);
     }
   }
@@ -249,6 +288,19 @@ export class VantagePointTree<T> extends PointIndexBase<T> {
       return "vantage-point tree contains an inactive entry";
     }
     let count = 1;
+    for (const entry of node.bucket) {
+      if (!entry.active) {
+        return "vantage-point bucket contains an inactive entry";
+      }
+      const distance = this.distance(node.entry.point, entry.point);
+      if (distance > node.radius + pruneTolerance(distance, node.radius)) {
+        return "vantage-point bucket entry lies outside its vantage radius";
+      }
+      count++;
+    }
+    if (node.bucket.length > 0 && (node.left !== null || node.right !== null)) {
+      return "vantage-point node has both a bucket and children";
+    }
     if (node.left !== null) {
       const violation = this.checkSide(
         node.left,
@@ -290,11 +342,13 @@ export class VantagePointTree<T> extends PointIndexBase<T> {
     radius: number,
     inside: boolean,
   ): true | string {
-    const distance = this.distance(vantage, node.entry.point);
-    if (inside ? distance > radius : distance <= radius) {
-      return inside
-        ? "vantage-point inside subtree crosses its radius"
-        : "vantage-point outside subtree crosses its radius";
+    for (const entry of [node.entry, ...node.bucket]) {
+      const distance = this.distance(vantage, entry.point);
+      if (inside ? distance > radius : distance <= radius) {
+        return inside
+          ? "vantage-point inside subtree crosses its radius"
+          : "vantage-point outside subtree crosses its radius";
+      }
     }
     if (node.left !== null) {
       const violation = this.checkSide(

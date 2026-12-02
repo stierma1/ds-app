@@ -8,6 +8,7 @@ import {
   readValue,
   serializeRecord,
 } from "../core/index.ts";
+import { NumericErrorBudget } from "./numeric.ts";
 import type {
   FenwickTree as FenwickTreeContract,
   FenwickTreeOptions,
@@ -47,6 +48,10 @@ export class FenwickTree<T>
   private readonly _identity: T;
   private _values: T[] = [];
   private _tree: T[] = [];
+  /** Number of stored values that are not finite non-negative numbers; drives `lowerBound`. */
+  private _invalidValues = 0;
+  /** Rounding budget for `validate`; exact while every value and delta is a safe integer. */
+  private readonly _budget = new NumericErrorBudget();
 
   /** O(1); an iterable first argument is treated as the initial values. */
   constructor(options?: FenwickTreeOptions<T> | Iterable<T>);
@@ -81,6 +86,14 @@ export class FenwickTree<T>
     }
     this._values = collected;
     this._size = collected.length;
+    this._budget.reset();
+    for (const value of collected) {
+      this._budget.record(value);
+    }
+    this._invalidValues = collected.filter(
+      (value) =>
+        typeof value !== "number" || !Number.isFinite(value) || value < 0,
+    ).length;
     this._tree = new Array<T>(collected.length + 1);
     this._tree[0] = this._identity;
     for (let index = 1; index <= collected.length; index++) {
@@ -103,7 +116,24 @@ export class FenwickTree<T>
     assertDefined(delta, "delta");
     assertInteger(index);
     assertInRange(index, 0, this._values.length - 1);
-    this._values[index] = this._add(this._values[index] as T, delta);
+    const previous = this._values[index];
+    this._values[index] = this._add(previous as T, delta);
+    this._budget.record(delta);
+    this._budget.countOperation();
+    const current = this._values[index];
+    const wasValid =
+      typeof previous === "number" &&
+      Number.isFinite(previous) &&
+      previous >= 0;
+    const isValid =
+      typeof current === "number" &&
+      Number.isFinite(current) &&
+      current >= 0;
+    if (wasValid && !isValid) {
+      this._invalidValues++;
+    } else if (!wasValid && isValid) {
+      this._invalidValues--;
+    }
     for (
       let position = index + 1;
       position <= this._values.length;
@@ -146,12 +176,10 @@ export class FenwickTree<T>
     if (typeof target !== "number" || !Number.isFinite(target)) {
       throw new TypeError("lowerBound requires a finite numeric target");
     }
-    for (const value of this._values) {
-      if (typeof value !== "number" || value < 0) {
-        throw new TypeError(
-          "lowerBound requires non-negative numeric values",
-        );
-      }
+    if (this._invalidValues > 0) {
+      throw new TypeError(
+        "lowerBound requires non-negative numeric values",
+      );
     }
     let index = 0;
     let total = 0;
@@ -178,6 +206,8 @@ export class FenwickTree<T>
     this._values = [];
     this._tree = [];
     this._size = 0;
+    this._invalidValues = 0;
+    this._budget.reset();
     this.touch();
   }
 
@@ -205,6 +235,7 @@ export class FenwickTree<T>
     if (this._tree.length !== this._values.length + 1) {
       return "tree array has the wrong size";
     }
+    const depth = Math.ceil(Math.log2(this._values.length + 1)) + 1;
     const expected = new Array<T>(this._values.length + 1);
     expected[0] = this._identity;
     for (let index = 1; index <= this._values.length; index++) {
@@ -220,7 +251,7 @@ export class FenwickTree<T>
       }
     }
     for (let index = 0; index < this._tree.length; index++) {
-      if (!Object.is(this._tree[index], expected[index])) {
+      if (!this._budget.equal(expected[index], this._tree[index], depth)) {
         return "a stored partial aggregate is stale";
       }
     }

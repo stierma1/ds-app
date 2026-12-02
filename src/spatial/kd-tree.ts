@@ -5,6 +5,8 @@ import {
   pointInBounds,
   quickselect,
   NearestCollector,
+  pruneTolerance,
+  withinRadius,
 } from "./geometry.ts";
 import type { DistanceCandidate } from "./geometry.ts";
 import { readSpatialEntries } from "./serialization.ts";
@@ -15,6 +17,7 @@ class KdNode<T> {
   entry: SpatialEntry<T>;
   left: KdNode<T> | null = null;
   right: KdNode<T> | null = null;
+  size = 1;
 
   constructor(entry: SpatialEntry<T>) {
     this.entry = entry;
@@ -51,43 +54,98 @@ function buildKd<T>(
     depth + 1,
     dimensions,
   );
+  node.size = 1 + (node.left?.size ?? 0) + (node.right?.size ?? 0);
   return node;
 }
 
-/** O(h): BST insertion under the coordinate of `depth % dimensions`. */
+/** O(n): collects every entry in a subtree for a scapegoat rebuild. */
+function collectKd<T>(node: KdNode<T>, out: SpatialEntry<T>[]): void {
+  out.push(node.entry);
+  if (node.left !== null) {
+    collectKd(node.left, out);
+  }
+  if (node.right !== null) {
+    collectKd(node.right, out);
+  }
+}
+
+/** Balance threshold: a child larger than this fraction of its parent triggers a subtree rebuild. */
+const BALANCE_ALPHA = 0.75;
+
+/**
+ * O(log n) amortized: BST insertion under the coordinate of `depth % dimensions`, followed by a
+ * scapegoat rebuild of the highest unbalanced subtree on the insertion path. This keeps the height
+ * logarithmic for sorted, duplicate, or otherwise adversarial incremental loads.
+ */
 function insertKd<T>(
   root: KdNode<T> | null,
   entry: SpatialEntry<T>,
-  depth: number,
   dimensions: number,
 ): KdNode<T> {
   if (root === null) {
     return new KdNode(entry);
   }
-  const axis = depth % dimensions;
-  if (compareAxis(entry, root.entry, axis) < 0) {
-    root.left = insertKd(root.left, entry, depth + 1, dimensions);
-  } else {
-    root.right = insertKd(root.right, entry, depth + 1, dimensions);
+  const path: KdNode<T>[] = [];
+  let node = root;
+  while (true) {
+    path.push(node);
+    const axis = (path.length - 1) % dimensions;
+    if (compareAxis(entry, node.entry, axis) < 0) {
+      if (node.left === null) {
+        node.left = new KdNode(entry);
+        break;
+      }
+      node = node.left;
+    } else {
+      if (node.right === null) {
+        node.right = new KdNode(entry);
+        break;
+      }
+      node = node.right;
+    }
+  }
+
+  for (const ancestor of path) {
+    ancestor.size++;
+  }
+  for (let index = 0; index < path.length; index++) {
+    const candidate = path[index] as KdNode<T>;
+    const left = candidate.left?.size ?? 0;
+    const right = candidate.right?.size ?? 0;
+    if (Math.max(left, right) > BALANCE_ALPHA * candidate.size) {
+      const entries: SpatialEntry<T>[] = [];
+      collectKd(candidate, entries);
+      const rebuilt = buildKd(entries, index, dimensions) as KdNode<T>;
+      if (index === 0) {
+        return rebuilt;
+      }
+      const parent = path[index - 1] as KdNode<T>;
+      if (parent.left === candidate) {
+        parent.left = rebuilt;
+      } else {
+        parent.right = rebuilt;
+      }
+      return root;
+    }
   }
   return root;
 }
 
 /**
  * Dynamic kd-tree over points in `d` dimensions. Every node splits on one coordinate at
- * `depth % d`; the tree is built by median selection, and incremental insertions trigger a
- * balanced rebuild as the tree doubles. Deleted rows are tombstoned and the tree is rebuilt once
- * tombstones dominate, so queries never observe stale results.
+ * `depth % d`; the tree is built by median selection, and an incremental insertion rebuilds the
+ * highest subtree on its path whose larger child holds more than 3/4 of it (scapegoat style), so the
+ * height stays logarithmic for any insertion order. Deleted rows are tombstoned and the tree is
+ * rebuilt once tombstones dominate, so queries never observe stale results.
  *
  * Orthogonal range queries follow the split planes and report every point inside the closed box.
- * Nearest-neighbour and radius queries use squared Euclidean lower bounds when the default metric
- * is active; with a custom metric they fall back to an exact linear scan so pruning can never
+ * Nearest-neighbour and radius queries prune with the split-plane distance `|q[axis] - split|`
+ * (a Euclidean lower bound) when the default metric is active; with a custom metric they fall back to an exact linear scan so pruning can never
  * discard a valid result.
  */
 export class KdTree<T> extends PointIndexBase<T> {
   private _root: KdNode<T> | null = null;
   private _tombstones = 0;
-  private _nextRebuild = 64;
 
   /** O(1); requires `dimensions` and accepts an optional metric and leaf size. */
   constructor(options: PointIndexOptions) {
@@ -125,12 +183,9 @@ export class KdTree<T> extends PointIndexBase<T> {
     return "KdTree";
   }
 
-  /** O(h) plus periodic O(n log n) rebuilds. */
+  /** O(log n) amortized: inserts while keeping the tree height logarithmic. */
   protected override onInsert(entry: SpatialEntry<T>): void {
-    this._root = insertKd(this._root, entry, 0, this.dimensions);
-    if (this._size >= this._nextRebuild) {
-      this.rebuildTree();
-    }
+    this._root = insertKd(this._root, entry, this.dimensions);
   }
 
   /** O(1), with a rebuild once tombstones dominate. */
@@ -140,7 +195,6 @@ export class KdTree<T> extends PointIndexBase<T> {
       this.entries = [];
       this._nextSeq = 0;
       this._tombstones = 0;
-      this._nextRebuild = 64;
       this._root = null;
       return;
     }
@@ -152,7 +206,6 @@ export class KdTree<T> extends PointIndexBase<T> {
   protected override onClear(): void {
     this._root = null;
     this._tombstones = 0;
-    this._nextRebuild = 64;
   }
 
   protected override searchBounds(bounds: Bounds): T[] {
@@ -211,7 +264,6 @@ export class KdTree<T> extends PointIndexBase<T> {
       this.dimensions,
     );
     this._tombstones = 0;
-    this._nextRebuild = Math.max(64, Math.ceil((this._size || 1) * 1.5));
   }
 
   private searchNode(
@@ -262,7 +314,8 @@ export class KdTree<T> extends PointIndexBase<T> {
     const threshold = collector.threshold;
     if (
       !Number.isFinite(threshold) ||
-      difference * difference <= threshold * threshold
+      Math.abs(difference) <=
+        threshold + pruneTolerance(difference, threshold)
     ) {
       this.nearestNode(far, point, depth + 1, collector);
     }
@@ -281,7 +334,7 @@ export class KdTree<T> extends PointIndexBase<T> {
     const entry = node.entry;
     if (entry.active) {
       const distance = this.distance(point, entry.point);
-      if (distance <= radius) {
+      if (withinRadius(distance, radius)) {
         found.push({ value: entry.value, distance, seq: entry.seq });
       }
     }
@@ -319,7 +372,7 @@ export class KdTree<T> extends PointIndexBase<T> {
         continue;
       }
       const distance = this.distance(point, entry.point);
-      if (distance <= radius) {
+      if (withinRadius(distance, radius)) {
         candidates.push({ value: entry.value, distance, seq: entry.seq });
       }
     }

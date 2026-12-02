@@ -403,7 +403,7 @@ with Phase 7.
 | 15 | `spatial` | kd-tree, range trees, vantage-point and metric trees, ball trees, cover trees, nearest-neighbor and k-NN search, spatial hashing. |
 | 16 | `pslg` | Planar straight-line graphs: DCEL/half-edge representation, segment intersection, ear-clipping triangulation with hole bridges, trapezoidal-map point location, overlay. |
 | 17 | `interval-trees` | Interval tree, segment tree, range tree, priority search tree; stabbing, window, and 3-sided queries; lazy propagation for segment trees; Fenwick tree, sparse table, and range-minimum query. |
-| 18 | `quadtrees` | Region, point, PR, and linear quadtrees; octrees; neighbor finding; spatial decomposition and compression. |
+| 18 | `quadtrees` | Region, point, PR, and linear quadtrees; octrees; spatial decomposition and compression. |
 | 19 | `bsp` | BSP tree construction with splitter selection, front-to-back traversal, CSG operations, visibility ordering, polygon classification. |
 | 20 | `r-trees` | R-tree, R+-tree, R*-tree, Hilbert R-tree, STR bulk loading, insertion/split strategies, range and nearest-neighbor queries, bounding-volume hierarchy (SAH and LBVH builds, refit, ray cast, pairwise overlap). |
 | 21 | `approximate` | Approximate range searching, BBD-tree, annulus queries, epsilon-kernel/core-set constructions, approximation guarantees and error bounds. |
@@ -417,7 +417,7 @@ points, collinear segments, empty input) is covered.
 deferred.
 `spatial` provides `KdTree` (median-split dynamic kd-tree), `RangeTreeD`
 (d-dimensional range tree), `VantagePointTree`, `MetricTree` (a
-Burkhard-Keller metric tree, also exported as `BKTree`), `BallTree` (bucket
+balanced metric tree; the legacy `BKTree` alias is retained), `BallTree` (bucket
 leaves and metric ball pruning), `CoverTree` (leveled covers with duplicate
 buckets), and `SpatialHash` (fixed cell hashing with exact fallbacks). All seven
 implement the shared `PointIndex<T>` contract with insertion-order iteration,
@@ -503,7 +503,7 @@ Each application has a write-up in [`docs/applications/`](./docs/applications/RE
 | A7 | `applications/gis` | Spatial indexing for maps: R-tree/quadtree indexes, TIN and DEM helpers, map overlay, nearest-feature queries, geohash and Hilbert tiling over Parts 18 and 20. Projections are out of scope. |
 | A8 | `applications/collision` | Broad phase with BVH, sweep-and-prune, uniform grids, octrees; narrow-phase primitive tests; continuous collision support. |
 | A9 | `applications/computational-geometry` | Convex hull, Delaunay triangulation and Voronoi diagrams, closest pair, rotating calipers, polygon booleans, point location and proximity queries. PSLG machinery (segment intersection, triangulation, overlay) stays in Part 16. |
-| A10 | `applications/text-retrieval` | Inverted index with Elias-Fano posting lists (Part 26), positional phrase queries, BM25 scoring with top-k heaps (Part 6), autocomplete over tries (Part 22), spelling correction with a BK-tree (Part 15), near-duplicate detection with shingling and minhash (Part 8). |
+| A10 | `applications/text-retrieval` | Inverted index with Elias-Fano posting lists (Part 26), positional phrase queries, BM25 scoring with top-k heaps (Part 6), autocomplete over tries (Part 22), spelling correction with a metric tree (Part 15), near-duplicate detection with shingling and minhash (Part 8). |
 | A11 | `applications/image` | Region-quadtree images (Part 18), run-length encoding, connected-component labeling with union-find (Part 24), distance transforms, flood fill, Morton-order tiling, bitset morphology. |
 | A12 | `applications/data-mining` | FP-growth over an FP-tree, Apriori with a hash tree, k-means and DBSCAN accelerated by Parts 15 and 20, hierarchical clustering with a priority queue, locality-sensitive hashing. |
 | A13 | `applications/compression` | Burrows-Wheeler (Part 23), move-to-front (Part 1), run-length, Huffman and adaptive Huffman (Part 13) as a bzip2-style pipeline; LZ77 over a suffix structure, LZ78/LZW over a trie (Part 22). |

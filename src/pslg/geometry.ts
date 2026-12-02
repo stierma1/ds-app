@@ -1,7 +1,7 @@
 /** A finite planar point. */
 export type XY = readonly [number, number];
 
-/** Absolute tolerance used by the orientation and intersection predicates. */
+/** Base tolerance for dimensionless parameter comparisons; coordinate predicates scale it. */
 export const EPSILON = 1e-9;
 
 /** O(1): validates a `[x, y]` pair and returns a fresh tuple. */
@@ -20,11 +20,37 @@ export function readPoint(point: unknown, name = "point"): XY {
   return [x, y];
 }
 
-/** O(1): true when both coordinates are within `tolerance`. */
+/**
+ * O(1): coordinate magnitude used to scale tolerances. It is never clamped to 1, so geometries
+ * smaller than the former absolute epsilon keep a proportionally small tolerance.
+ */
+function magnitudeOf(...points: XY[]): number {
+  let magnitude = 0;
+  for (const point of points) {
+    magnitude = Math.max(magnitude, Math.abs(point[0]), Math.abs(point[1]));
+  }
+  return magnitude;
+}
+
+/** O(1): machine-scaled coordinate tolerance that also honors an absolute caller tolerance. */
+export function coordinateTolerance(
+  a: XY,
+  b?: XY,
+  tolerance = 0,
+): number {
+  const magnitude = b === undefined ? magnitudeOf(a) : magnitudeOf(a, b);
+  return Math.max(
+    Number.EPSILON * magnitude * 64,
+    tolerance * Math.min(1, magnitude),
+  );
+}
+
+/** O(1): true when both coordinates are within the effective tolerance. */
 export function samePoint(a: XY, b: XY, tolerance = 0): boolean {
+  const effective = coordinateTolerance(a, b, tolerance);
   return (
-    Math.abs(a[0] - b[0]) <= tolerance &&
-    Math.abs(a[1] - b[1]) <= tolerance
+    Math.abs(a[0] - b[0]) <= effective &&
+    Math.abs(a[1] - b[1]) <= effective
   );
 }
 
@@ -33,7 +59,7 @@ export function cross(a: XY, b: XY, c: XY): number {
   return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 }
 
-/** O(1): twice the signed area of a ring; positive when counterclockwise. */
+/** O(n): the signed area of a ring (half the shoelace sum); positive when counterclockwise. */
 export function signedArea(ring: readonly XY[]): number {
   const origin = ring[0];
   if (origin === undefined) {
@@ -68,7 +94,6 @@ export function pointOnSegment(
   const dy = b[1] - a[1];
   const length = Math.hypot(dx, dy);
   const magnitude = Math.max(
-    1,
     Math.abs(a[0]),
     Math.abs(a[1]),
     Math.abs(b[0]),
@@ -76,15 +101,18 @@ export function pointOnSegment(
     Math.abs(p[0]),
     Math.abs(p[1]),
   );
-  const floatingError = Number.EPSILON * magnitude * length;
-  const lineTolerance = Math.max(
-    tolerance * length * length,
-    floatingError,
+  const effective = Math.max(
+    Number.EPSILON * magnitude * 64,
+    tolerance * Math.min(1, magnitude),
   );
+  // The cross product has area units, so the distance tolerance is multiplied by the edge
+  // length once (not squared); otherwise long edges acquire a huge false "on-segment" band.
+  const floatingError = Number.EPSILON * magnitude * length;
+  const lineTolerance = Math.max(effective * length, floatingError);
   if (Math.abs(cross(a, b, p)) > lineTolerance) {
     return false;
   }
-  const slack = Math.max(tolerance * length, Number.EPSILON * magnitude);
+  const slack = Math.max(effective, Number.EPSILON * magnitude);
   return (
     p[0] >= Math.min(a[0], b[0]) - slack &&
     p[0] <= Math.max(a[0], b[0]) + slack &&
@@ -147,8 +175,10 @@ export function segmentIntersection(
   const qpx = c[0] - a[0];
   const qpy = c[1] - a[1];
 
-  if (rr <= EPSILON * EPSILON) {
-    if (ss <= EPSILON * EPSILON) {
+  const toleranceR = coordinateTolerance(a, b);
+  const toleranceS = coordinateTolerance(c, d);
+  if (rr <= toleranceR * toleranceR) {
+    if (ss <= toleranceS * toleranceS) {
       return samePoint(a, c, EPSILON)
         ? { kind: "point", t: 0, u: 0, point: a }
         : { kind: "none" };
@@ -190,11 +220,21 @@ export function segmentIntersection(
     };
   }
 
-  const lineScale = Math.max(
-    Math.hypot(qpx, qpy) * lengthR,
-    Number.MIN_VALUE,
+  // Collinearity is a distance test, not an absolute-area test: the cross product with the line
+  // must stay below a per-length tolerance. A fixed EPSILON * lengthR * lengthS made long,
+  // nearly-parallel segments look collinear and reported a false overlap.
+  const distanceTolerance = Math.max(
+    coordinateTolerance(a, b),
+    coordinateTolerance(c, d),
+    coordinateTolerance(a, c),
+    coordinateTolerance(a, d),
+    coordinateTolerance(c, b),
   );
-  if (Math.abs(qpx * ry - qpy * rx) > EPSILON * lineScale) {
+  const areaTolerance = distanceTolerance * lengthR;
+  if (
+    Math.abs(cross(a, b, c)) > areaTolerance ||
+    Math.abs(cross(a, b, d)) > areaTolerance
+  ) {
     return { kind: "none" };
   }
 
@@ -214,7 +254,7 @@ export function segmentIntersection(
     const t = Math.min(1, Math.max(0, start));
     const point: XY = [a[0] + t * rx, a[1] + t * ry];
     const u =
-      ss <= EPSILON * EPSILON
+      ss <= toleranceS * toleranceS
         ? 0
         : ((point[0] - c[0]) * sx + (point[1] - c[1]) * sy) / ss;
     return {
@@ -228,11 +268,11 @@ export function segmentIntersection(
   const p0: XY = [a[0] + start * rx, a[1] + start * ry];
   const p1: XY = [a[0] + end * rx, a[1] + end * ry];
   const u0 =
-    ss <= EPSILON * EPSILON
+    ss <= toleranceS * toleranceS
       ? 0
       : ((p0[0] - c[0]) * sx + (p0[1] - c[1]) * sy) / ss;
   const u1 =
-    ss <= EPSILON * EPSILON
+    ss <= toleranceS * toleranceS
       ? 0
       : ((p1[0] - c[0]) * sx + (p1[1] - c[1]) * sy) / ss;
   return {
@@ -274,7 +314,13 @@ export function positiveOverlap(
 
 /** O(1): true when `p` lies inside or on the triangle `a`, `b`, `c` (counterclockwise). */
 export function pointInTriangle(p: XY, a: XY, b: XY, c: XY): boolean {
-  const slack = EPSILON;
+  const scale = Math.max(
+    Math.hypot(b[0] - a[0], b[1] - a[1]),
+    Math.hypot(c[0] - b[0], c[1] - b[1]),
+    Math.hypot(a[0] - c[0], a[1] - c[1]),
+    Number.MIN_VALUE,
+  );
+  const slack = coordinateTolerance(a, b) * scale;
   return (
     cross(a, b, p) >= -slack &&
     cross(b, c, p) >= -slack &&

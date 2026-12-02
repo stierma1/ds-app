@@ -5,7 +5,11 @@ import {
   readValue,
 } from "../core/index.ts";
 import type { Bounds, Point } from "../core/index.ts";
-import { validateBounds, validatePoint } from "../spatial/geometry.ts";
+import {
+  pointInBounds,
+  validateBounds,
+  validatePoint,
+} from "../spatial/geometry.ts";
 
 import type { QuadtreeOptions } from "./types.ts";
 
@@ -32,9 +36,24 @@ export function readQuadtreePayload<T>(
   if (dimensions !== 2 && dimensions !== 3) {
     throw new TypeError("dimensions must be 2 or 3");
   }
-  const bounds = validateBounds(record["bounds"], dimensions);
+  let bounds: Bounds;
+  try {
+    bounds = validateBounds(record["bounds"], dimensions);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw error;
+    }
+    const detail = error instanceof Error ? `: ${error.message}` : "";
+    throw new TypeError(`serialized bounds are invalid${detail}`);
+  }
   const maxDepth = readInteger(record, "maxDepth");
+  if (maxDepth < 0 || maxDepth > 30) {
+    throw new TypeError("maxDepth must be between 0 and 30");
+  }
   const leafCapacity = readInteger(record, "leafCapacity");
+  if (leafCapacity < 1) {
+    throw new TypeError("leafCapacity must be at least 1");
+  }
   const raw = readArray(record, "entries");
   const entries: Array<[Point, T]> = [];
   for (let index = 0; index < raw.length; index++) {
@@ -42,11 +61,27 @@ export function readQuadtreePayload<T>(
     if (!Array.isArray(pair) || pair.length !== 2) {
       throw new TypeError(`entries[${index}] must be a [point, value] pair`);
     }
-    const point = validatePoint(
-      pair[0],
-      dimensions,
-      `entries[${index}][0]`,
-    );
+    let point: Point;
+    try {
+      point = validatePoint(
+        pair[0],
+        dimensions,
+        `entries[${index}][0]`,
+      );
+    } catch (error) {
+      if (error instanceof TypeError) {
+        throw error;
+      }
+      const detail = error instanceof Error ? `: ${error.message}` : "";
+      throw new TypeError(
+        `entries[${index}][0] is not a valid point${detail}`,
+      );
+    }
+    if (!pointInBounds(point, bounds)) {
+      throw new TypeError(
+        `entries[${index}][0] must lie inside the serialized universe`,
+      );
+    }
     const value = readValue<T>(pair[1], `entries[${index}][1]`);
     entries.push([point, value]);
   }

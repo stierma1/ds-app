@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 
 import {
   BallTree,
@@ -702,4 +703,378 @@ test("validate detects deliberate structural corruption without mutating", () =>
   const before = clean.toArray();
   assert.equal(clean.validate(), true);
   assert.deepEqual(clean.toArray(), before);
+});
+
+/* ---- Phase 6 mid-point audit (2026-12-01): failing tests that pin confirmed bugs ---- */
+
+test("BUG: BallTree and CoverTree box search misses a point on the ball boundary (integer coords)", () => {
+  // sqrt(18) ** 2 === 17.999999999999996 < 18, so the ball-box prune drops [5, 5].
+  const ball = new BallTree<string>({ dimensions: 2, leafSize: 2 });
+  ball.build([[[2, 2], "a"], [[5, 5], "b"]]);
+  assert.deepEqual(ball.search({ min: [5, 5], max: [5, 5] }), ["b"]);
+
+  const cover = new CoverTree<string>({ dimensions: 2 });
+  cover.insert([2, 2], "a");
+  cover.insert([5, 5], "b");
+  assert.deepEqual(cover.search({ min: [5, 5], max: [5, 5] }), ["b"]);
+});
+
+test("BUG: metric range() drops points at exactly the query radius", () => {
+  const cases: Array<[string, () => { insert(p: Point, v: string): void; range(p: Point, r: number): unknown[] }, number[], number]> = [
+    ["BallTree", () => new BallTree<string>({ dimensions: 1 }), [0.5, 0.2], 0.1],
+    ["CoverTree", () => new CoverTree<string>({ dimensions: 1 }), [0.1, 0.3], 0.4],
+    ["VantagePointTree", () => new VantagePointTree<string>({ dimensions: 1 }), [0.5, 0.3], 0.1],
+    ["MetricTree", () => new MetricTree<string>({ dimensions: 1 }), [0.4, 0.3], 0.1],
+    ["SpatialHash", () => new SpatialHash<string>({ dimensions: 1 }), [0.01], 0.04],
+  ];
+  for (const [name, create, xs, q] of cases) {
+    const index = create();
+    xs.forEach((x, i) => index.insert([x], `p${i}`));
+    for (const x of xs) {
+      const radius = euclideanDistance([q], [x]);
+      const expected = xs.filter((y) => euclideanDistance([q], [y]) <= radius).length;
+      assert.equal(index.range([q], radius).length, expected, `${name}: range([${q}], ${radius})`);
+    }
+  }
+});
+
+test("BUG: nearest() breaks exact distance ties out of insertion order", () => {
+  // p1 (0.2) and p3 (0) are both at distance 0.1 from 0.1; p1 was inserted first.
+  const ball = new BallTree<string>({ dimensions: 1 });
+  ball.build([[[0.4], "p0"], [[0.2], "p1"], [[0.4], "p2"], [[0], "p3"], [[0.1], "p4"]]);
+  assert.deepEqual(ball.nearest([0.1], 2).map((r) => r.value), ["p4", "p1"]);
+
+  // p0, p2, p3, p4 are all at distance 0.1 from 0.1; insertion order puts p0, p2 first.
+  const cover = new CoverTree<string>({ dimensions: 1 });
+  cover.build([[[0], "p0"], [[0.5], "p1"], [[0.2], "p2"], [[0.2], "p3"], [[0], "p4"]]);
+  assert.deepEqual(cover.nearest([0.1], 2).map((r) => r.value), ["p0", "p2"]);
+});
+
+test("BUG: SpatialHash search/range never terminate when cell indices exceed 2^53", () => {
+  // indices[d] + 1 === indices[d] for 1e17, so the cell odometer never advances. Run in a
+  // child process so the hang cannot wedge the test runner.
+  const script = `
+    const { SpatialHash } = await import(${JSON.stringify(new URL("../../src/index.ts", import.meta.url).href)});
+    const hash = new SpatialHash({ dimensions: 1 });
+    hash.insert([0], "a");
+    const box = hash.search({ min: [1e17], max: [1e17] });
+    const near = hash.range([1e17], 0);
+    console.log(JSON.stringify([box, near]));
+  `;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    timeout: 5000,
+    encoding: "utf8",
+  });
+  assert.equal(result.signal, null, "query hung and was killed");
+  assert.equal(result.stdout.trim(), "[[],[]]");
+});
+
+test("BUG: VantagePointTree and MetricTree overflow the stack on duplicate points", () => {
+  const entries = Array.from({ length: 6000 }, (_, i) => [[1, 1], i] as const);
+  for (const index of [
+    new VantagePointTree<number>({ dimensions: 2 }),
+    new MetricTree<number>({ dimensions: 2 }),
+  ]) {
+    index.build(entries);
+    assert.equal(index.nearest([1, 1], 1).length, 1);
+    assert.equal(index.range([1, 1], 0).length, 6000);
+    assert.equal(index.validate(), true);
+  }
+});
+
+test("BUG: BallTree incremental insertion of duplicate or collinear points overflows the stack", () => {
+  for (const pointFor of [(_: number) => [1, 1], (i: number) => [i, 0]]) {
+    const ball = new BallTree<number>({ dimensions: 2 });
+    for (let i = 0; i < 6000; i++) {
+      ball.insert(pointFor(i), i);
+    }
+    assert.equal(ball.nearest([0, 0], 1).length, 1);
+    assert.equal(ball.validate(), true);
+  }
+});
+
+test("BUG: KdTree overflows the stack after sorted incremental inserts", () => {
+  const kd = new KdTree<number>({ dimensions: 1 });
+  for (let i = 0; i < 30000; i++) {
+    kd.insert([i], i);
+  }
+  assert.deepEqual(kd.nearest([30000], 1), [{ value: 29999, distance: 1 }]);
+});
+
+test("BUG: Euclidean distance overflows to Infinity for finite points and validate() rejects a valid tree", () => {
+  for (const index of [
+    new BallTree<string>({ dimensions: 1 }),
+    new CoverTree<string>({ dimensions: 1 }),
+  ]) {
+    index.insert([1e200], "a");
+    index.insert([-1e200], "b");
+    assert.equal(index.validate(), true);
+    assert.deepEqual(index.nearest([-1e200], 2), [
+      { value: "b", distance: 0 },
+      { value: "a", distance: 2e200 },
+    ]);
+  }
+});
+
+test("BUG: tombstoned spatial entries are never compacted, so space and delete cost grow with history", () => {
+  // size stays at 1 throughout; storage must be O(size), not O(operations).
+  for (const index of [
+    new KdTree<number>({ dimensions: 2 }),
+    new BallTree<number>({ dimensions: 2 }),
+    new CoverTree<number>({ dimensions: 2 }),
+    new SpatialHash<number>({ dimensions: 2 }),
+  ]) {
+    index.insert([0, 0], -1);
+    for (let i = 0; i < 2000; i++) {
+      index.insert([i, i], i);
+      assert.equal(index.delete([i, i]), true);
+    }
+    assert.equal(index.size, 1);
+    const stored = (index as unknown as { entries: unknown[] }).entries.length;
+    assert.ok(stored <= 200, `${index.constructor.name} retains ${stored} entries for size 1`);
+  }
+});
+
+test("BUG: SpatialHash enumerates up to 200k empty cells for a 5-point index (worse than the O(n) scan)", () => {
+  const hash = new SpatialHash<number>({ dimensions: 2 });
+  for (let i = 0; i < 5; i++) hash.insert([i, i], i);
+  const cells = (hash as unknown as { _cells: Map<string, unknown> })._cells;
+  let probes = 0;
+  const get = cells.get.bind(cells);
+  cells.get = (key: string) => { probes++; return get(key); };
+  assert.deepEqual(hash.search({ min: [0, 0], max: [440, 440] }), [0, 1, 2, 3, 4]);
+  assert.ok(probes <= 1000, `probed ${probes} cells for n = 5`);
+});
+
+test("BUG: MetricTree radius queries are linear on continuous (default Euclidean) data", () => {
+  let calls = 0;
+  const metric = (a: Point, b: Point): number => { calls++; return euclideanDistance(a, b); };
+  function auditSeeded(seed: number): () => number {
+    let state = seed >>> 0;
+    return () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 0x100000000; };
+  }
+  const costs: number[] = [];
+  for (const n of [2000, 16000]) {
+    const random = auditSeeded(5);
+    const tree = new MetricTree<number>({ dimensions: 2, metric });
+    tree.build(Array.from({ length: n }, (_, i) => [[random() * 1000, random() * 1000], i] as const));
+    tree.nearest([0, 0], 1); // force the lazy rebuild
+    calls = 0;
+    for (let q = 0; q < 200; q++) tree.range([random() * 1000, random() * 1000], 5);
+    costs.push(calls / 200);
+  }
+  // 8x more points: an O(log n + k) radius query (k ~ 1) should cost well under 4x more.
+  assert.ok((costs[1] as number) / (costs[0] as number) < 4, `distance calls ${costs.join(" -> ")}`);
+});
+
+/* ---- Phase 6 re-audit (2026-12-01): failing tests for regressions introduced by the first fix round ---- */
+
+const auditRangeFactories: Array<() => PointIndex<string>> = [
+  () => new KdTree<string>({ dimensions: 1 }),
+  () => new RangeTreeD<string>({ dimensions: 1 }),
+  () => new VantagePointTree<string>({ dimensions: 1 }),
+  () => new MetricTree<string>({ dimensions: 1 }),
+  () => new BallTree<string>({ dimensions: 1 }),
+  () => new CoverTree<string>({ dimensions: 1 }),
+  () => new SpatialHash<string>({ dimensions: 1 }),
+];
+
+test("BUG: range() reports points strictly outside the closed radius", () => {
+  // 1-D distances are exact here: |1e10 + 5 - 0| = 10000000005 > 1e10 and 1.0000000005 > 1.
+  for (const create of auditRangeFactories) {
+    const index = create();
+    index.insert([1e10 + 5], "far");
+    index.insert([1.0000000005], "near");
+    assert.deepEqual(index.range([0], 1e10), [{ value: "near", distance: 1.0000000005 }], index.constructor.name);
+    assert.deepEqual(index.range([0], 1), [], index.constructor.name);
+  }
+});
+
+test("BUG: euclideanDistance is not invariant under coordinate permutation, so equal-distance ties ignore insertion order", () => {
+  assert.equal(euclideanDistance([0, 0, 0], [1, 5, 2]), euclideanDistance([0, 0, 0], [1, 2, 5]));
+  const kd = new KdTree<string>({ dimensions: 3 });
+  kd.insert([1, 5, 2], "first");
+  kd.insert([1, 2, 5], "second");
+  assert.deepEqual(kd.nearest([0, 0, 0], 2).map((result) => result.value), ["first", "second"]);
+});
+
+/* ---- Phase 6 re-audit round 3 (2026-12-01): failing tests for bugs found after the second fix round ---- */
+
+test("BUG: euclideanDistance underflows to 0 for distinct finite points, so an exact match loses its rank", () => {
+  // 1e-200 ** 2 underflows to 0; the 1-D branch already returns the correct 1e-200.
+  assert.equal(euclideanDistance([0, 0], [1e-200, 0]), 1e-200);
+  const factories: Array<() => PointIndex<string>> = [
+    () => new KdTree<string>({ dimensions: 2 }),
+    () => new RangeTreeD<string>({ dimensions: 2 }),
+    () => new VantagePointTree<string>({ dimensions: 2 }),
+    () => new MetricTree<string>({ dimensions: 2 }),
+    () => new BallTree<string>({ dimensions: 2 }),
+    () => new CoverTree<string>({ dimensions: 2 }),
+    () => new SpatialHash<string>({ dimensions: 2 }),
+  ];
+  for (const create of factories) {
+    const index = create();
+    index.insert([0, 0], "origin");
+    index.insert([1e-200, 0], "target");
+    assert.deepEqual(index.nearest([1e-200, 0], 1), [{ value: "target", distance: 0 }], index.constructor.name);
+    assert.deepEqual(index.range([0, 0], 0).map((result) => result.value), ["origin"], index.constructor.name);
+  }
+});
+
+test("BUG: spatial delete compacts the whole entry list every 32 deletions, so delete is O(n) amortized", () => {
+  // Contract: SpatialHash delete O(1) average, KdTree O(log n) average. White-box: count how often the
+  // private entry array is replaced by a full-list compaction; compacting only once tombstones reach the
+  // live size would not compact at all here.
+  for (const index of [
+    new SpatialHash<number>({ dimensions: 2 }),
+    new KdTree<number>({ dimensions: 2 }),
+  ]) {
+    index.build(Array.from({ length: 10_000 }, (_, i) => [[i, i], i] as const));
+    const view = index as unknown as { entries: unknown[] };
+    let compactions = 0;
+    let current = view.entries;
+    for (let i = 0; i < 320; i++) {
+      assert.equal(index.delete([i, i]), true);
+      if (view.entries !== current) { compactions++; current = view.entries; }
+    }
+    assert.ok(compactions <= 1, `${index.constructor.name}: ${compactions} full-list compactions for 320 deletes at n = 10000`);
+  }
+});
+
+/* ---- Phase 6 re-audit round 4 (2026-12-02): failing tests for bugs found after the third fix round ---- */
+
+test("BUG: euclideanDistance loses precision when squared terms are subnormal, so nearest picks the farther point", () => {
+  // True distances: |A| = 3e-162 * sqrt(2) = 4.2426e-162 < |B| = 4.3e-162. Both squared sums are
+  // subnormal (> 0), so the hypot fallback is skipped and both round to 4.4455e-162.
+  const A = [3e-162, 3e-162];
+  const B = [4.3e-162, 0];
+  assert.ok(euclideanDistance([0, 0], A) < euclideanDistance([0, 0], B));
+  const factories: Array<() => PointIndex<string>> = [
+    () => new KdTree<string>({ dimensions: 2 }),
+    () => new RangeTreeD<string>({ dimensions: 2 }),
+    () => new VantagePointTree<string>({ dimensions: 2 }),
+    () => new MetricTree<string>({ dimensions: 2 }),
+    () => new BallTree<string>({ dimensions: 2 }),
+    () => new CoverTree<string>({ dimensions: 2 }),
+    () => new SpatialHash<string>({ dimensions: 2 }),
+  ];
+  for (const create of factories) {
+    const index = create();
+    index.insert(B, "B");
+    index.insert(A, "A");
+    assert.equal(index.nearest([0, 0], 1)[0]?.value, "A", index.constructor.name);
+  }
+});
+
+test("BUG: linear-scan nearest(k) is O(n·k) because the top-k collector splices into an array", () => {
+  // Contract: RangeTreeD nearest O(n), SpatialHash nearest O(n log k). Count array elements shifted
+  // by splice during one nearest(q, n) call on 20,000 points; O(n log k) allows ~n·log2(n) work.
+  for (const create of [
+    () => new RangeTreeD<number>({ dimensions: 2 }),
+    () => new SpatialHash<number>({ dimensions: 2 }),
+  ]) {
+    const n = 20_000;
+    let state = 1;
+    const random = (): number => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state / 0x100000000;
+    };
+    const index = create();
+    index.build(Array.from({ length: n }, (_, i) => [[random(), random()], i] as const));
+    index.nearest([0.5, 0.5], 1); // force any lazy rebuild outside the measured call
+    const splice = Array.prototype.splice;
+    let shifted = 0;
+    Array.prototype.splice = function (this: unknown[], start: number, ...rest: unknown[]) {
+      shifted += Math.max(0, this.length - start);
+      return splice.call(this, start, ...(rest as [number, ...unknown[]]));
+    } as typeof splice;
+    try {
+      assert.equal(index.nearest([0.5, 0.5], n).length, n);
+    } finally {
+      Array.prototype.splice = splice;
+    }
+    assert.ok(shifted <= 20 * n * Math.log2(n), `${index.constructor.name}: ${shifted} elements shifted`);
+  }
+});
+
+test("BUG: ball and cover box search prunes reachable nodes when the squared box distance overflows", () => {
+  // Old prune: sqrt(boxDistance²) with 1e300² = Infinity > radius 1e300, so [1e300, 0] was lost.
+  const ball = new BallTree<string>({ dimensions: 2, leafSize: 2 });
+  ball.build([[[0, 0], "origin"], [[1e300, 0], "far"]]);
+  assert.deepEqual(ball.search({ min: [1e300, 0], max: [1e300, 0] }), ["far"]);
+  const cover = new CoverTree<string>({ dimensions: 2 });
+  cover.insert([0, 0], "origin");
+  cover.insert([1e300, 0], "far");
+  assert.deepEqual(cover.search({ min: [1e300, 0], max: [1e300, 0] }), ["far"]);
+});
+
+test("euclideanDistance is permutation-invariant for non-integer coordinates", () => {
+  for (const [a, b, c] of [
+    [0.1, 0.2, 0.5],
+    [0.3, 0.7, 1.1],
+    [1e-160, 3e-161, 2e-160],
+    [1e200, 3e199, 7e199],
+  ] as const) {
+    const expected = euclideanDistance([0, 0, 0], [a, b, c]);
+    for (const permutation of [[a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]) {
+      assert.equal(euclideanDistance([0, 0, 0], permutation), expected);
+    }
+  }
+  const wide = Array.from({ length: 40 }, (_, i) => (i + 1) * 0.1);
+  assert.equal(
+    euclideanDistance(new Array(40).fill(0), wide),
+    euclideanDistance(new Array(40).fill(0), [...wide].reverse()),
+  );
+});
+
+test("vantage-point and metric trees stay shallow on a duplicated orthonormal basis", () => {
+  // Every point has one duplicate at distance 0 and all others at sqrt(2): each median split can
+  // only peel off one pair, which used to build an n/2-deep chain in O(n²).
+  const dimensions = 200;
+  const entries: Array<[number[], string]> = [];
+  for (let axis = 0; axis < dimensions; axis++) {
+    const point = new Array<number>(dimensions).fill(0);
+    point[axis] = 1;
+    entries.push([point, `a${axis}`], [point.slice(), `b${axis}`]);
+  }
+  type Shape = { left?: Shape | null; right?: Shape | null; children?: Map<number, Shape> };
+  const height = (node: Shape | null | undefined): number => {
+    if (node === null || node === undefined) {
+      return 0;
+    }
+    const kids = node.children !== undefined ? [...node.children.values()] : [node.left, node.right];
+    return 1 + Math.max(0, ...kids.map(height));
+  };
+  const query = new Array<number>(dimensions).fill(0);
+  query[7] = 1;
+  for (const index of [
+    new VantagePointTree<string>({ dimensions }),
+    new MetricTree<string>({ dimensions }),
+  ]) {
+    index.build(entries);
+    assert.deepEqual(index.nearest(query, 2).map((result) => result.value), ["a7", "b7"]);
+    assert.equal(index.validate(), true);
+    const root = (index as unknown as { _root: Shape })._root;
+    assert.ok(height(root) <= 2 * Math.ceil(Math.log2(entries.length + 1)) + 10, `${index.constructor.name} height ${height(root)}`);
+  }
+});
+
+test("RangeTreeD stores no per-node arrays in one dimension (O(n) space)", () => {
+  const tree = new RangeTreeD<number>({ dimensions: 1 });
+  tree.build(Array.from({ length: 1000 }, (_, i) => [[(i * 37) % 1000], i] as const));
+  const expected = Array.from({ length: 1000 }, (_, i) => i).filter(
+    (i) => (i * 37) % 1000 >= 10 && (i * 37) % 1000 <= 14,
+  );
+  assert.deepEqual(tree.search({ min: [10], max: [14] }), expected);
+  type RangeShape = { left: RangeShape | null; right: RangeShape | null; sorted: unknown[] | null };
+  let stored = 0;
+  const stack = [(tree as unknown as { _root: RangeShape })._root];
+  while (stack.length > 0) {
+    const node = stack.pop() as RangeShape;
+    stored += node.sorted?.length ?? 0;
+    if (node.left !== null) stack.push(node.left);
+    if (node.right !== null) stack.push(node.right);
+  }
+  assert.equal(stored, 0);
+  assert.equal(tree.validate(), true);
 });

@@ -1,14 +1,31 @@
 import type { Bounds, Point } from "../core/index.ts";
 
 import { PointIndexBase } from "./base.ts";
-import { NearestCollector, sortCandidates } from "./geometry.ts";
+import {
+  NearestCollector,
+  pruneTolerance,
+  sortCandidates,
+  withinRadius,
+} from "./geometry.ts";
 import type { DistanceCandidate } from "./geometry.ts";
+import { ballDepthLimit, splitByDistance } from "./ball-split.ts";
 import { readSpatialEntries } from "./serialization.ts";
 import type { PointIndexOptions, SpatialEntry } from "./types.ts";
 
-/** One Burkhard-Keller tree node: a pivot and one child per distinct pivot distance. */
+/**
+ * One node of the balanced metric tree: a pivot, a split radius, and at most two children. Child
+ * key `0` holds points at distance `<= radius` from the pivot; key `1` holds points farther than
+ * `radius`. A leaf may instead keep a `bucket` of entries, all within `radius` of the pivot: either
+ * every one is equidistant (duplicates or a cocircular set, which no distance split separates) or
+ * the depth limit was reached on adversarial input.
+ *
+ * `children` is internal (the class is not exported); its keys are split sides, not raw pivot
+ * distances as in a Burkhard-Keller tree.
+ */
 class MetricNode<T> {
   readonly entry: SpatialEntry<T>;
+  radius = 0;
+  readonly bucket: SpatialEntry<T>[] = [];
   readonly children = new Map<number, MetricNode<T>>();
 
   constructor(entry: SpatialEntry<T>) {
@@ -16,112 +33,49 @@ class MetricNode<T> {
   }
 }
 
-interface HeapItem<T> {
-  node: MetricNode<T>;
-  bound: number;
-  seq: number;
-}
-
-/** Min-heap of nodes keyed by a triangle-inequality distance lower bound. */
-class BoundHeap<T> {
-  private readonly items: HeapItem<T>[] = [];
-
-  get size(): number {
-    return this.items.length;
-  }
-
-  push(item: HeapItem<T>): void {
-    const items = this.items;
-    items.push(item);
-    let index = items.length - 1;
-    while (index > 0) {
-      const parent = (index - 1) >> 1;
-      if (!this.before(items[index] as HeapItem<T>, items[parent] as HeapItem<T>)) {
-        break;
-      }
-      swap(items, index, parent);
-      index = parent;
-    }
-  }
-
-  pop(): HeapItem<T> | undefined {
-    const items = this.items;
-    if (items.length === 0) {
-      return undefined;
-    }
-    const first = items[0] as HeapItem<T>;
-    const last = items.pop() as HeapItem<T>;
-    if (items.length > 0) {
-      items[0] = last;
-      let index = 0;
-      while (true) {
-        const left = index * 2 + 1;
-        const right = left + 1;
-        let smallest = index;
-        if (
-          left < items.length &&
-          this.before(items[left] as HeapItem<T>, items[smallest] as HeapItem<T>)
-        ) {
-          smallest = left;
-        }
-        if (
-          right < items.length &&
-          this.before(items[right] as HeapItem<T>, items[smallest] as HeapItem<T>)
-        ) {
-          smallest = right;
-        }
-        if (smallest === index) {
-          break;
-        }
-        swap(items, index, smallest);
-        index = smallest;
-      }
-    }
-    return first;
-  }
-
-  private before(a: HeapItem<T>, b: HeapItem<T>): boolean {
-    return a.bound < b.bound || (a.bound === b.bound && a.seq < b.seq);
-  }
-}
-
-/** O(1): swaps two heap slots. */
-function swap<T>(items: T[], a: number, b: number): void {
-  const value = items[a] as T;
-  items[a] = items[b] as T;
-  items[b] = value;
-}
-
-/** O(n·h): builds a Burkhard-Keller tree by descending on pivot distance. */
+/**
+ * O(n log n) expected: builds a balanced metric tree. Each level quickselects the pivot's
+ * lower-median distance (O(m) expected for m entries), so continuous data yields a balanced tree
+ * instead of a root with `n` children. Depth is capped by `ballDepthLimit`, so even adversarial
+ * inputs build in O(n log n) and recurse only O(log n) deep.
+ */
 function buildMetric<T>(
-  entries: SpatialEntry<T>[],
+  entries: readonly SpatialEntry<T>[],
   distance: (a: Point, b: Point) => number,
+  depth: number,
+  limit: number,
 ): MetricNode<T> | null {
   if (entries.length === 0) {
     return null;
   }
-  const root = new MetricNode(entries[0] as SpatialEntry<T>);
-  for (let index = 1; index < entries.length; index++) {
-    const entry = entries[index] as SpatialEntry<T>;
-    let node = root;
-    while (true) {
-      const childDistance = distance(node.entry.point, entry.point);
-      const child = node.children.get(childDistance);
-      if (child === undefined) {
-        node.children.set(childDistance, new MetricNode(entry));
-        break;
-      }
-      node = child;
-    }
+  const node = new MetricNode(entries[0] as SpatialEntry<T>);
+  const split = splitByDistance(
+    node.entry.point,
+    entries.slice(1),
+    distance,
+    depth,
+    limit,
+  );
+  node.radius = split.radius;
+  for (const entry of split.bucket) {
+    node.bucket.push(entry);
   }
-  return root;
+  const insideNode = buildMetric(split.inside, distance, depth + 1, limit);
+  if (insideNode !== null) {
+    node.children.set(0, insideNode);
+  }
+  const outsideNode = buildMetric(split.outside, distance, depth + 1, limit);
+  if (outsideNode !== null) {
+    node.children.set(1, outsideNode);
+  }
+  return node;
 }
 
 /**
- * Metric tree in the Burkhard-Keller form: each node holds a pivot and one child per distinct
- * distance from that pivot to the points in the child subtree. Triangle-inequality bounds prune
- * both exact radius queries and k-nearest-neighbour search for any true metric, including discrete
- * distances such as Levenshtein distance over point encodings.
+ * Balanced metric tree. Each node stores a pivot and a median split radius; the inside child holds
+ * points at distance at most that radius and the outside child holds the rest. Triangle-inequality
+ * bounds prune exact radius queries and k-nearest-neighbour searches for any true metric, including
+ * discrete distances such as Levenshtein distance over point encodings.
  *
  * Mutations mark the tree stale and the next distance query rebuilds it. Orthogonal box queries
  * are exact linear scans; nearest and radius results are sorted by distance and insertion order.
@@ -136,8 +90,8 @@ export class MetricTree<T> extends PointIndexBase<T> {
   }
 
   /**
-   * O(n·h): validates a serialized metric tree and rebuilds it. The metric is a function and is
-   * not serialized.
+   * O(n log n) expected: validates a serialized metric tree and rebuilds it. The metric is a
+   * function and is not serialized.
    */
   static deserialize<T>(
     json: unknown,
@@ -156,7 +110,7 @@ export class MetricTree<T> extends PointIndexBase<T> {
     return tree;
   }
 
-  /** O(n·h): replaces the contents and rebuilds the metric tree. */
+  /** O(n log n) expected: replaces the contents and rebuilds the metric tree. */
   build(points: Iterable<readonly [Point, T]>): void {
     this.load(points);
     this.rebuildTree();
@@ -212,31 +166,7 @@ export class MetricTree<T> extends PointIndexBase<T> {
       return [];
     }
     const collector = new NearestCollector<T>(k);
-    const heap = new BoundHeap<T>();
-    heap.push({ node: this._root, bound: 0, seq: this._root.entry.seq });
-    while (heap.size > 0) {
-      const item = heap.pop() as HeapItem<T>;
-      const threshold = collector.threshold;
-      if (
-        collector.full &&
-        item.bound > threshold + 1e-12 * Math.max(1, threshold)
-      ) {
-        break;
-      }
-      const distance = this.distance(point, item.node.entry.point);
-      collector.add(
-        item.node.entry.value,
-        distance,
-        item.node.entry.seq,
-      );
-      for (const [key, child] of item.node.children) {
-        heap.push({
-          node: child,
-          bound: Math.abs(distance - key),
-          seq: child.entry.seq,
-        });
-      }
-    }
+    this.nearestNode(this._root, point, collector);
     return collector.results();
   }
 
@@ -278,11 +208,58 @@ export class MetricTree<T> extends PointIndexBase<T> {
   }
 
   private rebuildTree(): void {
+    const entries = this.activeEntries();
     this._root = buildMetric(
-      this.activeEntries(),
+      entries,
       (a, b) => this.distance(a, b),
+      0,
+      ballDepthLimit(entries.length),
     );
     this._dirty = false;
+  }
+
+  private nearestNode(
+    node: MetricNode<T> | null,
+    point: Point,
+    collector: NearestCollector<T>,
+  ): void {
+    if (node === null) {
+      return;
+    }
+    const distance = this.distance(point, node.entry.point);
+    collector.add(node.entry.value, distance, node.entry.seq);
+    for (const entry of node.bucket) {
+      if (entry.active) {
+        collector.add(
+          entry.value,
+          this.distance(point, entry.point),
+          entry.seq,
+        );
+      }
+    }
+    const insideChild = node.children.get(0);
+    const outsideChild = node.children.get(1);
+    if (distance <= node.radius) {
+      this.nearestNode(insideChild ?? null, point, collector);
+      const slack = pruneTolerance(
+        distance,
+        node.radius,
+        collector.threshold,
+      );
+      if (distance + collector.threshold >= node.radius - slack) {
+        this.nearestNode(outsideChild ?? null, point, collector);
+      }
+    } else {
+      this.nearestNode(outsideChild ?? null, point, collector);
+      const slack = pruneTolerance(
+        distance,
+        node.radius,
+        collector.threshold,
+      );
+      if (distance - collector.threshold <= node.radius + slack) {
+        this.nearestNode(insideChild ?? null, point, collector);
+      }
+    }
   }
 
   private rangeNode(
@@ -295,17 +272,40 @@ export class MetricTree<T> extends PointIndexBase<T> {
       return;
     }
     const distance = this.distance(point, node.entry.point);
-    if (distance <= radius) {
+    if (withinRadius(distance, radius)) {
       found.push({
         value: node.entry.value,
         distance,
         seq: node.entry.seq,
       });
     }
-    for (const [key, child] of node.children) {
-      if (Math.abs(distance - key) <= radius) {
-        this.rangeNode(child, point, radius, found);
+    for (const entry of node.bucket) {
+      if (!entry.active) {
+        continue;
       }
+      const bucketDistance = this.distance(point, entry.point);
+      if (withinRadius(bucketDistance, radius)) {
+        found.push({
+          value: entry.value,
+          distance: bucketDistance,
+          seq: entry.seq,
+        });
+      }
+    }
+    const slack = pruneTolerance(distance, node.radius, radius);
+    const insideChild = node.children.get(0);
+    if (
+      insideChild !== undefined &&
+      distance - node.radius <= radius + slack
+    ) {
+      this.rangeNode(insideChild, point, radius, found);
+    }
+    const outsideChild = node.children.get(1);
+    if (
+      outsideChild !== undefined &&
+      distance + radius >= node.radius - slack
+    ) {
+      this.rangeNode(outsideChild, point, radius, found);
     }
   }
 
@@ -315,22 +315,35 @@ export class MetricTree<T> extends PointIndexBase<T> {
     if (!node.entry.active) {
       return "metric tree contains an inactive entry";
     }
+    if (!Number.isFinite(node.radius) || node.radius < 0) {
+      return "metric tree radius is not a finite non-negative number";
+    }
     let count = 1;
+    for (const entry of node.bucket) {
+      if (!entry.active) {
+        return "metric tree bucket contains an inactive entry";
+      }
+      const distance = this.distance(node.entry.point, entry.point);
+      if (distance > node.radius + pruneTolerance(distance, node.radius)) {
+        return "metric tree bucket entry lies outside its pivot radius";
+      }
+      count++;
+    }
+    if (node.bucket.length > 0 && node.children.size > 0) {
+      return "metric tree node has both a bucket and children";
+    }
     for (const [key, child] of node.children) {
-      if (typeof key !== "number" || !Number.isFinite(key) || key < 0) {
-        return "metric tree child key is not a finite non-negative number";
+      if (key !== 0 && key !== 1) {
+        return "metric tree child key is not a split side";
       }
-      const expected = this.distance(node.entry.point, child.entry.point);
-      if (expected !== key) {
-        return "metric tree child key does not match its distance";
-      }
-      const distances = this.checkDistances(
+      const violation = this.checkSide(
         child,
         node.entry.point,
-        key,
+        node.radius,
+        key === 0,
       );
-      if (distances !== true) {
-        return distances;
+      if (violation !== true) {
+        return violation;
       }
       const subtree = this.inspectNode(child);
       if (typeof subtree === "string") {
@@ -341,16 +354,32 @@ export class MetricTree<T> extends PointIndexBase<T> {
     return { count };
   }
 
-  private checkDistances(
+  private checkSide(
     node: MetricNode<T>,
     pivot: Point,
-    expected: number,
+    radius: number,
+    inside: boolean,
   ): true | string {
-    if (this.distance(pivot, node.entry.point) !== expected) {
-      return "metric tree child subtree crosses its pivot distance";
+    const distance = this.distance(pivot, node.entry.point);
+    if (inside) {
+      if (distance > radius + pruneTolerance(distance, radius)) {
+        return "metric tree inside subtree crosses its split radius";
+      }
+    } else if (distance <= radius) {
+      return "metric tree outside subtree crosses its split radius";
+    }
+    for (const entry of node.bucket) {
+      const bucketDistance = this.distance(pivot, entry.point);
+      if (inside) {
+        if (bucketDistance > radius + pruneTolerance(bucketDistance, radius)) {
+          return "metric tree inside bucket crosses its split radius";
+        }
+      } else if (bucketDistance <= radius) {
+        return "metric tree outside bucket crosses its split radius";
+      }
     }
     for (const child of node.children.values()) {
-      const violation = this.checkDistances(child, pivot, expected);
+      const violation = this.checkSide(child, pivot, radius, inside);
       if (violation !== true) {
         return violation;
       }

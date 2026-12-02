@@ -58,18 +58,19 @@ ties.
 | `RegionQuadtree` | O(depth), worst O(n) | O(depth), worst O(n) | O(√n + k) avg, O(n) worst | O(n) worst | O(n + cells) |
 | `PointQuadtree` | O(depth) avg, O(n) worst | O(depth) avg, O(n) worst | O(depth + k) avg, O(n) worst | O(n) worst | O(n) |
 | `PRQuadtree` | O(depth), worst O(n) | O(depth), worst O(n) | O(depth + k) avg, O(n) worst | O(n) worst | O(n) |
-| `LinearQuadtree` | O(log n + depth) | O(log n + depth) | O(log n + k) | O(log n) avg | O(n) |
+| `LinearQuadtree` | O(1) average | O(b) | O(c + k) | O(c + b) | O(n + c) |
 | `Octree` | O(depth), worst O(n) | O(depth), worst O(n) | O(depth + k) avg, O(n) worst | O(n) worst | O(n) |
 
-Definitions: `n` points, `k` reported results, `depth` = subdivision depth
+Definitions: `n` points, `k` reported results, `c` occupied cells, `b` a bucket's size, `depth` = subdivision depth
 (≤ `maxDepth`), which is `O(log(coordinate range / cell size))`. Region
 quadtrees can use space proportional to the occupied boundary rather than `n`;
 the table lists the point-set case.
 
 ### Notes
 
-- **Region quadtree:** decomposes a binary image or occupancy grid; leaves are
-  uniform regions. Point operations follow the root-to-leaf path.
+- **Region quadtree:** decomposes the universe into uniform regions; leaves are
+  empty or hold points. Point operations follow the root-to-leaf path. It is a
+  point index here, not a raster/image API.
 - **Point quadtree:** each node stores a point and splits the plane into four
   quadrants at that point; shape depends on insertion order.
 - **PR quadtree:** splits the region into four equal quadrants; points live in

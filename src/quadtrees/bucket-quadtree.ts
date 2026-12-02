@@ -1,15 +1,20 @@
 import type { Bounds, Point } from "../core/index.ts";
 import { QuadtreeBase } from "./base.ts";
 import {
-  boxDistanceSquared,
+  boxDistance as boundsDistance,
   boxesIntersect,
   childBounds,
   childCount,
   childIndex,
+  exceedsPruneBound,
   midpoint,
 } from "./geometry.ts";
 import type { SpatialEntry } from "../spatial/types.ts";
-import { NearestCollector, pointInBounds } from "../spatial/geometry.ts";
+import {
+  NearestCollector,
+  pointInBounds,
+  withinRadius,
+} from "../spatial/geometry.ts";
 import type { DistanceCandidate } from "../spatial/geometry.ts";
 import type { QuadtreeOptions } from "./types.ts";
 
@@ -19,6 +24,7 @@ export class BucketNode<T> {
   readonly depth: number;
   entries: SpatialEntry<T>[] = [];
   children: BucketNode<T>[] | null = null;
+  parent: BucketNode<T> | null = null;
 
   constructor(bounds: Bounds, depth: number) {
     this.bounds = bounds;
@@ -64,10 +70,12 @@ function splitBucket<T>(
   const count = childCount(dimensions);
   const children = new Array<BucketNode<T>>(count);
   for (let index = 0; index < count; index++) {
-    children[index] = new BucketNode(
+    const child = new BucketNode<T>(
       childBounds(node.bounds, pivot, index, dimensions),
       node.depth + 1,
     );
+    child.parent = node;
+    children[index] = child;
   }
   const entries = node.entries;
   node.entries = [];
@@ -87,7 +95,7 @@ function splitBucket<T>(
   }
 }
 
-/** O(depth): removes one identity from the tree, merging uniform quadrants when requested. */
+/** O(depth + b): removes one identity from the tree, merging uniform quadrants when requested. */
 function removeBucket<T>(
   node: BucketNode<T>,
   entry: SpatialEntry<T>,
@@ -167,7 +175,7 @@ function searchBucket<T>(
   }
 }
 
-/** O(depth): deepest occupied level, or zero when the tree has no entries. */
+/** O(nodes): deepest occupied level, or zero when the tree has no entries. */
 function deepestBucket<T>(node: BucketNode<T> | null): number {
   if (node === null) {
     return 0;
@@ -272,7 +280,12 @@ export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
       return this.scanNearest(point, k);
     }
     const collector = new NearestCollector<T>(k);
-    this.nearestNode(this.root, point, collector);
+    this.nearestNode(
+      this.root,
+      point,
+      collector,
+      boundsDistance(point, this.root.bounds),
+    );
     return collector.results();
   }
 
@@ -295,7 +308,7 @@ export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
     if (this.root === null) {
       return "quadtree root is missing";
     }
-    const result = this.validateNode(this.root);
+    const result = this.validateNode(this.root, null);
     if (typeof result === "string") {
       return result;
     }
@@ -310,6 +323,7 @@ export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
     if (this.root === null) {
       return;
     }
+    this.root.parent = null;
     for (const entry of this.activeEntries()) {
       insertBucket(
         this.root,
@@ -325,11 +339,9 @@ export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
     node: BucketNode<T>,
     point: Point,
     collector: NearestCollector<T>,
+    boxDistance: number,
   ): void {
-    if (
-      collector.full &&
-      boxDistanceSquared(point, node.bounds) > collector.threshold ** 2
-    ) {
+    if (collector.full && exceedsPruneBound(boxDistance, collector.threshold)) {
       return;
     }
     if (node.children === null) {
@@ -344,19 +356,22 @@ export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
       }
       return;
     }
-    const ordered = [...node.children].sort(
-      (a, b) =>
-        boxDistanceSquared(point, a.bounds) -
-        boxDistanceSquared(point, b.bounds),
+    // Visit children nearest-first; each child's box distance is computed once.
+    const children = node.children;
+    const distances = children.map((child) =>
+      boundsDistance(point, child.bounds)
     );
-    for (const child of ordered) {
-      if (
-        collector.full &&
-        boxDistanceSquared(point, child.bounds) > collector.threshold ** 2
-      ) {
-        continue;
-      }
-      this.nearestNode(child, point, collector);
+    const order = children.map((_child, index) => index);
+    order.sort(
+      (a, b) => (distances[a] as number) - (distances[b] as number) || a - b,
+    );
+    for (const index of order) {
+      this.nearestNode(
+        children[index] as BucketNode<T>,
+        point,
+        collector,
+        distances[index] as number,
+      );
     }
   }
 
@@ -366,7 +381,7 @@ export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
     radius: number,
     found: DistanceCandidate<T>[],
   ): void {
-    if (boxDistanceSquared(point, node.bounds) > radius * radius) {
+    if (exceedsPruneBound(boundsDistance(point, node.bounds), radius)) {
       return;
     }
     if (node.children === null) {
@@ -375,7 +390,7 @@ export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
           continue;
         }
         const distance = this.distance(point, entry.point);
-        if (distance <= radius) {
+        if (withinRadius(distance, radius)) {
           found.push({ value: entry.value, distance, seq: entry.seq });
         }
       }
@@ -386,7 +401,13 @@ export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
     }
   }
 
-  private validateNode(node: BucketNode<T>): string | number {
+  private validateNode(
+    node: BucketNode<T>,
+    expectedParent: BucketNode<T> | null,
+  ): string | number {
+    if (node.parent !== expectedParent) {
+      return "quadtree node has a broken parent link";
+    }
     if (node.depth > this.maxDepth) {
       return "quadtree node exceeds maxDepth";
     }
@@ -410,7 +431,7 @@ export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
         ) {
           return "quadtree child has the wrong cell bounds";
         }
-        const result = this.validateNode(child);
+        const result = this.validateNode(child, node);
         if (typeof result === "string") {
           return result;
         }

@@ -93,16 +93,16 @@ location index, ear-clipping triangulation, and a pairwise-splitting overlay.
 | Operation | Implementation | Complexity |
 |-----------|----------------|------------|
 | `addVertex` | append vertex record | O(1) |
-| `addEdge` | validate collision-free segment, rebuild cycles | O(V + E) |
-| `removeEdge` | deactivate half-edge pair, rebuild cycles | O(V + E) |
-| `removeVertex` | deactivate incident pairs, rebuild cycles | O(V + E) |
+| `addEdge` | validate collision-free segment, rebuild cycles | O(V + E) typical; O(V + E log Δ + H·r) worst |
+| `removeEdge` | deactivate half-edge pair, rebuild cycles | O(V + E) typical; O(V + E log Δ + H·r) worst |
+| `removeVertex` | deactivate incident pairs, rebuild cycles | O(V + E) typical; O(V + E log Δ + H·r) worst |
 | `incidentHalfEdges` | stored outgoing list | O(deg) |
 | Face boundary traversal | half-edge `next` cycle | O(deg) |
 | `locate` | linear face scan | O(n) |
 | `locate` after `buildLocation` | slab binary search | O(log n) typical, O(n) on a slab boundary |
-| `triangulate` | per-face ear clipping, hole bridges | O(n²) simple faces; O(n³) with holes |
-| `overlay` | pairwise intersections, split, deduplicate | O(n² + k log k) |
-| Space | DCEL and slab index | O(V + E + F) |
+| `triangulate` | batched ear clipping for simple faces; validated bridges/diagonals for holes | O(n²) simple faces; O(n³) with holes |
+| `overlay` | pairwise intersections, split, deduplicate | O((n + k)²) |
+| Space | DCEL, plus O(n²) worst-case slab index | O(V + E + F) without location; O(n²) with it |
 
 | Operation | `TrapezoidalMap` |
 |-----------|------------------|
@@ -111,7 +111,9 @@ location index, ear-clipping triangulation, and a pairwise-splitting overlay.
 | Space | O(n²) worst case |
 
 Definitions: `n` = number of vertices/edges, `k` = number of intersections in
-the overlay, `deg` = vertex degree. A planar graph with `C` connected components
+the overlay, `deg` = vertex degree, `Δ` = maximum vertex degree, `H` = number
+of hole cycles directly enclosed by a face the mutation creates or dissolves,
+`r` = boundary length of that face. A planar graph with `C` connected components
 satisfies `V - E + F = 1 + C`, which is `2` when connected; `validate()` checks
 the global formula.
 
@@ -126,15 +128,34 @@ the global formula.
 - Every structural mutation rebuilds the half-edge cycles from the active
   vertices and edges. This keeps the twin/next/prev identities exact for
   disconnected graphs, bridges, and holes.
+- Mutation cost. Each rebuild sorts the outgoing half-edges of every vertex by
+  angle (O(E log Δ), linear for bounded degree) and assigns hole cycles to
+  enclosing faces incrementally: a cycle the mutation did not touch keeps its
+  previous face unless a newly created face is smaller and contains it. The
+  remaining worst case is a mutation that closes or opens a face of `r` boundary
+  vertices directly enclosing `H` separate components; each hole is tested
+  against the new face individually, costing O(H·r), which is O(V²) when both
+  grow with the graph (e.g. closing a coastline around many islands; about
+  13.5 ms for 800 ring vertices around 800 components). Typical edits stay
+  O(V + E).
+- Possible enhancement: that worst case can be reduced to O((H + r) log(H + r))
+  by a batched point-in-polygon sweep (sort hole sample points and face edges
+  by y, sweep while keeping the crossing edges ordered by x in a balanced tree,
+  and read inside/outside from the rank parity), giving O((V + E) log V)
+  mutations overall. It is not implemented because its degenerate cases
+  (horizontal edges, samples level with vertices, tolerance-boundary points)
+  must agree exactly with `pointInPolygon`, and it would need differential
+  fuzzing against the per-hole test before replacing it.
 - `buildLocation` builds a vertical-slab decomposition from the sorted vertex
   x-coordinates. Each slab stores its spanning edges in vertical order, and the
   face of each gap follows from the face on the upper side of the edge below it.
   The `rng` option is validated and accepted for interface compatibility; the
   construction itself is deterministic.
-- `triangulate` runs ear clipping per bounded face. Faces with holes first add a
-  visible bridge from each hole to the outer ring, then triangulate the resulting
-  weak polygon. Simple polygons with no self-intersections are supported
-  directly; general PSLGs should be refined with `overlay` first.
+- `triangulate` batch-ear-clips each simple bounded face. Faces with holes and
+  faces with isolated interior vertices add validated bridges or diagonals and
+  continue from the live embedding, so no crossing diagonal is introduced.
+  Simple polygons with no self-intersections are supported directly; general
+  PSLGs should be refined with `overlay` first.
 - `overlay` reports every pairwise intersection, splits both inputs at the
   intersection parameters, deduplicates coincident subsegments, and rebuilds a
   new graph without mutating either input.

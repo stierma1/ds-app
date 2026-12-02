@@ -530,7 +530,7 @@ test("quadtrees validate options, universes, arguments, and payloads", () => {
             entries: [[[20, 0], "outside"]],
           }),
         ),
-      RangeError,
+      TypeError,
     );
   }
 });
@@ -781,4 +781,299 @@ test("quadtrees accept a custom metric for nearest and range queries", () => {
     );
     assert.equal(index.validate(), true);
   }
+});
+
+/* ---- Phase 6 mid-point audit (2026-12-01): failing tests that pin confirmed bugs ---- */
+
+test("BUG: nearest/range prune a cell whose boundary point is exactly at the threshold", () => {
+  for (const Ctor of [PRQuadtree, RegionQuadtree]) {
+    const tree = new Ctor<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] }, leafCapacity: 1 });
+    tree.insert([8, 8], "first"); // distance sqrt(13) from [6, 5]
+    tree.insert([4, 8], "second"); // also distance sqrt(13)
+    tree.insert([1, 1], "far");
+    assert.deepEqual(tree.nearest([6, 5], 1).map((r) => r.value), ["first"], `${Ctor.name}: tie must go to the earlier insertion`);
+    assert.deepEqual(tree.range([6, 5], Math.sqrt(13)).map((r) => r.value), ["first", "second"], `${Ctor.name}: closed radius must include both`);
+  }
+  const point = new PointQuadtree<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] } });
+  for (const [index, p] of [[11, 2], [14, 0], [13, 8], [13, 2]].entries()) point.insert(p, `p${index}`);
+  assert.deepEqual(point.range([1, 0], Math.sqrt(148)).map((r) => r.value), ["p0", "p3"]); // both at sqrt(148)
+  const octree = new Octree<string>({ dimensions: 3, bounds: { min: [0, 0, 0], max: [16, 16, 16] }, leafCapacity: 1 });
+  octree.insert([8, 8, 8], "a");
+  octree.insert([0, 0, 0], "b");
+  assert.deepEqual(octree.range([7, 7, 7], Math.sqrt(3)).map((r) => r.value), ["a"]);
+});
+
+test("BUG: LinearQuadtree validate fails for a valid finite universe whose span overflows", () => {
+  const tree = new LinearQuadtree<string>({ dimensions: 2, bounds: { min: [-1.7e308, -1.7e308], max: [1.7e308, 1.7e308] } });
+  tree.insert([1e308, 1e308], "a");
+  assert.equal(tree.validate(), true);
+});
+
+test("BUG: quadtree deserialize throws TypeError (not RangeError) for malformed payloads", () => {
+  const tree = new PRQuadtree<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] } });
+  tree.insert([1, 1], "a");
+  const record = JSON.parse(tree.serialize()) as Record<string, unknown>;
+  assert.throws(() => PRQuadtree.deserialize({ ...record, maxDepth: 99 }), TypeError);
+  assert.throws(() => PRQuadtree.deserialize({ ...record, leafCapacity: 0 }), TypeError);
+  assert.throws(() => PRQuadtree.deserialize({ ...record, entries: [[[99, 99], "z"]] }), TypeError);
+});
+
+test("BUG: PRQuadtree keeps empty subdivisions after deletes (space not O(n))", () => {
+  const tree = new PRQuadtree<number>({ dimensions: 2, bounds: { min: [0, 0], max: [1024, 1024] }, leafCapacity: 1 });
+  for (let i = 0; i < 256; i++) tree.insert([(i % 16) * 64 + 1, Math.floor(i / 16) * 64 + 1], i);
+  for (let i = 1; i < 256; i++) tree.delete([(i % 16) * 64 + 1, Math.floor(i / 16) * 64 + 1]);
+  const countNodes = (node: { children: unknown[] | null } | null): number =>
+    node === null ? 0 : 1 + (node.children ?? []).reduce<number>((s, c) => s + countNodes(c as { children: unknown[] | null }), 0);
+  const root = (tree as unknown as { root: { children: unknown[] | null } | null }).root;
+  assert.equal(countNodes(root), 1, "one live point must fit in a single leaf");
+});
+
+test("BUG: deleted quadtree entries are retained as tombstones forever (space and delete cost grow with history)", () => {
+  for (const Ctor of [PRQuadtree, RegionQuadtree, PointQuadtree, LinearQuadtree]) {
+    const tree = new Ctor<number>({ dimensions: 2, bounds: { min: [0, 0], max: [100, 100] } });
+    for (let step = 0; step < 5_000; step++) {
+      tree.insert([step % 100, (step * 7) % 100], step);
+      tree.delete([step % 100, (step * 7) % 100], step);
+    }
+    assert.equal(tree.size, 0);
+    const stored = (tree as unknown as { entries: unknown[] }).entries.length;
+    assert.ok(stored <= 64, `${Ctor.name}: ${stored} retained entries for size 0`);
+  }
+});
+
+/* ---- Phase 6 re-audit (2026-12-01): failing tests for regressions introduced by the first fix round ---- */
+
+const auditCtors2d = [RegionQuadtree, PointQuadtree, PRQuadtree, LinearQuadtree];
+
+test("BUG: quadtree range uses an absolute 1e-9 slack, returning points outside the closed ball", () => {
+  for (const Ctor of auditCtors2d) {
+    const tree = new Ctor<string>({ dimensions: 2, bounds: { min: [0, 0], max: [1, 1] } });
+    tree.insert([0.5, 0.5], "center");
+    tree.insert([0.5, 0.5 + 5e-10], "near");
+    assert.deepEqual(tree.range([0.5, 0.5], 0).map((r) => r.value), ["center"], `${Ctor.name}: radius 0 must only match the query point`);
+    const micro = new Ctor<string>({ dimensions: 2, bounds: { min: [0, 0], max: [1e-6, 1e-6] } });
+    micro.insert([0, 0], "a");
+    micro.insert([5e-10, 0], "b"); // 500x the radius
+    assert.deepEqual(micro.range([0, 0], 1e-12).map((r) => r.value), ["a"], `${Ctor.name}: micro scale`);
+  }
+  const octree = new Octree<string>({ dimensions: 3, bounds: { min: [0, 0, 0], max: [1, 1, 1] } });
+  octree.insert([0.5, 0.5, 0.5], "center");
+  octree.insert([0.5, 0.5, 0.5 + 5e-10], "near");
+  assert.deepEqual(octree.range([0.5, 0.5, 0.5], 0).map((r) => r.value), ["center"]);
+});
+
+test("BUG: Math.hypot breaks quadtree insertion-order ties between equal integer distances", () => {
+  // |(2,9)| = |(6,7)| = sqrt(85) exactly; Math.hypot rounds them to different doubles.
+  for (const Ctor of auditCtors2d) {
+    const tree = new Ctor<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] } });
+    tree.insert([2, 9], "first");
+    tree.insert([6, 7], "second");
+    assert.deepEqual(tree.nearest([0, 0], 2).map((r) => r.value), ["first", "second"], `${Ctor.name}: equal distances must keep insertion order`);
+    const [a, b] = tree.nearest([0, 0], 2);
+    assert.equal(a?.distance, b?.distance, `${Ctor.name}: equal distances must be reported equal`);
+  }
+});
+
+/* ---- Phase 6 re-audit round 3 (2026-12-01): failing tests for bugs found after the second fix round ---- */
+
+test("BUG: pruning squares box distances that overflow for huge finite coordinates", () => {
+  for (const Ctor of [RegionQuadtree, PRQuadtree, LinearQuadtree]) {
+    const tree = new Ctor<string>({ dimensions: 2, bounds: { min: [0, 0], max: [1e300, 1e300] }, leafCapacity: 1 });
+    tree.insert([9e299, 1e299], "far"); // ~1.204e300 from the query
+    tree.insert([1e299, 1e299], "near"); // ~8.062e299 from the query
+    assert.deepEqual(tree.nearest([0, 9e299], 1).map((r) => r.value), ["near"], `${Ctor.name}: nearest`);
+    assert.deepEqual(tree.range([0, 9e299], 8.1e299).map((r) => r.value), ["near"], `${Ctor.name}: range`);
+  }
+  for (const Ctor of [PointQuadtree, Octree]) {
+    const dimensions = Ctor === Octree ? 3 : 2;
+    let state = 7;
+    const random = (): number => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 0x1_0000_0000; };
+    const tree = new Ctor<number>({ dimensions, bounds: { min: new Array(dimensions).fill(0), max: new Array(dimensions).fill(1e300) }, leafCapacity: 1 });
+    for (let index = 0; index < 30; index++) tree.insert(Array.from({ length: dimensions }, () => random() * 1e300), index);
+    const query = Array.from({ length: dimensions }, () => random() * 1e300);
+    const all = tree.nearest(query, 30); // k = n visits everything
+    const radius = (all[5] as { distance: number }).distance;
+    assert.deepEqual(tree.nearest(query, 3), all.slice(0, 3), `${Ctor.name}: nearest`);
+    assert.deepEqual(tree.range(query, radius), all.filter((r) => r.distance <= radius), `${Ctor.name}: range`);
+  }
+});
+
+test("BUG: 3-D distance is not permutation-invariant, so equal distances lose insertion order", () => {
+  const tree = new Octree<string>({ dimensions: 3, bounds: { min: [0, 0, 0], max: [2, 2, 2] } });
+  tree.insert([0.1, 0.1, 1.7], "first");
+  tree.insert([0.1, 1.7, 0.1], "second"); // same multiset of coordinate differences
+  const [a, b] = tree.nearest([0, 0, 0], 2);
+  assert.equal(a?.distance, b?.distance, "equal distances must be reported equal");
+  assert.deepEqual([a?.value, b?.value], ["first", "second"]);
+});
+
+test("BUG: compactEntries runs an O(n) filter every 32 deletes, so delete is amortized O(n)", () => {
+  // White-box: a geometric policy (compact once tombstones exceed the live size) would not compact here.
+  const tree = new PRQuadtree<number>({ dimensions: 2, bounds: { min: [0, 0], max: [1000, 1000] } });
+  for (let index = 0; index < 10_000; index++) tree.insert([index % 1000, Math.floor(index / 10)], index);
+  const view = tree as unknown as { entries: unknown[] };
+  let compactions = 0;
+  let current = view.entries;
+  for (let index = 0; index < 320; index++) {
+    tree.delete([index % 1000, Math.floor(index / 10)], index);
+    if (view.entries !== current) { compactions++; current = view.entries; }
+  }
+  assert.ok(compactions <= 1, `${compactions} full-list compactions for 320 deletes at n = 10000`);
+});
+
+/* ---- Phase 6 re-audit round 4 (2026-12-02): failing tests for bugs found after the third fix round ---- */
+
+test("BUG: pruneTolerance's absolute 1e-9 floor disables pruning in small universes", () => {
+  // Same point set scaled by 1 and by 1e-12: a scale-invariant index evaluates the same
+  // number of point distances. White-box spy on the protected `distance` hook.
+  for (const Ctor of [RegionQuadtree, PRQuadtree, PointQuadtree, LinearQuadtree, Octree]) {
+    const dimensions = Ctor === Octree ? 3 : 2;
+    const calls: number[] = [];
+    for (const scale of [1, 1e-12]) {
+      const tree = new Ctor<number>({
+        dimensions,
+        bounds: { min: new Array(dimensions).fill(0), max: new Array(dimensions).fill(scale) },
+        leafCapacity: 4,
+      });
+      let state = 11;
+      const random = (): number => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 0x1_0000_0000; };
+      for (let index = 0; index < 2_000; index++) {
+        tree.insert(Array.from({ length: dimensions }, () => random() * scale), index);
+      }
+      const spy = tree as unknown as { distance(a: number[], b: number[]): number };
+      const original = spy.distance.bind(tree);
+      let count = 0;
+      spy.distance = (a, b) => { count++; return original(a, b); };
+      const query = new Array(dimensions).fill(0.5 * scale);
+      tree.nearest(query, 1);
+      tree.range(query, 0.01 * scale);
+      calls.push(count);
+    }
+    const [normal, tiny] = calls as [number, number];
+    assert.ok(tiny <= 2 * normal + 16, `${Ctor.name}: ${tiny} distance calls at 1e-12 vs ${normal} at 1`);
+  }
+});
+
+/* ---- Round 5 regressions: scale invariance, point-quadtree pivot deletion, non-mutating validate ---- */
+
+test("quadtrees match a linear scan in huge, tiny, and subnormal universes", () => {
+  const scales = [1e300, 1e-12, 1e-300, 1e-310];
+  for (const scale of scales) {
+    for (const variant of variants) {
+      const dimensions = variant.dimensions;
+      let state = 0x18_5000 + dimensions;
+      const random = (): number => {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        return state / 0x1_0000_0000;
+      };
+      const point = (): number[] =>
+        Array.from({ length: dimensions }, () => random() * scale);
+      const index = variant.create({
+        bounds: {
+          min: new Array<number>(dimensions).fill(0),
+          max: new Array<number>(dimensions).fill(scale),
+        },
+        leafCapacity: 2,
+        maxDepth: 10,
+      });
+      const live: Array<{ point: number[]; value: string; seq: number }> = [];
+      for (let step = 0; step < 120; step++) {
+        if (live.length > 4 && random() < 0.3) {
+          const victim = live.splice(Math.floor(random() * live.length), 1)[0]!;
+          assert.equal(index.delete(victim.point, victim.value), true);
+        } else {
+          const entry = { point: point(), value: `v${step}`, seq: step };
+          index.insert(entry.point, entry.value);
+          live.push(entry);
+        }
+      }
+      const label = `${variant.name} at scale ${scale}`;
+      assert.equal(index.validate(), true, `${label}: validate`);
+      for (let query = 0; query < 8; query++) {
+        const target = point();
+        const expected = live
+          .map((entry) => ({
+            value: entry.value,
+            distance: euclideanDistance(target, entry.point),
+            seq: entry.seq,
+          }))
+          .sort((a, b) => a.distance - b.distance || a.seq - b.seq)
+          .map(({ value, distance }) => ({ value, distance }));
+        assert.deepEqual(index.nearest(target, 3), expected.slice(0, 3), `${label}: nearest`);
+        const radius = (expected[5] as { distance: number }).distance;
+        assert.deepEqual(
+          index.range(target, radius),
+          expected.filter((result) => result.distance <= radius),
+          `${label}: range`,
+        );
+      }
+    }
+  }
+});
+
+test("point quadtree pivot deletion keeps the tree in place and bounds ghost pivots", () => {
+  const tree = new PointQuadtree<number>({
+    dimensions: 2,
+    bounds: { min: [0, 0], max: [1000, 1000] },
+  });
+  let state = 0x18_6000;
+  const random = (): number => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+  const points: number[][] = [];
+  for (let index = 0; index < 2_000; index++) {
+    const point = [random() * 1000, random() * 1000];
+    points.push(point);
+    tree.insert(point, index);
+  }
+  const internals = tree as unknown as {
+    root: { entry: { active: boolean } } | null;
+    ghosts: { count: number };
+  };
+  const rootBefore = internals.root;
+  // The first insertion is the root pivot; deleting it must not rebuild the whole tree.
+  assert.equal(tree.delete(points[0] as number[], 0), true);
+  assert.equal(internals.root, rootBefore, "root node is reused, not rebuilt");
+  assert.equal(internals.root?.entry.active, false, "root pivot stays as a routing ghost");
+  assert.deepEqual(tree.search({ min: points[0] as number[], max: points[0] as number[] }), []);
+  // An equal insert revives the ghost pivot in place.
+  tree.insert(points[0] as number[], -1);
+  assert.equal(internals.root, rootBefore);
+  assert.equal(internals.root?.entry.active, true);
+  assert.equal(internals.ghosts.count, 0);
+  assert.equal(tree.validate(), true);
+
+  for (let index = 1; index < 1_950; index++) {
+    assert.equal(tree.delete(points[index] as number[], index), true);
+    assert.ok(
+      internals.ghosts.count <= Math.max(32, tree.size),
+      `ghosts ${internals.ghosts.count} exceed max(32, size ${tree.size})`,
+    );
+    if (index % 150 === 0) {
+      assert.equal(tree.validate(), true, `validate after ${index} deletes`);
+    }
+  }
+  assert.deepEqual(tree.toArray(), [...Array.from({ length: 50 }, (_v, k) => 1_950 + k), -1]);
+  assert.equal(tree.validate(), true);
+  assert.deepEqual(
+    tree.nearest(points[1_999] as number[], 1).map((result) => result.value),
+    [1_999],
+  );
+});
+
+test("linear quadtree validate does not refresh its cached code order", () => {
+  const tree = new LinearQuadtree<string>({
+    dimensions: 2,
+    bounds: { min: [0, 0], max: [16, 16] },
+  });
+  tree.insert([1, 1], "a");
+  tree.insert([9, 9], "b");
+  const internals = tree as unknown as { codesDirty: boolean };
+  assert.equal(internals.codesDirty, true);
+  assert.equal(tree.validate(), true);
+  assert.equal(internals.codesDirty, true, "validate must not mutate the cache");
+  const codes = tree.codesInOrder();
+  assert.deepEqual(codes, [...codes].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+  assert.equal(internals.codesDirty, false);
 });

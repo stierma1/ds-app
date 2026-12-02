@@ -26,6 +26,7 @@ function isIterable<T>(value: unknown): value is Iterable<T> {
  */
 export class RangeMinimumQuery<T> {
   private readonly _compare: Comparator<T>;
+  private readonly _numeric: boolean;
   private _values: T[] = [];
   private _levels: number[][] = [];
 
@@ -41,6 +42,7 @@ export class RangeMinimumQuery<T> {
   ) {
     if (typeof valuesOrOptions === "function") {
       this._compare = resolveComparator(valuesOrOptions);
+      this._numeric = false;
       return;
     }
     if (
@@ -48,11 +50,13 @@ export class RangeMinimumQuery<T> {
       !("compare" in (valuesOrOptions as object))
     ) {
       this._compare = resolveComparator(options.compare);
+      this._numeric = options.compare === undefined;
       this.build(valuesOrOptions);
       return;
     }
     const resolved = valuesOrOptions as RangeMinimumQueryOptions<T>;
     this._compare = resolveComparator(resolved.compare);
+    this._numeric = resolved.compare === undefined;
   }
 
   /** O(1): number of indexed values. */
@@ -65,6 +69,9 @@ export class RangeMinimumQuery<T> {
     const collected: T[] = [];
     for (const value of values) {
       assertDefined(value, "value");
+      if (this._numeric && typeof value === "number" && Number.isNaN(value)) {
+        throw new TypeError("numeric RMQ values must not be NaN");
+      }
       collected.push(value);
     }
     this._values = collected;
@@ -97,11 +104,9 @@ export class RangeMinimumQuery<T> {
     if (lo === hi) {
       throw new RangeError("range must be non-empty");
     }
-    let level = 0;
+    // `Math.clz32` yields floor(log2(length)) in O(1); `length >= 1` here.
     const length = hi - lo;
-    while (1 << (level + 1) <= length) {
-      level++;
-    }
+    const level = 31 - Math.clz32(length);
     const span = 1 << level;
     const table = this._levels[level] as number[];
     return this.choose(table[lo] as number, table[hi - span] as number);

@@ -6,12 +6,12 @@ import {
   euclideanDistanceSquared,
   NearestCollector,
   pointInBounds,
-  pointsEqual,
   resolvePointOptions,
   sortCandidates,
   validateBounds,
   validatePoint,
   validateRadius,
+  withinRadius,
 } from "./geometry.ts";
 import type {
   DistanceCandidate,
@@ -24,6 +24,14 @@ import type {
   PointIndexOptions,
   SpatialEntry,
 } from "./types.ts";
+
+/** Tombstone budget before the shared entry list is compacted in place. */
+const COMPACTION_THRESHOLD = 32;
+
+/** O(d): exact-coordinate key; `pointsEqual` and `Number#toString` make this a faithful map key. */
+function pointKey(point: Point): string {
+  return point.join(",");
+}
 
 /**
  * Shared container plumbing for the point indexes: dimension and metric resolution, defensive
@@ -42,6 +50,8 @@ export abstract class PointIndexBase<T>
   readonly leafSize: number;
   protected readonly euclidean: boolean;
   protected entries: SpatialEntry<T>[] = [];
+  /** Live entries keyed by exact coordinates, so deletion does not scan every entry. */
+  private _byPoint = new Map<string, SpatialEntry<T>[]>();
   protected _nextSeq = 0;
 
   protected constructor(options: PointIndexOptions | undefined) {
@@ -100,30 +110,43 @@ export abstract class PointIndexBase<T>
       active: true,
     };
     this.entries.push(entry);
+    const key = pointKey(copy);
+    const bucket = this._byPoint.get(key);
+    if (bucket === undefined) {
+      this._byPoint.set(key, [entry]);
+    } else {
+      bucket.push(entry);
+    }
     this._size++;
     this.onInsert(entry);
     this.touch();
   }
 
   /**
-   * O(d + n) for the lazy-rebuild indexes and O(d + h) for the kd-tree: removes the first active
-   * entry matching `point` and, when supplied, `value`. Returns false when nothing matches.
+   * O(d + m): removes the first active entry at `point` and, when supplied, with `value`, where `m`
+   * is the number of entries at those coordinates. A coordinate lookup replaces the former full
+   * scan, so delete no longer costs O(n).
    */
   delete(point: Point, value?: T): boolean {
     const target = validatePoint(point, this.dimensions);
-    for (const entry of this.entries) {
-      if (!entry.active) {
-        continue;
-      }
-      if (!pointsEqual(entry.point, target)) {
-        continue;
-      }
+    const key = pointKey(target);
+    const bucket = this._byPoint.get(key);
+    if (bucket === undefined) {
+      return false;
+    }
+    for (let index = 0; index < bucket.length; index++) {
+      const entry = bucket[index] as SpatialEntry<T>;
       if (value !== undefined && entry.value !== value) {
         continue;
       }
       entry.active = false;
+      bucket.splice(index, 1);
+      if (bucket.length === 0) {
+        this._byPoint.delete(key);
+      }
       this._size--;
       this.onDelete(entry);
+      this.compactEntries();
       this.touch();
       return true;
     }
@@ -133,6 +156,7 @@ export abstract class PointIndexBase<T>
   /** O(1): discards all entries and resets structure-specific state. */
   override clear(): void {
     this.entries = [];
+    this._byPoint = new Map();
     this._size = 0;
     this._nextSeq = 0;
     this.onClear();
@@ -247,6 +271,23 @@ export abstract class PointIndexBase<T>
     return this.entries.filter((entry) => entry.active);
   }
 
+  /**
+   * O(n) when it runs, O(1) amortized per delete: physically drops tombstoned entries once they
+   * number at least 32 and at least the live count, so each O(n) pass is paid for by that many
+   * deletions. The live entry objects are unchanged, so structure-specific references stay valid;
+   * this only keeps the shared entry list (used by scans, serialization, and rebuilds) within
+   * twice the live size.
+   */
+  protected compactEntries(): void {
+    const inactive = this.entries.length - this._size;
+    // Amortized O(1) per delete: compact only after tombstones outnumber live entries, so the
+    // filtering cost is charged to at least as many deletions.
+    if (inactive < COMPACTION_THRESHOLD || inactive < this._size) {
+      return;
+    }
+    this.entries = this.entries.filter((entry) => entry.active);
+  }
+
   /** O(n·d): replaces the contents from `[point, value]` pairs without touching the structure. */
   protected load(points: Iterable<readonly [Point, T]>): void {
     const entries: SpatialEntry<T>[] = [];
@@ -265,6 +306,16 @@ export abstract class PointIndexBase<T>
       });
     }
     this.entries = entries;
+    this._byPoint = new Map();
+    for (const entry of entries) {
+      const key = pointKey(entry.point);
+      const bucket = this._byPoint.get(key);
+      if (bucket === undefined) {
+        this._byPoint.set(key, [entry]);
+      } else {
+        bucket.push(entry);
+      }
+    }
     this._size = entries.length;
     this._nextSeq = seq;
     this.onClear();
@@ -282,7 +333,10 @@ export abstract class PointIndexBase<T>
     return found.map((entry) => entry.value);
   }
 
-  /** O(n log k): up to `k` nearest active entries from a linear scan. */
+  /**
+   * O(n log k + k log k): up to `k` nearest active entries from a linear scan through a bounded
+   * max-heap; O(n) for a constant k.
+   */
   protected scanNearest(point: Point, k: number): DistanceCandidate<T>[] {
     const collector = new NearestCollector<T>(k);
     for (const entry of this.entries) {
@@ -305,7 +359,7 @@ export abstract class PointIndexBase<T>
         continue;
       }
       const distance = this.distance(point, entry.point);
-      if (distance <= radius) {
+      if (withinRadius(distance, radius)) {
         candidates.push({ value: entry.value, distance, seq: entry.seq });
       }
     }

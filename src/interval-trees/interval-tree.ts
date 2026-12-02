@@ -248,11 +248,24 @@ export class IntervalTree<T> extends IntervalIndexBase<T> {
     if (node === null || node.maxHi < query.lo || node.minLo > query.hi) {
       return;
     }
-    for (const entry of node.byLo) {
-      if (
-        entry.interval.lo <= query.hi &&
-        entry.interval.hi >= query.lo
-      ) {
+    // Every interval at a node contains its center, so the side of the query relative to the center
+    // determines an early-stopping prefix of one sorted list instead of a full-list scan.
+    if (query.hi < node.center) {
+      for (const entry of node.byLo) {
+        if (entry.interval.lo > query.hi) {
+          break;
+        }
+        found.push(entry);
+      }
+    } else if (query.lo > node.center) {
+      for (const entry of node.byHi) {
+        if (entry.interval.hi < query.lo) {
+          break;
+        }
+        found.push(entry);
+      }
+    } else {
+      for (const entry of node.byLo) {
         found.push(entry);
       }
     }

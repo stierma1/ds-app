@@ -70,7 +70,71 @@ export function boxesIntersect(a: Bounds, b: Bounds): boolean {
   return true;
 }
 
-/** O(d): squared Euclidean distance from `point` to the closest point of the closed box. */
+/**
+ * O(d), allocation-free: Euclidean distance from `point` to the closest point of the closed box.
+ * The per-axis gaps are scaled by the largest gap before squaring, so the result neither overflows
+ * for huge finite coordinates nor loses precision to subnormal squares for tiny ones; it stays
+ * within a few ulps of the exact value at every scale (see `exceedsPruneBound`).
+ */
+export function boxDistance(point: Point, bounds: Bounds): number {
+  let largest = 0;
+  for (let axis = 0; axis < point.length; axis++) {
+    const gap = axisGap(point, bounds, axis);
+    if (gap > largest) {
+      largest = gap;
+    }
+  }
+  if (largest === 0 || largest === Number.POSITIVE_INFINITY) {
+    return largest;
+  }
+  let sum = 0;
+  for (let axis = 0; axis < point.length; axis++) {
+    const ratio = axisGap(point, bounds, axis) / largest;
+    sum += ratio * ratio;
+  }
+  return largest * Math.sqrt(sum);
+}
+
+/** O(1): distance from `point` to the closed box along one axis; zero inside the slab. */
+function axisGap(point: Point, bounds: Bounds, axis: number): number {
+  const coordinate = point[axis] as number;
+  const min = bounds.min[axis] as number;
+  if (coordinate < min) {
+    return min - coordinate;
+  }
+  const max = bounds.max[axis] as number;
+  return coordinate > max ? coordinate - max : 0;
+}
+
+/** Relative slack for pruning comparisons: about 2^-40, far above the few-ulp error of either side. */
+const PRUNE_RELATIVE_SLACK = 2 ** -40;
+/** Absolute floor of a few subnormal ulps, which only matters when both sides are subnormal. */
+const PRUNE_ABSOLUTE_SLACK = 16 * Number.MIN_VALUE;
+
+/**
+ * O(1): true when a cell at `boxDistance` from the query can be skipped because every point in it
+ * is farther than `limit` (the current k-th distance or the query radius). The slack is relative to
+ * the compared magnitudes, so pruning behaves identically at every scale from subnormal to 1e308;
+ * it only has to absorb the rounding difference between the box distance and a point distance
+ * computed by the metric, so a point exactly on the boundary is never pruned. Reported results are
+ * still filtered with the exact predicate.
+ */
+export function exceedsPruneBound(boxDistance: number, limit: number): boolean {
+  if (!(boxDistance > limit)) {
+    return false;
+  }
+  const scale = Math.max(Math.abs(boxDistance), Math.abs(limit));
+  if (!Number.isFinite(scale)) {
+    return boxDistance === Number.POSITIVE_INFINITY && Number.isFinite(limit);
+  }
+  return boxDistance - limit >
+    Math.max(scale * PRUNE_RELATIVE_SLACK, PRUNE_ABSOLUTE_SLACK);
+}
+
+/**
+ * O(d): squared Euclidean distance from `point` to the closest point of the closed box. It can
+ * overflow for huge coordinates; the query walks use `boxDistance` instead.
+ */
 export function boxDistanceSquared(point: Point, bounds: Bounds): number {
   let sum = 0;
   for (let axis = 0; axis < point.length; axis++) {
@@ -103,12 +167,23 @@ export function mortonCode(
   for (let axis = 0; axis < dimensions; axis++) {
     const min = bounds.min[axis] as number;
     const max = bounds.max[axis] as number;
+    const coordinate = point[axis] as number;
     const span = max - min;
-    if (span <= 0) {
-      quantized[axis] = 0;
-      continue;
+    let normalized: number;
+    if (max === min) {
+      normalized = 0;
+    } else if (Number.isFinite(span)) {
+      normalized = (coordinate - min) / span;
+    } else {
+      // The span overflows for a valid huge universe; normalize in a scaled space instead.
+      const magnitude = Math.max(Math.abs(min), Math.abs(max), Math.abs(coordinate), 1);
+      const low = min / magnitude;
+      const high = max / magnitude;
+      normalized = (coordinate / magnitude - low) / (high - low);
     }
-    const normalized = ((point[axis] as number) - min) / span;
+    if (!Number.isFinite(normalized)) {
+      normalized = 0;
+    }
     const value = Math.floor(normalized * scale);
     quantized[axis] = Math.min(scale - 1, Math.max(0, value));
   }
@@ -148,17 +223,35 @@ export function mortonCellBounds(
   const min = new Array<number>(dimensions);
   const max = new Array<number>(dimensions);
   for (let axis = 0; axis < dimensions; axis++) {
-    const origin = bounds.min[axis] as number;
-    const span = (bounds.max[axis] as number) - origin;
+    const low = bounds.min[axis] as number;
+    const high = bounds.max[axis] as number;
     const cell = quantized[axis] as number;
+    let lowValue = low;
+    let highValue = high;
+    if (high !== low) {
+      // Interpolate in a scaled space so a span that overflows to Infinity still yields finite
+      // cell corners (multiplying the normalized fraction back by the same magnitude).
+      const magnitude = Math.max(Math.abs(low), Math.abs(high), 1);
+      const normalizedLow = low / magnitude;
+      const normalizedHigh = high / magnitude;
+      const delta = normalizedHigh - normalizedLow;
+      lowValue = (normalizedLow + (cell / scale) * delta) * magnitude;
+      highValue =
+        cell >= scale - 1
+          ? high
+          : (normalizedLow + ((cell + 1) / scale) * delta) * magnitude;
+    }
     // Pad by a few ulps so floating-point round-off can never exclude the
     // point that generated the code. Exact point tests still filter results.
-    const pad = Math.abs(span) * Number.EPSILON * 8;
-    min[axis] = origin + (cell / scale) * span - pad;
-    max[axis] =
-      cell >= scale - 1
-        ? (bounds.max[axis] as number) + pad
-        : origin + ((cell + 1) / scale) * span + pad;
+    // The interpolation error is relative to the universe's magnitude on this axis, not to the
+    // cell's own corners, and there is no absolute floor other than a few subnormal ulps: a floor
+    // of 1 would swamp every cell of a tiny universe.
+    const pad = Math.max(
+      Math.max(Math.abs(low), Math.abs(high)) * Number.EPSILON * 8,
+      4 * Number.MIN_VALUE,
+    );
+    min[axis] = lowValue - pad;
+    max[axis] = highValue + pad;
   }
   return { min, max };
 }

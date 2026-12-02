@@ -57,7 +57,11 @@ export interface SegmentTreeOptions<T> {
   apply?: (aggregate: T, update: T, length: number) => T;
   /** Compose two pending lazy updates; defaults to numeric addition. */
   compose?: (previous: T, next: T) => T;
-  /** Equality used by `validate`; defaults to `Object.is`. */
+  /**
+   * Equality used by `validate`. The default compares numbers exactly while the data are safe
+   * integers and otherwise allows only the accumulated floating-point rounding error; other values
+   * use `Object.is`.
+   */
   equals?: (a: T, b: T) => boolean;
 }
 

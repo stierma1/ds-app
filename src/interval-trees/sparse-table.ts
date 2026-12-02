@@ -37,6 +37,7 @@ export class SparseTable<T>
   private readonly _equals: (a: T, b: T) => boolean;
   private _values: T[] = [];
   private _levels: T[][] = [];
+  private readonly _numeric: boolean;
 
   /** O(1); an iterable first argument is treated as the initial values. */
   constructor(options?: SparseTableOptions<T> | Iterable<T>);
@@ -57,6 +58,7 @@ export class SparseTable<T>
         ? resolved.identity
         : (Number.POSITIVE_INFINITY as unknown as T);
       this._equals = resolved.equals ?? Object.is;
+      this._numeric = false;
       return;
     }
     const iterable =
@@ -67,6 +69,7 @@ export class SparseTable<T>
       ? resolved.identity
       : (Number.POSITIVE_INFINITY as unknown as T);
     this._equals = resolved.equals ?? Object.is;
+    this._numeric = resolved.combine === undefined;
     if (iterable) {
       this.build(options as Iterable<T>);
     }
@@ -77,6 +80,9 @@ export class SparseTable<T>
     const collected: T[] = [];
     for (const value of values) {
       assertDefined(value, "value");
+      if (this._numeric && typeof value === "number" && Number.isNaN(value)) {
+        throw new TypeError("numeric SparseTable values must not be NaN");
+      }
       collected.push(value);
     }
     this._values = collected;
@@ -109,10 +115,8 @@ export class SparseTable<T>
     if (length === 0) {
       return this._identity;
     }
-    let level = 0;
-    while (1 << (level + 1) <= length) {
-      level++;
-    }
+    // `Math.clz32` yields floor(log2(length)) in O(1); `length >= 1` here.
+    const level = 31 - Math.clz32(length);
     const span = 1 << level;
     const table = this._levels[level] as T[];
     return this._combine(

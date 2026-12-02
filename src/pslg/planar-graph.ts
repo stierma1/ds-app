@@ -5,6 +5,7 @@ import {
   cross,
   distanceSquared,
   EPSILON,
+  coordinateTolerance,
   pointInPolygon,
   pointOnSegment,
   pointInTriangle,
@@ -63,12 +64,11 @@ interface OverlaySegment {
 }
 
 const OUTER_FACE: FaceId = 0;
-const COORDINATE_SCALE = 1e9;
 
 function coordinateKey(point: XY): string {
-  const x = Math.round(point[0] * COORDINATE_SCALE) || 0;
-  const y = Math.round(point[1] * COORDINATE_SCALE) || 0;
-  return `${x},${y}`;
+  // Exact text is intentional: rounding to a fixed grid collapses sub-1e-9 geometry. Near-equal
+  // points are merged by `addPoint` with a scale-aware tolerance before this key is assigned.
+  return `${point[0]},${point[1]}`;
 }
 
 function edgeKey(a: VertexId, b: VertexId): string {
@@ -83,6 +83,21 @@ function pointKey(a: XY, b: XY): string {
 
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
+}
+
+/** O(n): axis-aligned bounding box `[minX, minY, maxX, maxY]` of a ring. */
+function ringBox(ring: readonly XY[]): [number, number, number, number] {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const point of ring) {
+    minX = Math.min(minX, point[0]);
+    minY = Math.min(minY, point[1]);
+    maxX = Math.max(maxX, point[0]);
+    maxY = Math.max(maxY, point[1]);
+  }
+  return [minX, minY, maxX, maxY];
 }
 
 function ringSpan(ring: VertexId[], coords: (id: VertexId) => XY): number {
@@ -116,17 +131,20 @@ function earClip(
   const extent = ringSpan(ring, coords);
   const scale = extent > 0 ? extent : 1;
   const areaTolerance = 1e-12 * scale * scale;
+  const guardLimit = ring.length * ring.length + 16;
   let guard = 0;
   while (ring.length > 3) {
-    if (guard++ > ring.length * ring.length + 16) {
+    if (guard++ > guardLimit) {
       break;
     }
     const count = ring.length;
     let clipped = false;
     for (let index = 0; index < count; index++) {
-      const previous = ring[(index - 1 + count) % count] as VertexId;
+      const previousIndex = (index - 1 + count) % count;
+      const nextIndex = (index + 1) % count;
+      const previous = ring[previousIndex] as VertexId;
       const current = ring[index] as VertexId;
-      const next = ring[(index + 1) % count] as VertexId;
+      const next = ring[nextIndex] as VertexId;
       const a = coords(previous);
       const b = coords(current);
       const c = coords(next);
@@ -135,11 +153,7 @@ function earClip(
       }
       let blocked = false;
       for (let other = 0; other < count; other++) {
-        if (
-          other === index ||
-          other === (index - 1 + count) % count ||
-          other === (index + 1) % count
-        ) {
+        if (other === index || other === previousIndex || other === nextIndex) {
           continue;
         }
         const candidate = coords(ring[other] as VertexId);
@@ -150,9 +164,45 @@ function earClip(
         ) {
           continue;
         }
-        if (pointInTriangle(candidate, a, b, c)) {
+        // Use strict interior: vertices lying exactly on the candidate ear's boundary (common in
+        // the weak ring produced by hole bridges) do not block the ear.
+        if (
+          cross(a, b, candidate) > areaTolerance &&
+          cross(b, c, candidate) > areaTolerance &&
+          cross(c, a, candidate) > areaTolerance
+        ) {
           blocked = true;
           break;
+        }
+      }
+      if (!blocked) {
+        // The candidate diagonal must not cross or touch any non-adjacent ring edge. A weak ring
+        // formed by hole bridges can otherwise yield a diagonal that cuts across another hole.
+        const diagonal = [a, c] as const;
+        for (let other = 0; other < count; other++) {
+          const edgeStart = other;
+          const edgeEnd = (other + 1) % count;
+          if (
+            edgeStart === index ||
+            edgeEnd === index ||
+            edgeStart === previousIndex ||
+            edgeEnd === previousIndex ||
+            edgeStart === nextIndex ||
+            edgeEnd === nextIndex
+          ) {
+            continue;
+          }
+          if (
+            !bridgeIntersectionAllowed(
+              diagonal[0],
+              diagonal[1],
+              coords(ring[edgeStart] as VertexId),
+              coords(ring[edgeEnd] as VertexId),
+            )
+          ) {
+            blocked = true;
+            break;
+          }
         }
       }
       if (blocked) {
@@ -167,15 +217,49 @@ function earClip(
       continue;
     }
     for (let index = 0; index < count; index++) {
-      const previous = ring[(index - 1 + count) % count] as VertexId;
+      const previousIndex = (index - 1 + count) % count;
+      const nextIndex = (index + 1) % count;
+      const previous = ring[previousIndex] as VertexId;
       const current = ring[index] as VertexId;
-      const next = ring[(index + 1) % count] as VertexId;
-      if (cross(coords(previous), coords(current), coords(next)) > areaTolerance) {
-        diagonals.push([previous, next]);
-        ring.splice(index, 1);
-        clipped = true;
-        break;
+      const next = ring[nextIndex] as VertexId;
+      const a = coords(previous);
+      const c = coords(next);
+      if (cross(a, coords(current), c) <= areaTolerance) {
+        continue;
       }
+      let valid = true;
+      for (let other = 0; other < count; other++) {
+        const edgeStart = other;
+        const edgeEnd = (other + 1) % count;
+        if (
+          edgeStart === index ||
+          edgeEnd === index ||
+          edgeStart === previousIndex ||
+          edgeEnd === previousIndex ||
+          edgeStart === nextIndex ||
+          edgeEnd === nextIndex
+        ) {
+          continue;
+        }
+        if (
+          !bridgeIntersectionAllowed(
+            a,
+            c,
+            coords(ring[edgeStart] as VertexId),
+            coords(ring[edgeEnd] as VertexId),
+          )
+        ) {
+          valid = false;
+          break;
+        }
+      }
+      if (!valid) {
+        continue;
+      }
+      diagonals.push([previous, next]);
+      ring.splice(index, 1);
+      clipped = true;
+      break;
     }
     if (!clipped) {
       break;
@@ -206,114 +290,6 @@ function bridgeIntersectionAllowed(
   return atA || atB;
 }
 
-/** O(n): true when the bridge `from`-`to` is internal to the face and crosses no boundary. */
-function bridgeVisible(
-  from: XY,
-  to: XY,
-  ring: readonly VertexId[],
-  hole: readonly VertexId[],
-  allHoles: readonly VertexId[][],
-  outer: readonly VertexId[],
-  coords: (id: VertexId) => XY,
-): boolean {
-  for (let index = 0; index < ring.length; index++) {
-    const a = coords(ring[index] as VertexId);
-    const b = coords(ring[(index + 1) % ring.length] as VertexId);
-    if (!bridgeIntersectionAllowed(from, to, a, b)) {
-      return false;
-    }
-  }
-  for (let index = 0; index < hole.length; index++) {
-    const a = coords(hole[index] as VertexId);
-    const b = coords(hole[(index + 1) % hole.length] as VertexId);
-    if (!bridgeIntersectionAllowed(from, to, a, b)) {
-      return false;
-    }
-  }
-  for (const other of allHoles) {
-    if (other === hole) {
-      continue;
-    }
-    for (let index = 0; index < other.length; index++) {
-      const a = coords(other[index] as VertexId);
-      const b = coords(other[(index + 1) % other.length] as VertexId);
-      if (!bridgeIntersectionAllowed(from, to, a, b)) {
-        return false;
-      }
-    }
-  }
-  const midpoint: XY = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
-  if (pointInPolygon(midpoint, outer.map(coords)) !== 1) {
-    return false;
-  }
-  for (const other of allHoles) {
-    if (pointInPolygon(midpoint, other.map(coords)) === 1) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** O(n²): splices one hole into the outer ring along the shortest visible bridge. */
-function mergeHole(
-  ring: VertexId[],
-  hole: VertexId[],
-  allHoles: readonly VertexId[][],
-  outer: readonly VertexId[],
-  coords: (id: VertexId) => XY,
-  bridges: Array<[VertexId, VertexId]>,
-): VertexId[] {
-  let best: { ringIndex: number; holeIndex: number; length: number } | null = null;
-  for (let ringIndex = 0; ringIndex < ring.length; ringIndex++) {
-    const from = coords(ring[ringIndex] as VertexId);
-    for (let holeIndex = 0; holeIndex < hole.length; holeIndex++) {
-      const to = coords(hole[holeIndex] as VertexId);
-      if (samePoint(from, to, EPSILON)) {
-        continue;
-      }
-      if (best !== null && distanceSquared(from, to) >= best.length) {
-        continue;
-      }
-      if (!bridgeVisible(from, to, ring, hole, allHoles, outer, coords)) {
-        continue;
-      }
-      best = {
-        ringIndex,
-        holeIndex,
-        length: distanceSquared(from, to),
-      };
-    }
-  }
-  if (best === null) {
-    return ring;
-  }
-  bridges.push([
-    ring[best.ringIndex] as VertexId,
-    hole[best.holeIndex] as VertexId,
-  ]);
-  return [
-    ...ring.slice(0, best.ringIndex + 1),
-    ...hole.slice(best.holeIndex),
-    ...hole.slice(0, best.holeIndex + 1),
-    ring[best.ringIndex] as VertexId,
-    ...ring.slice(best.ringIndex + 1),
-  ];
-}
-
-/** O(n²): triangulates one face, bridging holes before ear clipping. */
-function triangulateFace(
-  outer: VertexId[],
-  holes: VertexId[][],
-  coords: (id: VertexId) => XY,
-): Array<[VertexId, VertexId]> {
-  let ring = outer.slice();
-  const bridges: Array<[VertexId, VertexId]> = [];
-  for (const hole of holes) {
-    ring = mergeHole(ring, hole, holes, outer, coords, bridges);
-  }
-  return [...bridges, ...earClip(ring, coords)];
-}
-
 /**
  * A planar straight-line graph in doubly connected edge list (DCEL) form. Every undirected edge
  * is stored as two half-edges; `next` walks counterclockwise around the incident face. The graph may
@@ -332,6 +308,11 @@ export class PlanarGraph {
   private _locSlabs: LocationSlab[] = [];
   private _locRegionFace: FaceId[] = [];
   private _locSegments: OverlaySegment[] = [];
+  private _locTolerance = 0;
+  /** Boundary-cycle key of each hole cycle -> key of its enclosing face ("" for the outer face). */
+  private _holeTargets = new Map<string, string>();
+  /** Keys (joined half-edge ids) of the bounded faces' outer cycles after the last rebuild. */
+  private _primaryKeys = new Set<string>();
 
   constructor() {
     this._faces = [this.makeOuterFace()];
@@ -373,7 +354,10 @@ export class PlanarGraph {
     return id;
   }
 
-  /** O(deg + E): removes a vertex together with every incident edge. */
+  /**
+   * O(V + E) typical, O(V + E log Δ + H·r) worst (see doc 16): removes a vertex together with
+   * every incident edge and rebuilds the cycles.
+   */
   removeVertex(v: VertexId): boolean {
     if (!this.isActiveVertex(v)) {
       return false;
@@ -396,10 +380,22 @@ export class PlanarGraph {
   }
 
   /**
-   * O(V + E): inserts an undirected edge if its interior crosses no existing edge, does not pass
-   * through another vertex, and is not a duplicate or a self-loop. Returns the `u -> v` half-edge.
+   * O(V + E) typical, O(V + E log Δ + H·r) worst (see doc 16): inserts an undirected edge if its
+   * interior crosses no existing edge, does not pass through another vertex, and is not a
+   * duplicate or a self-loop. Returns the `u -> v` half-edge.
    */
   addEdge(u: VertexId, v: VertexId): HalfEdgeId {
+    const base = this.checkedInsert(u, v);
+    this.rebuild();
+    return base;
+  }
+
+  /**
+   * O(V + E): validates the edge exactly like `addEdge` and appends its half-edge pair without
+   * rebuilding the cycles. Callers that insert many edges rebuild once at the end. Throws before
+   * mutating anything when the edge is rejected.
+   */
+  private checkedInsert(u: VertexId, v: VertexId): HalfEdgeId {
     this.assertVertex(u);
     this.assertVertex(v);
     if (u === v) {
@@ -413,7 +409,7 @@ export class PlanarGraph {
     if (this._edgeLookup.has(edgeKey(u, v))) {
       throw new RangeError("duplicate edge");
     }
-    this.assertEdgeClear(a, b);
+    this.assertEdgeClear(u, v, a, b);
     for (let index = 0; index < this._vertices.length; index++) {
       const vertex = this._vertices[index] as VertexRecord;
       if (!vertex.active) {
@@ -452,11 +448,13 @@ export class PlanarGraph {
     );
     this._halfEdgeCount += 2;
     this._edgeLookup.set(edgeKey(u, v), base);
-    this.rebuild();
     return base;
   }
 
-  /** O(E): removes the undirected edge containing half-edge `e`. */
+  /**
+   * O(V + E) typical, O(V + E log Δ + H·r) worst (see doc 16): removes the undirected edge
+   * containing half-edge `e` and rebuilds the cycles.
+   */
   removeEdge(e: HalfEdgeId): boolean {
     if (!Number.isInteger(e) || e < 0 || e >= this._halfEdges.length) {
       return false;
@@ -546,7 +544,8 @@ export class PlanarGraph {
   }
 
   /**
-   * O(n log n) expected: builds the slab search structure. The seed is accepted for
+   * O(n² log n) worst case, O(n²) space: builds the slab search structure (O(n) slabs, each sorting
+   * the segments that span it). The seed is accepted for
    * reproducibility, matching the randomized trapezoidal-map interface.
    */
   buildLocation(options?: LocationOptions): void {
@@ -576,48 +575,347 @@ export class PlanarGraph {
   triangulate(): PlanarGraph {
     const result = new PlanarGraph();
     const mapping = new Map<VertexId, VertexId>();
-    const coords = (id: VertexId): XY => {
-      const vertex = this._vertices[id] as VertexRecord;
-      return [vertex.x, vertex.y];
-    };
     for (const vertex of this.vertices()) {
       mapping.set(
         vertex,
         result.addVertex(this._vertices[vertex].x, this._vertices[vertex].y),
       );
     }
-    const existing = new Set<string>();
+    // This graph is already a valid embedding, so its edges are copied in one batch with a single
+    // rebuild instead of one collision check and rebuild per edge (O(E·(V + E)) before).
+    const copies: Array<[VertexId, VertexId]> = [];
     for (const base of this.activeEdgeBases()) {
       const halfEdge = this._halfEdges[base] as HalfEdgeRecord;
       const twin = this._halfEdges[halfEdge.twin] as HalfEdgeRecord;
-      const source = mapping.get(halfEdge.origin) as VertexId;
-      const target = mapping.get(twin.origin) as VertexId;
-      result.addEdge(source, target);
-      existing.add(edgeKey(source, target));
+      copies.push([
+        mapping.get(halfEdge.origin) as VertexId,
+        mapping.get(twin.origin) as VertexId,
+      ]);
     }
-    for (let faceIndex = 1; faceIndex < this._faces.length; faceIndex++) {
-      const face = this._faces[faceIndex] as FaceRecord;
+    result.appendEdgesUnchecked(copies);
+    this.earClipSimpleFaces(result);
+    this.triangulateFaces(result);
+    return result;
+  }
+
+  /**
+   * O(n²): batch ear-clipping for faces that are a single simple ring with no isolated interior
+   * vertices. This is the common large-polygon case and avoids a full graph rebuild per diagonal.
+   */
+  private earClipSimpleFaces(result: PlanarGraph): void {
+    const diagonals: Array<[VertexId, VertexId]> = [];
+    for (let faceIndex = 1; faceIndex < result._faces.length; faceIndex++) {
+      const face = result._faces[faceIndex] as FaceRecord;
       if (face.outerCycle < 0) {
         continue;
       }
-      const outer = this.cycleVertices(face.outerCycle);
-      const holes = face.holes.map((rep) => this.cycleVertices(rep));
-      const diagonals = triangulateFace(outer, holes, coords);
-      for (const [from, to] of diagonals) {
-        if (from === to || samePoint(coords(from), coords(to), EPSILON)) {
-          continue;
-        }
-        const mappedFrom = mapping.get(from) as VertexId;
-        const mappedTo = mapping.get(to) as VertexId;
-        const key = edgeKey(mappedFrom, mappedTo);
-        if (existing.has(key)) {
-          continue;
-        }
-        result.addEdge(mappedFrom, mappedTo);
-        existing.add(key);
+      const outer = result.cycleVertices(face.outerCycle);
+      const holes = face.holes.map((rep) => result.cycleVertices(rep));
+      if (holes.length > 0 || outer.length <= 3) {
+        continue;
+      }
+      if (this.findInteriorVertex(result, outer, holes) !== null) {
+        continue;
+      }
+      for (const [from, to] of earClip(
+        outer,
+        (id) => this.vertexPoint(result, id),
+      )) {
+        diagonals.push([from, to]);
       }
     }
-    return result;
+    // Every diagonal is validated against the current embedding and against the diagonals already
+    // accepted in this batch, then all of them are inserted with a single rebuild. A diagonal that
+    // fails validation is skipped; `triangulateFaces` finishes any face it leaves open.
+    const accepted: Array<[VertexId, VertexId]> = [];
+    const acceptedKeys = new Set<string>();
+    for (const [from, to] of diagonals) {
+      const key = edgeKey(from, to);
+      if (from === to || result._edgeLookup.has(key) || acceptedKeys.has(key)) {
+        continue;
+      }
+      if (!this.diagonalAllowed(result, from, to)) {
+        continue;
+      }
+      const a = this.vertexPoint(result, from);
+      const b = this.vertexPoint(result, to);
+      let clear = true;
+      for (const [otherFrom, otherTo] of accepted) {
+        if (
+          !bridgeIntersectionAllowed(
+            a,
+            b,
+            this.vertexPoint(result, otherFrom),
+            this.vertexPoint(result, otherTo),
+          )
+        ) {
+          clear = false;
+          break;
+        }
+      }
+      if (!clear) {
+        continue;
+      }
+      accepted.push([from, to]);
+      acceptedKeys.add(key);
+    }
+    result.appendEdgesUnchecked(accepted);
+  }
+
+  /**
+   * O(V + E + k): appends `k` edges already known to keep the embedding planar, then rebuilds once.
+   * Callers must have validated every edge (no crossings, overlaps, or duplicates).
+   */
+  private appendEdgesUnchecked(pairs: ReadonlyArray<[VertexId, VertexId]>): void {
+    let appended = false;
+    for (const [u, v] of pairs) {
+      const key = edgeKey(u, v);
+      if (u === v || this._edgeLookup.has(key)) {
+        continue;
+      }
+      const base = this._halfEdges.length;
+      this._halfEdges.push(
+        { origin: u, twin: base + 1, next: -1, prev: -1, face: -1, active: true },
+        { origin: v, twin: base, next: -1, prev: -1, face: -1, active: true },
+      );
+      this._halfEdgeCount += 2;
+      this._edgeLookup.set(key, base);
+      appended = true;
+    }
+    if (appended) {
+      this.rebuild();
+    }
+  }
+
+  /**
+   * Complex faces add valid bridges and diagonals until triangular; candidates are checked against
+   * the live embedding, so holes, isolated vertices, and collinear or duplicate coordinates cannot
+   * introduce a crossing edge. Simple faces take the O(n²) batch ear-clipping path instead.
+   */
+  private triangulateFaces(result: PlanarGraph): void {
+    const limit =
+      4 * (this._vertexCount + 1) * (this._vertexCount + 1) + 64;
+    for (let step = 0; step < limit; step++) {
+      let added = false;
+      for (let faceIndex = 1; faceIndex < result._faces.length; faceIndex++) {
+        const face = result._faces[faceIndex] as FaceRecord;
+        if (face.outerCycle < 0) {
+          continue;
+        }
+        const outer = result.cycleVertices(face.outerCycle);
+        const holes = face.holes.map((rep) => result.cycleVertices(rep));
+        if (holes.length > 0) {
+          const bridge = this.findBridge(result, outer, holes);
+          if (bridge !== null) {
+            result.addEdge(bridge[0], bridge[1]);
+            added = true;
+            break;
+          }
+          continue;
+        }
+        const interior = this.findInteriorVertex(result, outer, holes);
+        if (interior !== null) {
+          const bridge = this.findInteriorBridge(result, interior, outer, holes);
+          if (bridge !== null) {
+            result.addEdge(bridge[0], bridge[1]);
+            added = true;
+            break;
+          }
+        }
+        if (outer.length > 3) {
+          const diagonal = this.findDiagonal(result, outer);
+          if (diagonal !== null) {
+            result.addEdge(diagonal[0], diagonal[1]);
+            added = true;
+            break;
+          }
+        }
+      }
+      if (!added) {
+        return;
+      }
+    }
+  }
+
+  /** O(V + I · r) for I isolated vertices and r boundary vertices: an isolated vertex inside the face. */
+  private findInteriorVertex(
+    result: PlanarGraph,
+    outer: readonly VertexId[],
+    holes: readonly VertexId[][],
+  ): VertexId | null {
+    const boundary = new Set<VertexId>(outer);
+    for (const hole of holes) {
+      for (const vertex of hole) {
+        boundary.add(vertex);
+      }
+    }
+    for (const vertex of result.vertices()) {
+      // Only isolated vertices can sit strictly inside a face; vertices with edges lie on some
+      // boundary cycle (an outer ring or a hole of this or another face).
+      if (boundary.has(vertex) || (result._outgoing[vertex]?.length ?? 0) > 0) {
+        continue;
+      }
+      const point = this.vertexPoint(result, vertex);
+      if (this.insideFace(result, point, outer, holes)) {
+        return vertex;
+      }
+    }
+    return null;
+  }
+
+  /** O(V^2·E): the shortest valid edge from an isolated interior vertex to the boundary. */
+  private findInteriorBridge(
+    result: PlanarGraph,
+    interior: VertexId,
+    outer: readonly VertexId[],
+    holes: readonly VertexId[][],
+  ): [VertexId, VertexId] | null {
+    const a = this.vertexPoint(result, interior);
+    let best: { to: VertexId; length: number } | null = null;
+    const candidates = [...outer, ...holes.flat()];
+    for (const to of candidates) {
+      const b = this.vertexPoint(result, to);
+      const length = distanceSquared(a, b);
+      if (best !== null && length >= best.length) {
+        continue;
+      }
+      const midpoint: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      if (!this.insideFace(result, midpoint, outer, holes)) {
+        continue;
+      }
+      if (!this.diagonalAllowed(result, interior, to)) {
+        continue;
+      }
+      best = { to, length };
+    }
+    return best === null ? null : [interior, best.to];
+  }
+
+  /** O(V^2·E): the shortest bridge that connects the outer ring to one of its holes. */
+  private findBridge(
+    result: PlanarGraph,
+    outer: readonly VertexId[],
+    holes: readonly VertexId[][],
+  ): [VertexId, VertexId] | null {
+    let best: { from: VertexId; to: VertexId; length: number } | null = null;
+    for (const hole of holes) {
+      for (const from of outer) {
+        const a = this.vertexPoint(result, from);
+        for (const to of hole) {
+          const b = this.vertexPoint(result, to);
+          if (samePoint(a, b, EPSILON)) {
+            continue;
+          }
+          const length = distanceSquared(a, b);
+          if (best !== null && length >= best.length) {
+            continue;
+          }
+          const midpoint: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+          if (!this.insideFace(result, midpoint, outer, holes)) {
+            continue;
+          }
+          if (!this.diagonalAllowed(result, from, to)) {
+            continue;
+          }
+          best = { from, to, length };
+        }
+      }
+    }
+    return best === null ? null : [best.from, best.to];
+  }
+
+  /** O(V^2·E): a valid diagonal of a simple (possibly weak) face boundary. */
+  private findDiagonal(
+    result: PlanarGraph,
+    cycle: readonly VertexId[],
+  ): [VertexId, VertexId] | null {
+    let best: { from: VertexId; to: VertexId; length: number } | null = null;
+    const count = cycle.length;
+    const rings = cycle.map((id) => this.vertexPoint(result, id));
+    for (let first = 0; first < count; first++) {
+      for (let second = first + 2; second < count; second++) {
+        if (first === 0 && second === count - 1) {
+          continue;
+        }
+        const from = cycle[first] as VertexId;
+        const to = cycle[second] as VertexId;
+        const a = rings[first] as XY;
+        const b = rings[second] as XY;
+        if (samePoint(a, b, EPSILON)) {
+          continue;
+        }
+        const length = distanceSquared(a, b);
+        if (best !== null && length >= best.length) {
+          continue;
+        }
+        const midpoint: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        if (pointInPolygon(midpoint, rings) !== 1) {
+          continue;
+        }
+        if (!this.diagonalAllowed(result, from, to)) {
+          continue;
+        }
+        best = { from, to, length };
+      }
+    }
+    return best === null ? null : [best.from, best.to];
+  }
+
+  /** O(1): the stored coordinates of a vertex in `result`. */
+  private vertexPoint(graph: PlanarGraph, vertex: VertexId): XY {
+    const record = graph._vertices[vertex] as VertexRecord;
+    return [record.x, record.y];
+  }
+
+  /** O(r) for r boundary vertices: true when a point lies strictly inside `outer` minus `holes`. */
+  private insideFace(
+    result: PlanarGraph,
+    point: XY,
+    outer: readonly VertexId[],
+    holes: readonly VertexId[][],
+  ): boolean {
+    const outerRing = outer.map((id) => this.vertexPoint(result, id));
+    if (pointInPolygon(point, outerRing) !== 1) {
+      return false;
+    }
+    for (const hole of holes) {
+      const ring = hole.map((id) => this.vertexPoint(result, id));
+      if (pointInPolygon(point, ring) !== -1) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** O(V + E): true when the segment `from`-`to` crosses no edge and passes through no vertex. */
+  private diagonalAllowed(
+    result: PlanarGraph,
+    from: VertexId,
+    to: VertexId,
+  ): boolean {
+    const a = this.vertexPoint(result, from);
+    const b = this.vertexPoint(result, to);
+    if (samePoint(a, b, EPSILON)) {
+      return false;
+    }
+    for (const vertex of result.vertices()) {
+      if (vertex === from || vertex === to) {
+        continue;
+      }
+      if (pointOnSegment(this.vertexPoint(result, vertex), a, b)) {
+        return false;
+      }
+    }
+    for (const base of result.activeEdgeBases()) {
+      const halfEdge = result._halfEdges[base] as HalfEdgeRecord;
+      const twin = result._halfEdges[halfEdge.twin] as HalfEdgeRecord;
+      const c = this.vertexPoint(result, halfEdge.origin);
+      const d = this.vertexPoint(result, twin.origin);
+      if (!bridgeIntersectionAllowed(a, b, c, d)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** Returns the arrangement of both graphs as a new graph; neither input is mutated. */
@@ -626,11 +924,45 @@ export class PlanarGraph {
       throw new TypeError("other must be a PlanarGraph");
     }
     const points = new Map<string, XY>();
+    const pointKeys: string[] = [];
+    const pointList: XY[] = [];
+    let sceneMagnitude = 1;
+    for (const vertex of this.vertices()) {
+      const record = this._vertices[vertex] as VertexRecord;
+      sceneMagnitude = Math.max(sceneMagnitude, Math.abs(record.x), Math.abs(record.y));
+    }
+    for (const vertex of other.vertices()) {
+      const record = other._vertices[vertex] as VertexRecord;
+      sceneMagnitude = Math.max(sceneMagnitude, Math.abs(record.x), Math.abs(record.y));
+    }
+    const sceneTolerance = Number.EPSILON * sceneMagnitude * 64;
     const addPoint = (point: XY): string => {
-      const key = coordinateKey(point);
-      if (!points.has(key)) {
-        points.set(key, point);
+      // Intersection points computed from different segments can differ by a few ulps. Merge at a
+      // magnitude-scaled tolerance; a purely absolute epsilon is too small at large coordinates and
+      // produces near-coincident vertices that later make addEdge reject a valid arrangement.
+      const magnitude = Math.max(Math.abs(point[0]), Math.abs(point[1]), 1);
+      const mergeTolerance = Math.max(
+        sceneTolerance,
+        Number.EPSILON * magnitude * 32,
+      );
+      for (let index = 0; index < pointList.length; index++) {
+        const existing = pointList[index] as XY;
+        if (
+          Math.abs(existing[0] - point[0]) <= mergeTolerance &&
+          Math.abs(existing[1] - point[1]) <= mergeTolerance
+        ) {
+          return pointKeys[index] as string;
+        }
       }
+      const base = coordinateKey(point);
+      let key = base;
+      let suffix = 1;
+      while (points.has(key)) {
+        key = `${base}#${suffix++}`;
+      }
+      points.set(key, point);
+      pointKeys.push(key);
+      pointList.push(point);
       return key;
     };
 
@@ -651,7 +983,7 @@ export class PlanarGraph {
       if (keyA === keyB) {
         return;
       }
-      const key = pointKey(a, b);
+      const key = keyA < keyB ? `${keyA}|${keyB}` : `${keyB}|${keyA}`;
       if (seenSegments.has(key)) {
         return;
       }
@@ -727,7 +1059,10 @@ export class PlanarGraph {
         const dx = segment.b[0] - segment.a[0];
         const dy = segment.b[1] - segment.a[1];
         const lengthSquared = dx * dx + dy * dy;
-        if (lengthSquared <= EPSILON * EPSILON) {
+        // Scale-relative: an absolute epsilon here skipped every segment shorter than 1e-9, so
+        // tiny edges were never split at vertices lying on them.
+        const degenerate = coordinateTolerance(segment.a, segment.b);
+        if (lengthSquared <= degenerate * degenerate) {
           continue;
         }
         const t =
@@ -787,13 +1122,27 @@ export class PlanarGraph {
       if (from === undefined || to === undefined || from === to) {
         continue;
       }
-      result.addEdge(from, to);
+      // Each edge is still collision-checked against every edge inserted so far, but the cycles are
+      // rebuilt once at the end instead of after every edge.
+      result.checkedInsert(from, to);
     }
+    result.rebuild();
     return result;
   }
 
   /** O(V + E): checks the half-edge cycles, twin/next links, face cycles, and Euler's formula. */
   validate(): true | string {
+    // Mark every half-edge listed in its origin's incidence list once, so the incidence check below
+    // is O(1) per half-edge instead of an O(deg) list scan.
+    const listed = new Uint8Array(this._halfEdges.length);
+    for (let vertex = 0; vertex < this._outgoing.length; vertex++) {
+      for (const halfEdge of this._outgoing[vertex] ?? []) {
+        const record = this._halfEdges[halfEdge];
+        if (record !== undefined && record.origin === vertex) {
+          listed[halfEdge] = 1;
+        }
+      }
+    }
     for (let index = 0; index < this._vertices.length; index++) {
       const vertex = this._vertices[index] as VertexRecord;
       if (!vertex.active) {
@@ -848,7 +1197,7 @@ export class PlanarGraph {
       if (next.face !== halfEdge.face) {
         return `half-edge ${index} and its next edge have different faces`;
       }
-      if (!(this._outgoing[halfEdge.origin] ?? []).includes(index)) {
+      if (listed[index] !== 1) {
         return `half-edge ${index} is not incident to its origin`;
       }
     }
@@ -971,7 +1320,7 @@ export class PlanarGraph {
     this._halfEdgeCount -= 2;
   }
 
-  private assertEdgeClear(a: XY, b: XY): void {
+  private assertEdgeClear(u: VertexId, v: VertexId, a: XY, b: XY): void {
     for (const base of this.activeEdgeBases()) {
       const halfEdge = this._halfEdges[base] as HalfEdgeRecord;
       const twin = this._halfEdges[halfEdge.twin] as HalfEdgeRecord;
@@ -983,11 +1332,21 @@ export class PlanarGraph {
         (this._vertices[twin.origin] as VertexRecord).x,
         (this._vertices[twin.origin] as VertexRecord).y,
       ];
+      const sharesEndpoint =
+        halfEdge.origin === u ||
+        halfEdge.origin === v ||
+        twin.origin === u ||
+        twin.origin === v;
       const intersection = segmentIntersection(a, b, c, d);
       if (intersection.kind === "overlap") {
         throw new RangeError("edge overlaps an existing edge");
       }
       if (intersection.kind === "none") {
+        continue;
+      }
+      // Sharing a DCEL vertex is always legal; do not re-test the numerically recomputed point
+      // against an absolute epsilon, which is unreliable at large coordinates.
+      if (sharesEndpoint) {
         continue;
       }
       const point = intersection.point;
@@ -1080,32 +1439,36 @@ export class PlanarGraph {
       }
     }
 
-    let minX = Number.POSITIVE_INFINITY;
-    let maxX = Number.NEGATIVE_INFINITY;
-    let minY = Number.POSITIVE_INFINITY;
-    let maxY = Number.NEGATIVE_INFINITY;
-    for (const vertex of this._vertices) {
-      if (!vertex.active) {
-        continue;
-      }
-      minX = Math.min(minX, vertex.x);
-      maxX = Math.max(maxX, vertex.x);
-      minY = Math.min(minY, vertex.y);
-      maxY = Math.max(maxY, vertex.y);
-    }
-    const extent = Math.max(maxX - minX, maxY - minY);
-    const scale = extent > 0 ? extent : 1;
-    const areaTolerance = 1e-10 * scale * scale;
-
     const faces: FaceRecord[] = [this.makeOuterFace()];
-    const classified: Array<{ cycle: HalfEdgeId[]; area: number }> = [];
+    const classified: Array<{
+      cycle: HalfEdgeId[];
+      ring: XY[];
+      extent: number;
+      area: number;
+      tolerance: number;
+    }> = [];
     for (const cycle of cycles) {
       const ring = this.ringOf(cycle);
-      classified.push({ cycle, area: signedArea(ring) });
+      const extent = this.ringExtent(ring);
+      classified.push({
+        cycle,
+        ring,
+        extent,
+        area: signedArea(ring),
+        // Tolerance is relative to this boundary cycle's own size, never the whole graph, so a
+        // small component cannot be swallowed by a far-away feature.
+        tolerance: extent > 0
+          ? Number.EPSILON * extent * extent * 64
+          : 0,
+      });
     }
     const primaries: FaceRecord[] = [];
+    const primaryKeys = new Map<string, FaceRecord>();
+    const primaryBoxes = new Map<FaceRecord, [number, number, number, number]>();
+    const newPrimaries: FaceRecord[] = [];
+    const faceKeys = new Map<FaceRecord, string>();
     for (const entry of classified) {
-      if (entry.area <= areaTolerance) {
+      if (entry.area <= entry.tolerance) {
         continue;
       }
       const face: FaceRecord = {
@@ -1114,32 +1477,79 @@ export class PlanarGraph {
         cycles: [entry.cycle[0] as HalfEdgeId],
         outerCycle: entry.cycle[0] as HalfEdgeId,
         holes: [],
-        ring: this.ringOf(entry.cycle),
+        ring: entry.ring,
         holeRings: [],
         area: entry.area,
       };
       faces.push(face);
       primaries.push(face);
+      const key = entry.cycle.join(",");
+      primaryKeys.set(key, face);
+      faceKeys.set(face, key);
+      primaryBoxes.set(face, ringBox(entry.ring));
+      if (!this._primaryKeys.has(key)) {
+        newPrimaries.push(face);
+      }
       for (const halfEdge of entry.cycle) {
         (this._halfEdges[halfEdge] as HalfEdgeRecord).face = face.id;
       }
     }
 
     const outer = faces[OUTER_FACE] as FaceRecord;
+    const holeTargets = new Map<string, string>();
     for (const entry of classified) {
-      if (entry.area > areaTolerance) {
+      if (entry.area > entry.tolerance) {
         continue;
       }
-      const sample = this.sampleLeft(entry.cycle, extent);
-      let target: FaceRecord | undefined;
-      let bestArea = Number.POSITIVE_INFINITY;
-      for (const face of primaries) {
-        const classification = pointInPolygon(sample, face.ring);
-        if (classification === 1 && face.area < bestArea) {
-          target = face;
-          bestArea = face.area;
+      const sample = this.sampleLeft(entry.cycle, entry.extent);
+      const holeKey = entry.cycle.join(",");
+      const smallestContaining = (
+        candidates: readonly FaceRecord[],
+        limit: number,
+      ): FaceRecord | undefined => {
+        let found: FaceRecord | undefined;
+        let bestArea = limit;
+        for (const face of candidates) {
+          if (face.area >= bestArea) {
+            continue;
+          }
+          const box = primaryBoxes.get(face) as [number, number, number, number];
+          if (
+            sample[0] < box[0] ||
+            sample[0] > box[2] ||
+            sample[1] < box[1] ||
+            sample[1] > box[3]
+          ) {
+            continue;
+          }
+          if (pointInPolygon(sample, face.ring) === 1) {
+            found = face;
+            bestArea = face.area;
+          }
         }
+        return found;
+      };
+      // Incremental hole assignment. A boundary cycle that is unchanged since the previous rebuild
+      // keeps its previous enclosing face when that face is also unchanged, unless one of the faces
+      // created by this mutation is smaller and contains it. Only cycles touched by the mutation, or
+      // whose enclosing face disappeared, are located against every face. This keeps a mutation from
+      // costing O(C·E) in a graph with C untouched components.
+      let target: FaceRecord | undefined;
+      const previous = this._holeTargets.get(holeKey);
+      const previousFace =
+        previous === undefined || previous === ""
+          ? undefined
+          : primaryKeys.get(previous);
+      if (previous !== undefined && (previous === "" || previousFace !== undefined)) {
+        const limit = previousFace === undefined
+          ? Number.POSITIVE_INFINITY
+          : previousFace.area;
+        target = smallestContaining(newPrimaries, limit) ?? previousFace;
+      } else {
+        target = smallestContaining(newPrimaries, Number.POSITIVE_INFINITY) ??
+          smallestContaining(primaries, Number.POSITIVE_INFINITY);
       }
+      holeTargets.set(holeKey, target === undefined ? "" : (faceKeys.get(target) ?? ""));
       if (target !== undefined) {
         target.holes.push(entry.cycle[0] as HalfEdgeId);
         target.cycles.push(entry.cycle[0] as HalfEdgeId);
@@ -1156,6 +1566,8 @@ export class PlanarGraph {
     }
 
     this._faces = faces;
+    this._holeTargets = holeTargets;
+    this._primaryKeys = new Set(primaryKeys.keys());
     this._invalidateLocation();
 
     let activeVertices = 0;
@@ -1184,9 +1596,25 @@ export class PlanarGraph {
     return ring;
   }
 
+  /** O(n): largest axis span of a ring, used for per-component tolerances. */
+  private ringExtent(ring: readonly XY[]): number {
+    let minX = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const point of ring) {
+      minX = Math.min(minX, point[0]);
+      maxX = Math.max(maxX, point[0]);
+      minY = Math.min(minY, point[1]);
+      maxY = Math.max(maxY, point[1]);
+    }
+    if (!Number.isFinite(minX)) {
+      return 0;
+    }
+    return Math.max(maxX - minX, maxY - minY);
+  }
+
   private sampleLeft(cycle: readonly HalfEdgeId[], extent: number): XY {
-    const scale = extent > 0 ? extent : 1;
-    const offset = scale * 1e-7;
     for (const halfEdge of cycle) {
       const record = this._halfEdges[halfEdge] as HalfEdgeRecord;
       const a = this._vertices[record.origin] as VertexRecord;
@@ -1196,9 +1624,23 @@ export class PlanarGraph {
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const length = Math.hypot(dx, dy);
-      if (length <= EPSILON) {
+      if (length <= coordinateTolerance([a.x, a.y], [b.x, b.y])) {
         continue;
       }
+      // Step off the edge by a tiny, representable amount. Scaling by the cycle extent keeps the
+      // sample inside even when the component sits very close to its enclosing boundary, while the
+      // coordinate-relative term prevents the offset from vanishing at large magnitudes.
+      const magnitude = Math.max(
+        1,
+        Math.abs(a.x),
+        Math.abs(a.y),
+        Math.abs(b.x),
+        Math.abs(b.y),
+      );
+      const offset = Math.max(
+        (extent > 0 ? extent : length) * 1e-9,
+        Number.EPSILON * magnitude * 16,
+      );
       return [
         (a.x + b.x) / 2 - (dy / length) * offset,
         (a.y + b.y) / 2 + (dx / length) * offset,
@@ -1272,10 +1714,19 @@ export class PlanarGraph {
       return;
     }
     const xSet = new Set<number>();
+    let magnitude = 0;
     for (const segment of segments) {
       xSet.add(segment.a[0]);
       xSet.add(segment.b[0]);
+      magnitude = Math.max(
+        magnitude,
+        Math.abs(segment.a[0]),
+        Math.abs(segment.a[1]),
+        Math.abs(segment.b[0]),
+        Math.abs(segment.b[1]),
+      );
     }
+    this._locTolerance = Number.EPSILON * magnitude * 64;
     const xs = [...xSet].sort((a, b) => a - b);
     for (let index = 0; index + 1 < xs.length; index++) {
       const x0 = xs[index] as number;
@@ -1289,7 +1740,9 @@ export class PlanarGraph {
         if (minX === maxX) {
           continue;
         }
-        if (minX <= x0 + EPSILON && maxX >= x1 - EPSILON) {
+        // Slab boundaries are exact endpoint coordinates, so exact comparisons suffice; an
+        // absolute slack would add non-spanning segments to slabs narrower than the slack.
+        if (minX <= x0 && maxX >= x1) {
           spanning.push(segmentIndex);
         }
       }
@@ -1316,12 +1769,18 @@ export class PlanarGraph {
     if (this._locXs.length === 0) {
       return this.locateNaive(point) ?? OUTER_FACE;
     }
+    // Scale-relative tolerances: an absolute epsilon sent every query below ~1e-9 to the O(n)
+    // linear scan.
+    const tolerance = Math.max(
+      this._locTolerance,
+      Number.EPSILON * Math.max(Math.abs(point[0]), Math.abs(point[1])) * 64,
+    );
     let low = 0;
     let high = this._locXs.length - 1;
     while (low <= high) {
       const middle = (low + high) >> 1;
       const value = this._locXs[middle] as number;
-      if (Math.abs(value - point[0]) <= EPSILON) {
+      if (Math.abs(value - point[0]) <= tolerance) {
         return this.locateNaive(point) ?? OUTER_FACE;
       }
       if (value < point[0]) {
@@ -1334,7 +1793,7 @@ export class PlanarGraph {
       return OUTER_FACE;
     }
     const slab = this._locSlabs[low - 1] as LocationSlab;
-    const boundary = EPSILON * Math.max(1, Math.abs(point[1]));
+    const boundary = tolerance;
     let lo = 0;
     let hi = slab.spanning.length;
     while (lo < hi) {

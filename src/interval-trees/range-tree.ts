@@ -23,8 +23,8 @@ function byKey<T>(a: RangeEntry<T>, b: RangeEntry<T>): number {
 
 /**
  * One-dimensional range tree. Keys are kept in a sorted array with their insertion sequence, so a
- * closed `range(lo, hi)` query is two binary searches followed by a linear report. Dynamic insertion
- * and deletion are recorded immediately and the sorted array is rebuilt on the next query.
+ * closed `range(lo, hi)` query is a binary search followed by a linear report. Insertions and
+ * deletions update the sorted view immediately, so queries never rebuild it.
  */
 export class RangeTree<T>
   extends ContainerBase<T>
@@ -32,7 +32,6 @@ export class RangeTree<T>
 {
   private entries: RangeEntry<T>[] = [];
   private sorted: RangeEntry<T>[] = [];
-  private dirty = true;
   private nextSeq = 0;
 
   /** O(n log n): optionally builds from `[key, value]` pairs. */
@@ -43,7 +42,7 @@ export class RangeTree<T>
     }
   }
 
-  /** O(n): replaces the contents from `[key, value]` pairs. */
+  /** O(n log n): replaces the contents from `[key, value]` pairs and sorts the view. */
   build(points: Iterable<RangeTreePoint<T>>): void {
     const entries: RangeEntry<T>[] = [];
     let seq = 0;
@@ -58,62 +57,81 @@ export class RangeTree<T>
     this.entries = entries;
     this._size = entries.length;
     this.nextSeq = seq;
-    this.dirty = true;
+    this.sorted = entries.slice().sort(byKey);
     this.touch();
   }
 
-  /** O(1) recorded; the next query rebuilds in O(n log n). */
+  /** O(n): inserts into the sorted view in place; queries never rebuild. */
   insert(key: number, value: T): void {
     const resolved = validateFinite(key, "key");
     assertDefined(value, "value");
-    this.entries.push({
+    const entry: RangeEntry<T> = {
       key: resolved,
       value,
       seq: this.nextSeq++,
       active: true,
-    });
+    };
+    this.entries.push(entry);
+    this.sorted.splice(this.lowerBoundEntry(entry), 0, entry);
     this._size++;
-    this.dirty = true;
     this.touch();
   }
 
-  /** O(n): removes the first active entry with `key` and, when supplied, `value`. */
+  /**
+   * O(log n + m + n): finds the first active entry with `key` (and, when supplied, `value`) in the
+   * sorted view, where `m` is the number of entries sharing `key`, then splices it out. Tombstones in
+   * the insertion-order list are compacted once they outnumber the live entries, so storage stays
+   * proportional to `size`.
+   */
   delete(key: number, value?: T): boolean {
     const resolved = validateFinite(key, "key");
-    for (const entry of this.entries) {
-      if (!entry.active || entry.key !== resolved) {
-        continue;
+    for (
+      let index = this.lowerBound(resolved);
+      index < this.sorted.length;
+      index++
+    ) {
+      const entry = this.sorted[index] as RangeEntry<T>;
+      if (entry.key !== resolved) {
+        break;
       }
       if (value !== undefined && entry.value !== value) {
         continue;
       }
       entry.active = false;
       this._size--;
-      this.dirty = true;
+      this.sorted.splice(index, 1);
+      this.compactEntries();
       this.touch();
       return true;
     }
     return false;
   }
 
+  /** Amortized O(1): drops tombstones once they outnumber the live entries. */
+  private compactEntries(): void {
+    const inactive = this.entries.length - this._size;
+    if (inactive < 32 || inactive < this._size) {
+      return;
+    }
+    this.entries = this.entries.filter((entry) => entry.active);
+  }
+
   /** O(1): discards every key. */
   override clear(): void {
     this.entries = [];
     this.sorted = [];
-    this.dirty = true;
     this._size = 0;
     this.nextSeq = 0;
     this.touch();
   }
 
-  /** O(n log n) when rebuilding, O(k): active values inside the closed range `[lo, hi]`. */
+  /** O(log n + k): active values inside the closed range `[lo, hi]`. */
   range(lo: number, hi: number): T[] {
     const min = validateFinite(lo, "lo");
     const max = validateFinite(hi, "hi");
     if (min > max) {
       throw new RangeError("lo must not exceed hi");
     }
-    this.ensureSorted();
     const start = this.lowerBound(min);
     const values: T[] = [];
     for (let index = start; index < this.sorted.length; index++) {
@@ -128,7 +146,6 @@ export class RangeTree<T>
 
   /** O(n): active values in ascending key order, ties in insertion order. */
   override toArray(): T[] {
-    this.ensureSorted();
     return this.sorted.map((entry) => entry.value);
   }
 
@@ -155,9 +172,6 @@ export class RangeTree<T>
     }
     if (active !== this._size) {
       return `size is ${this._size} but ${active} entries are active`;
-    }
-    if (this.dirty) {
-      return true;
     }
     const expected = this.entries.filter((entry) => entry.active).sort(byKey);
     if (expected.length !== this.sorted.length) {
@@ -208,12 +222,18 @@ export class RangeTree<T>
     return tree;
   }
 
-  private ensureSorted(): void {
-    if (!this.dirty && this.sorted.length === this._size) {
-      return;
+  private lowerBoundEntry(target: RangeEntry<T>): number {
+    let lo = 0;
+    let hi = this.sorted.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (byKey(this.sorted[mid] as RangeEntry<T>, target) < 0) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
     }
-    this.sorted = this.entries.filter((entry) => entry.active).sort(byKey);
-    this.dirty = false;
+    return lo;
   }
 
   private lowerBound(key: number): number {

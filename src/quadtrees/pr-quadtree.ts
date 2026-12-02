@@ -14,7 +14,7 @@ import type { QuadtreeOptions } from "./types.ts";
 export class PRQuadtree<T> extends BucketQuadtreeBase<T> {
   /** O(1); requires a 2D bounded universe. */
   constructor(options: QuadtreeOptions) {
-    super(requireDimensions(options, 2, "PRQuadtree"), "PRQuadtree", false);
+    super(requireDimensions(options, 2, "PRQuadtree"), "PRQuadtree", true);
   }
 
   /** O(n): validates a serialized PR quadtree and rebuilds it. */

@@ -1,21 +1,26 @@
 import type { Bounds, Point } from "../core/index.ts";
 import { QuadtreeBase, requireDimensions } from "./base.ts";
 import {
-  boxDistanceSquared,
+  boxDistance as boundsDistance,
   boxesIntersect,
   childBounds,
   childCount,
   childIndex,
+  exceedsPruneBound,
 } from "./geometry.ts";
 import {
   NearestCollector,
   pointInBounds,
   pointsEqual,
+  withinRadius,
 } from "../spatial/geometry.ts";
 import type { DistanceCandidate } from "../spatial/geometry.ts";
 import { readQuadtreePayload, resolveDeserializeOptions } from "./serialization.ts";
 import type { SpatialEntry } from "../spatial/types.ts";
 import type { QuadtreeOptions } from "./types.ts";
+
+/** Ghost pivots tolerated regardless of size before a rebuild is considered. */
+const GHOST_REBUILD_FLOOR = 32;
 
 /** One point-quadtree node: a pivot entry, its duplicate/overflow buckets, and quadrant children. */
 export class PointNode<T> {
@@ -25,6 +30,7 @@ export class PointNode<T> {
   duplicates: SpatialEntry<T>[] = [];
   overflow: SpatialEntry<T>[] = [];
   children: Array<PointNode<T> | null> | null = null;
+  parent: PointNode<T> | null = null;
 
   constructor(bounds: Bounds, depth: number, entry: SpatialEntry<T>) {
     this.bounds = bounds;
@@ -33,7 +39,15 @@ export class PointNode<T> {
   }
 }
 
-/** O(depth): inserts a point below `node`, splitting at the node's own pivot point. */
+/** Mutable count of ghost pivots (deleted pivots kept only to route their live subtrees). */
+interface GhostCounter {
+  count: number;
+}
+
+/**
+ * O(depth): inserts a point below `node`, splitting at the node's own pivot point. A point equal
+ * to a ghost pivot revives that node in place, since it splits the cell identically.
+ */
 function insertPoint<T>(
   node: PointNode<T> | null,
   entry: SpatialEntry<T>,
@@ -41,12 +55,18 @@ function insertPoint<T>(
   depth: number,
   dimensions: number,
   maxDepth: number,
+  ghosts: GhostCounter,
 ): PointNode<T> {
   if (node === null) {
     return new PointNode(bounds, depth, entry);
   }
   if (pointsEqual(entry.point, node.entry.point)) {
-    node.duplicates.push(entry);
+    if (!node.entry.active) {
+      node.entry = entry;
+      ghosts.count--;
+    } else {
+      node.duplicates.push(entry);
+    }
     return node;
   }
   if (node.depth >= maxDepth) {
@@ -65,82 +85,61 @@ function insertPoint<T>(
     index,
     dimensions,
   );
-  node.children[index] = insertPoint(
+  const inserted = insertPoint(
     node.children[index] ?? null,
     entry,
     boundsForChild,
     node.depth + 1,
     dimensions,
     maxDepth,
+    ghosts,
   );
+  inserted.parent = node;
+  node.children[index] = inserted;
   return node;
 }
 
-/** O(n): collects every active entry in a point-quadtree subtree. */
-function collectPointEntries<T>(
-  node: PointNode<T>,
-  out: SpatialEntry<T>[],
-): void {
-  if (node.entry.active) {
-    out.push(node.entry);
+/** O(1): true when at least one quadrant child is present. */
+function hasChildren<T>(node: PointNode<T>): boolean {
+  if (node.children === null) {
+    return false;
   }
-  for (const entry of node.duplicates) {
-    if (entry.active) {
-      out.push(entry);
+  for (const child of node.children) {
+    if (child !== null) {
+      return true;
     }
   }
-  for (const entry of node.overflow) {
-    if (entry.active) {
-      out.push(entry);
-    }
-  }
-  if (node.children !== null) {
-    for (const child of node.children) {
-      if (child !== null) {
-        collectPointEntries(child, out);
-      }
-    }
-  }
+  return false;
 }
 
-/** O(k): rebuilds a subtree from a bucket of entries at the same cell depth. */
-function rebuildPoint<T>(
-  entries: readonly SpatialEntry<T>[],
-  bounds: Bounds,
-  depth: number,
-  dimensions: number,
-  maxDepth: number,
-): PointNode<T> | null {
-  let root: PointNode<T> | null = null;
-  for (const entry of entries) {
-    root = insertPoint(root, entry, bounds, depth, dimensions, maxDepth);
-  }
-  return root;
-}
-
-/** O(depth): removes an entry identity, rebuilding the pivot's subtree when the pivot leaves. */
+/**
+ * O(depth + b): removes an entry identity without rebuilding anything.
+ *
+ * - A deleted pivot with coincident duplicates is replaced by the earliest duplicate (same split).
+ * - A deleted pivot at `maxDepth` (no children) is replaced by its first overflow entry.
+ * - A deleted pivot with neither but with live quadrant children stays as an inactive "ghost"
+ *   pivot that only routes; it is never reported, is revived by an equal insert, and is dropped as
+ *   soon as its subtree empties. The tree rebuilds once ghosts outnumber live entries.
+ * - Any node left with no entries and no children is removed, which cascades up through ghosts.
+ */
 function removePoint<T>(
   node: PointNode<T>,
   target: SpatialEntry<T>,
   dimensions: number,
   maxDepth: number,
+  ghosts: GhostCounter,
 ): PointNode<T> | null {
   if (node.entry === target) {
-    const remaining: SpatialEntry<T>[] = [];
-    collectPointEntries(node, remaining);
-    if (node.entry.active) {
-      const index = remaining.indexOf(node.entry);
-      if (index >= 0) {
-        remaining.splice(index, 1);
-      }
+    const promoted = node.duplicates.shift() ?? node.overflow.shift();
+    if (promoted !== undefined) {
+      node.entry = promoted;
+      return node;
     }
-    return rebuildPoint(
-      remaining,
-      node.bounds,
-      node.depth,
-      dimensions,
-      maxDepth,
-    );
+    if (!hasChildren(node)) {
+      return null;
+    }
+    ghosts.count++;
+    return node;
   }
 
   const duplicate = node.duplicates.indexOf(target);
@@ -158,12 +157,25 @@ function removePoint<T>(
     const index = childIndex(target.point, node.entry.point, dimensions);
     const child = node.children[index];
     if (child !== null && child !== undefined) {
-      node.children[index] = removePoint(
+      const updated = removePoint(
         child,
         target,
         dimensions,
         maxDepth,
+        ghosts,
       );
+      if (updated !== null) {
+        updated.parent = node;
+      }
+      node.children[index] = updated;
+      if (updated === null && !hasChildren(node)) {
+        node.children = null;
+        if (!node.entry.active) {
+          // A ghost whose last live descendant left: drop it (it holds no other entries).
+          ghosts.count--;
+          return null;
+        }
+      }
     }
   }
   return node;
@@ -218,9 +230,16 @@ function sameBounds(a: Bounds, b: Bounds): boolean {
  * quadrant/octant children. The shape therefore depends on insertion order. Exactly coincident
  * points share a duplicate bucket, and points that reach `maxDepth` without separating share the
  * node's overflow bucket instead of splitting forever.
+ *
+ * Deletion never rebuilds a subtree: a deleted pivot is replaced by a coincident duplicate or (at
+ * `maxDepth`) an overflow entry, or else kept as an unreported ghost pivot so its children keep
+ * their cells. Ghosts are bounded by `max(32, size)`; exceeding that rebuilds the tree, which is
+ * O(n·depth) charged to at least `size` deletions, so delete is O(depth + b) amortized.
  */
 export class PointQuadtree<T> extends QuadtreeBase<T> {
   protected root: PointNode<T> | null = null;
+  /** Ghost pivots currently in the tree; bounded by `max(32, size)` through periodic rebuilds. */
+  private readonly ghosts: GhostCounter = { count: 0 };
 
   /** O(1); requires a 2D bounded universe. */
   constructor(options: QuadtreeOptions) {
@@ -256,7 +275,9 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
       0,
       this.dimensions,
       this.maxDepth,
+      this.ghosts,
     );
+    this.root.parent = null;
   }
 
   protected override onDelete(entry: SpatialEntry<T>): void {
@@ -269,18 +290,28 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
       entry,
       this.dimensions,
       this.maxDepth,
+      this.ghosts,
     );
     if (this._size === 0) {
       this.root = null;
+      this.ghosts.count = 0;
     } else if (root === null) {
       this.rebuild();
     } else {
       this.root = root;
+      this.root.parent = null;
+      if (
+        this.ghosts.count > GHOST_REBUILD_FLOOR &&
+        this.ghosts.count > this._size
+      ) {
+        this.rebuild();
+      }
     }
   }
 
   protected override onClear(): void {
     this.root = null;
+    this.ghosts.count = 0;
   }
 
   protected override searchBounds(bounds: Bounds): T[] {
@@ -300,7 +331,12 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
       return this.scanNearest(point, k);
     }
     const collector = new NearestCollector<T>(k);
-    this.nearestNode(this.root, point, collector);
+    this.nearestNode(
+      this.root,
+      point,
+      collector,
+      boundsDistance(point, this.root.bounds),
+    );
     return collector.results();
   }
 
@@ -323,18 +359,23 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
     if (this.root === null) {
       return "point quadtree root is missing";
     }
-    const result = this.validateNode(this.root);
+    const census = { ghosts: 0 };
+    const result = this.validateNode(this.root, null, census);
     if (typeof result === "string") {
       return result;
     }
     if (result !== this._size) {
       return `point quadtree has ${result} active entries but size is ${this._size}`;
     }
+    if (census.ghosts !== this.ghosts.count) {
+      return `point quadtree has ${census.ghosts} ghost pivots but counts ${this.ghosts.count}`;
+    }
     return true;
   }
 
   protected override rebuild(): void {
     this.root = null;
+    this.ghosts.count = 0;
     for (const entry of this.activeEntries()) {
       this.root = insertPoint(
         this.root,
@@ -343,7 +384,11 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
         0,
         this.dimensions,
         this.maxDepth,
+        this.ghosts,
       );
+    }
+    if (this.root !== null) {
+      this.root.parent = null;
     }
   }
 
@@ -364,11 +409,9 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
     node: PointNode<T>,
     point: Point,
     collector: NearestCollector<T>,
+    boxDistance: number,
   ): void {
-    if (
-      collector.full &&
-      boxDistanceSquared(point, node.bounds) > collector.threshold ** 2
-    ) {
+    if (collector.full && exceedsPruneBound(boxDistance, collector.threshold)) {
       return;
     }
     if (node.entry.active) {
@@ -379,41 +422,39 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
       );
     }
     for (const entry of node.duplicates) {
-      if (entry.active) {
-        collector.add(
-          entry.value,
-          this.distance(point, entry.point),
-          entry.seq,
-        );
-      }
+      collector.add(entry.value, this.distance(point, entry.point), entry.seq);
     }
     for (const entry of node.overflow) {
-      if (entry.active) {
-        collector.add(
-          entry.value,
-          this.distance(point, entry.point),
-          entry.seq,
-        );
-      }
+      collector.add(entry.value, this.distance(point, entry.point), entry.seq);
     }
-    if (node.children === null) {
+    const children = node.children;
+    if (children === null) {
       return;
     }
-    const ordered = node.children
-      .filter((child): child is PointNode<T> => child !== null)
-      .sort(
-        (a, b) =>
-          boxDistanceSquared(point, a.bounds) -
-          boxDistanceSquared(point, b.bounds),
+    // Visit children nearest-first; each child's box distance is computed once.
+    const order: number[] = [];
+    const distances: number[] = [];
+    for (let index = 0; index < children.length; index++) {
+      const child = children[index];
+      distances.push(
+        child === null || child === undefined
+          ? Number.POSITIVE_INFINITY
+          : boundsDistance(point, child.bounds),
       );
-    for (const child of ordered) {
-      if (
-        collector.full &&
-        boxDistanceSquared(point, child.bounds) > collector.threshold ** 2
-      ) {
-        continue;
+      if (child !== null && child !== undefined) {
+        order.push(index);
       }
-      this.nearestNode(child, point, collector);
+    }
+    order.sort(
+      (a, b) => (distances[a] as number) - (distances[b] as number) || a - b,
+    );
+    for (const index of order) {
+      this.nearestNode(
+        children[index] as PointNode<T>,
+        point,
+        collector,
+        distances[index] as number,
+      );
     }
   }
 
@@ -423,22 +464,17 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
     radius: number,
     found: DistanceCandidate<T>[],
   ): void {
-    if (boxDistanceSquared(point, node.bounds) > radius * radius) {
+    if (exceedsPruneBound(boundsDistance(point, node.bounds), radius)) {
       return;
     }
-    const candidates = [
-      node.entry,
-      ...node.duplicates,
-      ...node.overflow,
-    ];
-    for (const entry of candidates) {
-      if (!entry.active) {
-        continue;
-      }
-      const distance = this.distance(point, entry.point);
-      if (distance <= radius) {
-        found.push({ value: entry.value, distance, seq: entry.seq });
-      }
+    if (node.entry.active) {
+      this.collectWithin(node.entry, point, radius, found);
+    }
+    for (const entry of node.duplicates) {
+      this.collectWithin(entry, point, radius, found);
+    }
+    for (const entry of node.overflow) {
+      this.collectWithin(entry, point, radius, found);
     }
     if (node.children === null) {
       return;
@@ -450,12 +486,40 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
     }
   }
 
-  private validateNode(node: PointNode<T>): string | number {
+  /** O(d): appends `entry` when it lies inside the closed radius. */
+  private collectWithin(
+    entry: SpatialEntry<T>,
+    point: Point,
+    radius: number,
+    found: DistanceCandidate<T>[],
+  ): void {
+    const distance = this.distance(point, entry.point);
+    if (withinRadius(distance, radius)) {
+      found.push({ value: entry.value, distance, seq: entry.seq });
+    }
+  }
+
+  private validateNode(
+    node: PointNode<T>,
+    expectedParent: PointNode<T> | null,
+    census: { ghosts: number },
+  ): string | number {
+    if (node.parent !== expectedParent) {
+      return "point quadtree node has a broken parent link";
+    }
     if (node.depth > this.maxDepth) {
       return "point quadtree node exceeds maxDepth";
     }
-    if (!node.entry.active) {
-      return "point quadtree pivot is inactive";
+    const ghost = !node.entry.active;
+    if (ghost) {
+      // A ghost pivot only routes: it must still separate live children and hold nothing else.
+      if (!hasChildren(node)) {
+        return "point quadtree ghost pivot has no children";
+      }
+      if (node.duplicates.length > 0 || node.overflow.length > 0) {
+        return "point quadtree ghost pivot holds entries";
+      }
+      census.ghosts++;
     }
     if (!pointInBounds(node.entry.point, node.bounds)) {
       return "point quadtree pivot lies outside its cell";
@@ -463,7 +527,7 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
     if (!this.entryInsideUniverse(node.entry)) {
       return "point quadtree pivot lies outside the universe";
     }
-    let active = 1;
+    let active = ghost ? 0 : 1;
     for (const entry of node.duplicates) {
       if (!entry.active) {
         return "point quadtree duplicate is inactive";
@@ -516,7 +580,7 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
       ) {
         return "point quadtree child has the wrong cell bounds";
       }
-      const result = this.validateNode(child);
+      const result = this.validateNode(child, node, census);
       if (typeof result === "string") {
         return result;
       }
