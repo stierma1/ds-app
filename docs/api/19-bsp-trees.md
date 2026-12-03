@@ -1,6 +1,6 @@
 # Part 19 — Binary Space Partitioning Trees
 
-**Module:** `ds-app/bsp` · **Source:** `src/bsp/` · **Status:** planned
+**Module:** `ds-app/bsp` · **Source:** `src/bsp/` · **Status:** done
 
 ## Scope
 
@@ -116,3 +116,37 @@ bsp.validate();                       // true
 - `validate()` detects an unnormalized plane, a misclassified polygon, and a
   broken front/back link.
 - Adversarial input orders do not overflow the stack during traversal.
+
+## Implementation coverage
+
+`src/bsp/` ships one concrete `BSPTree<T>` for every splitter strategy. Polygons
+are split into front and back fragments at node planes; logical entries keep
+their caller values for `size`, `toArray`, iteration, deletion, and
+serialization, while `traverse` and the CSG operations work on the stored
+fragments. Planes are normalized on input, so `offset` is a signed distance.
+
+`query(point)` walks one root-to-leaf path and reports values stored in the
+nodes whose cells contain the query, deduplicated per logical entry and ordered
+by insertion. `traverse` uses explicit stacks and emits exact reverse orders for
+`front-to-back` and `back-to-front`. `clip` and `union`/`intersect`/`difference`
+treat the front side as outside a closed solid with outward-facing polygons;
+the CSG methods clone both operands and never mutate their inputs.
+
+Serialization stores the logical entries, dimension, epsilon, and splitter
+strategy; the random source is not serialized. `tests/unit/bsp.test.ts` covers
+exact reverse traversals for every splitter; clipping against a unit cube
+(fragments within the cube's bounds, a boundary face, a disjoint polygon, an
+empty tree); CSG volumes, `validate()`, and input immutability on two
+overlapping cubes; serialization round trips, including `intersect` and
+`difference` results; randomized insert/delete against a model; malformed
+options and payloads, including non-planar polygons; deliberate structural
+corruption for `validate()` (an unnormalized plane, a misclassified polygon,
+swapped children, a polygon behind a grandparent plane); scale robustness
+(`epsilon: 0`, cubes at 1e-10 and 1e6, a triangle at 1e8); operation-count
+probes for `query`, `delete`, and `clip` growth and for entry compaction; and
+degenerate chains for stack safety (4,000 nodes for `traverse`, 1,500 nodes on
+a 100 KB stack for `clip` and `union`). Point classification is spot-checked
+on a few points rather than differential-tested, and CSG results are not
+checked for closure or fragment count.
+Run `npm run benchmark:phase6-bsp` for build, traversal, classification, height,
+split, and CSG measurements.

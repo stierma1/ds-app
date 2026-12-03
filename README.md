@@ -187,8 +187,11 @@ overlay, and the trapezoidal map, and Part 17 `interval-trees` is complete with
 centered and augmented interval trees, the interval and aggregate segment trees,
 1D and d-dimensional range trees, priority search trees, Fenwick trees, sparse
 tables, and range-minimum queries. Part 18 `quadtrees` is complete with region,
-point, PR, and linear quadtrees plus the three-dimensional octree. Parts 19-21
-remain deferred. Phase 5 is complete except for the FM-index, which
+point, PR, and linear quadtrees plus the three-dimensional octree. Part 19
+`bsp` is complete with polygon BSP construction, all four splitter strategies,
+point classification and query, visibility-order traversal, clipping, CSG, and
+serialization. Parts 20-21 remain deferred. Phase 5 is complete except for the
+FM-index, which
 is deferred to Phase 7 because it depends on Part 26. All Phase 4 modules pass
 one shared ordered-map conformance suite and the Phase 4 exit criteria are
 covered by automated tests and benchmarks.
@@ -413,7 +416,7 @@ against a linear scan; results are exact where the structure is exact and within
 the documented epsilon where it is approximate; degenerate geometry (duplicate
 points, collinear segments, empty input) is covered.
 
-**Status:** Parts 15, 16, 17, and 18 are complete; Parts 19-21 are still
+**Status:** Parts 15, 16, 17, 18, and 19 are complete; Parts 20-21 are still
 deferred.
 `spatial` provides `KdTree` (median-split dynamic kd-tree), `RangeTreeD`
 (d-dimensional range tree), `VantagePointTree`, `MetricTree` (a
@@ -457,7 +460,18 @@ deterministic k-NN and radius results, duplicate points, serialization, and
 randomized differential comparison against a linear scan in 2D and 3D, checks
 degenerate duplicate and collinear distributions at the depth limit, and
 verifies linear-versus-PR parity; run `npm run benchmark:phase6-quadtrees` for
-build, k-NN, and box-search measurements.
+build, k-NN, and box-search measurements. `bsp` provides `BSPTree` with
+first, random, best, and longest splitter selection, polygon splitting and
+classification, point queries, exact-reverse front/back visibility traversal,
+inside-the-solid clipping, union/intersection/difference CSG, insertion,
+deletion, serialization, and `validate()`. Logical entries remain distinct from
+the fragments produced by cuts, so iteration, size, and serialization keep the
+caller's values while traversal and CSG operate on fragments.
+`tests/unit/bsp.test.ts` covers classification, splitting, traversal reversal,
+cube clipping and CSG volumes, model-based insert/delete, malformed input,
+structural corruption, and a 4,000-node degenerate tree for stack safety; run
+`npm run benchmark:phase6-bsp` for build, traversal, classification, height,
+split, and CSG measurements.
 
 ---
 

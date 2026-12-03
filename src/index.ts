@@ -1,5 +1,6 @@
 export * from "./b-trees/index.ts";
 export * from "./balanced-trees/index.ts";
+export * from "./bsp/index.ts";
 export * from "./core/index.ts";
 export * from "./depq/index.ts";
 export * from "./finger-search-trees/index.ts";
