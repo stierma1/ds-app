@@ -223,7 +223,7 @@ test("RTree validates options, bounds, values, and query arguments", () => {
     TypeError,
   );
   assert.throws(
-    () => new RTree({ dimensions: 2, split: "rstar" as never }),
+    () => new RTree({ dimensions: 2, split: "greene" as never }),
     RangeError,
   );
   assert.throws(
@@ -607,7 +607,7 @@ test("RTree serialization round-trips and validates payloads", () => {
         dimensions: 2,
         maxEntries: 8,
         minEntries: 4,
-        split: "rstar",
+        split: "greene",
         entries: [],
       }),
     TypeError,
@@ -682,4 +682,114 @@ test("RTree validate reports deliberate structural corruption", () => {
   ).root;
   detachedRoot.entries.pop();
   assert.equal(typeof detached.validate(), "string");
+});
+
+interface InspectNode {
+  leaf: boolean;
+  bounds: Bounds;
+  entries: unknown[];
+  children: InspectNode[];
+}
+
+function leafNodes(tree: unknown): InspectNode[] {
+  const leaves: InspectNode[] = [];
+  const stack: InspectNode[] = [];
+  const root = (tree as { root: InspectNode | null }).root;
+  if (root !== null) {
+    stack.push(root);
+  }
+  while (stack.length > 0) {
+    const node = stack.pop() as InspectNode;
+    if (node.leaf) {
+      leaves.push(node);
+    } else {
+      stack.push(...node.children);
+    }
+  }
+  return leaves;
+}
+
+function overlappingLeafPairs(tree: unknown): number {
+  const leaves = leafNodes(tree);
+  let pairs = 0;
+  for (let i = 0; i < leaves.length; i++) {
+    for (let j = i + 1; j < leaves.length; j++) {
+      const a = (leaves[i] as InspectNode).bounds;
+      const b = (leaves[j] as InspectNode).bounds;
+      let overlap = true;
+      for (let axis = 0; axis < a.min.length; axis++) {
+        if (
+          (a.max[axis] as number) < (b.min[axis] as number) ||
+          (b.max[axis] as number) < (a.min[axis] as number)
+        ) {
+          overlap = false;
+        }
+      }
+      if (overlap) {
+        pairs++;
+      }
+    }
+  }
+  return pairs;
+}
+
+test("BUG: RTree bulkLoad packs leaves that straddle STR slabs", () => {
+  // With distinct coordinates, Sort-Tile-Recursive slabs are disjoint on the first axis and the
+  // leaves inside a slab are disjoint on the next, so no two packed leaves may overlap. Slab
+  // sizes that were not whole multiples of the leaf size let leaves straddle two slabs.
+  for (const [count, maxEntries, dimensions] of [
+    [1000, 8, 2],
+    [500, 6, 3],
+    [37, 4, 2],
+  ] as const) {
+    const random = seeded(count + maxEntries);
+    const items: Array<[Bounds, string]> = [];
+    for (let index = 0; index < count; index++) {
+      const point = Array.from({ length: dimensions }, () => random());
+      items.push([box(point, point), `p${index}`]);
+    }
+    const tree = new RTree<string>({ dimensions, maxEntries });
+    tree.bulkLoad(items);
+    assert.equal(tree.validate(), true);
+    assert.equal(overlappingLeafPairs(tree), 0, `${count}/${maxEntries}/${dimensions}`);
+  }
+});
+
+test("BUG: RTree with minEntries 1 grows linearly on nested boxes", () => {
+  // Each new box contains every earlier one. With minEntries 1 the split put a single child in
+  // one group every time, so the tree became a chain of unary nodes (height 43 for 300 boxes).
+  const tree = new RTree<number>({ dimensions: 2, maxEntries: 8, minEntries: 1 });
+  for (let index = 0; index < 300; index++) {
+    tree.insert(box([-index, -index], [index, index]), index);
+  }
+  assert.equal(tree.validate(), true);
+  assert.ok(tree.height <= Math.ceil(Math.log2(300)), `height ${tree.height}`);
+});
+
+test("RTree split rstar uses the R* split and matches a linear model", () => {
+  const random = seeded(0x5157);
+  const tree = new RTree<string>({ dimensions: 2, maxEntries: 5, split: "rstar" });
+  assert.equal(tree.split, "rstar");
+  const model: Array<[Bounds, string]> = [];
+  for (let step = 0; step < 600; step++) {
+    if (model.length === 0 || random() < 0.65) {
+      const x = Math.floor(random() * 60);
+      const y = Math.floor(random() * 60);
+      const bounds = box([x, y], [x + Math.floor(random() * 6), y + Math.floor(random() * 6)]);
+      tree.insert(bounds, `s${step}`);
+      model.push([bounds, `s${step}`]);
+    } else {
+      const [bounds, value] = model.splice(Math.floor(random() * model.length), 1)[0] as [Bounds, string];
+      assert.equal(tree.delete(bounds, value), true);
+    }
+    assert.equal(tree.validate(), true);
+  }
+  const query = box([10, 10], [40, 40]);
+  assert.deepEqual(
+    tree.search(query),
+    model.filter(([bounds]) => intersects(bounds, query)).map(([, value]) => value),
+  );
+  const copy = RTree.deserialize<string>(tree.serialize());
+  assert.equal(copy.split, "rstar");
+  assert.deepEqual(copy.toArray(), tree.toArray());
 });

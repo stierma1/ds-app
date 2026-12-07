@@ -6,7 +6,7 @@ import type {
 } from "../core/index.ts";
 
 /** Split heuristics available to the generic R-tree. */
-export type RTreeSplit = "quadratic" | "linear";
+export type RTreeSplit = "quadratic" | "linear" | "rstar";
 
 /** Construction options for every generic R-tree. */
 export interface RTreeOptions {
@@ -135,4 +135,69 @@ export interface HilbertRTree<T> extends SpatialIndex<T> {
   nearest(point: Point, k?: number): NearestResult<T>[];
   /** Every box within `radius` of `point`, ordered by box distance then insertion order. */
   range(point: Point, radius: number): NearestResult<T>[];
+}
+
+/** Construction options for the packed Sort-Tile-Recursive tree. */
+export interface STRTreeOptions {
+  /** Fixed dimensionality of every bounding box; required and at least one. */
+  dimensions: number;
+  /** Node capacity `B`; defaults to 8 and must be at least 2. */
+  maxEntries?: number;
+}
+
+/**
+ * Packed, static R-tree from Part 20. `build`/`bulkLoad` pack the entries with Sort-Tile-Recursive
+ * tiling into nearly full nodes; the tree is read-only afterwards, so `insert` and `delete` throw
+ * `UnsupportedError`.
+ */
+export interface STRTree<T> extends SpatialIndex<T> {
+  readonly dimensions: number;
+  readonly maxEntries: number;
+  /** Number of node levels; zero when empty and one for a root leaf. */
+  readonly height: number;
+  /** Replaces the contents with a packed tree. */
+  bulkLoad(entries: Iterable<readonly [Bounds, T]>): void;
+  /** Alias for `bulkLoad`. */
+  build(entries: Iterable<readonly [Bounds, T]>): void;
+  nearest(point: Point, k?: number): NearestResult<T>[];
+  range(point: Point, radius: number): NearestResult<T>[];
+}
+
+/** BVH construction strategies. */
+export type BVHBuild = "sah" | "median" | "lbvh";
+
+/** Construction options for the bounding-volume hierarchy. */
+export interface BVHOptions {
+  /** Fixed dimensionality of every bounding box; required and at least one. */
+  dimensions: number;
+  /** Build strategy used by `build`; defaults to `sah`. */
+  build?: BVHBuild;
+  /** Maximum entries per leaf; defaults to 4 and must be at least 1. */
+  leafSize?: number;
+}
+
+/** One ray hit: the ray is inside `value`'s box for parameters in `[tMin, tMax]`. */
+export interface RayHit<T> {
+  value: T;
+  tMin: number;
+  tMax: number;
+}
+
+/**
+ * Bounding-volume hierarchy from Part 20: a binary, unbalanced tree of boxes built to minimize
+ * traversal cost. `build` replaces the contents, `refit` keeps the topology and recomputes boxes,
+ * and `raycast`/`overlaps`/`selfOverlaps` answer ray and broad-phase collision queries.
+ */
+export interface BVH<T> extends SpatialIndex<T> {
+  readonly dimensions: number;
+  /** The configured build strategy. */
+  readonly buildMethod: BVHBuild;
+  readonly leafSize: number;
+  /** Number of node levels; zero when empty and one for a root leaf. */
+  readonly height: number;
+  build(entries: Iterable<readonly [Bounds, T]>): void;
+  refit(entries: Iterable<readonly [Bounds, T]>): void;
+  raycast(origin: Point, direction: Point, maxDistance?: number): RayHit<T>[];
+  overlaps(other: BVH<T>): Array<[T, T]>;
+  selfOverlaps(): Array<[T, T]>;
 }

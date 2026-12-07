@@ -17,10 +17,10 @@ import {
 import type { DistanceCandidate } from "../spatial/geometry.ts";
 
 import {
-  boundsArea,
-  boundsIntersectionArea,
-  boundsMargin,
+  boundsEqual,
+  boundsIntersect,
   resolveRPlusTreeOptions,
+  strGroups,
   unionBounds,
 } from "./geometry.ts";
 import type { ResolvedRTreeCapacity } from "./geometry.ts";
@@ -33,6 +33,16 @@ import type {
   RPlusTreeOptions,
 } from "./types.ts";
 
+/**
+ * Largest share of a leaf's boxes a leaf cut may copy to both sides. Heavily overlapping boxes can
+ * otherwise be sliced over and over, each slice copying the whole cluster, which makes space grow
+ * quadratically; a leaf with no cheaper cut stays oversized instead.
+ */
+const MAX_CUT_DUPLICATION = 0.25;
+
+/** Deletions tolerated between reorganizations, before the proportional threshold applies. */
+const MIN_REORGANIZE_DELETIONS = 32;
+
 /** One logical entry; every physical copy in the tree references the same record object. */
 interface RPlusRecord<T> {
   bounds: Bounds;
@@ -41,473 +51,425 @@ interface RPlusRecord<T> {
   active: boolean;
 }
 
-/** One R+-tree node. Leaves hold records; internal nodes hold children. */
+/**
+ * One R+-tree node. `region` is the closed cell of space the node owns (the root owns all of
+ * space, so its region is infinite); sibling regions tile their parent's region without interior
+ * overlap. `bounds` is the exact MBR of the node's contents clipped to its region, or null when the
+ * node holds nothing; it is what queries prune by.
+ */
 class RPlusNode<T> {
-  bounds: Bounds;
+  region: Bounds;
+  bounds: Bounds | null = null;
   leaf: boolean;
   entries: RPlusRecord<T>[] = [];
   children: RPlusNode<T>[] = [];
-  parent: RPlusNode<T> | null = null;
 
-  constructor(leaf: boolean, bounds: Bounds) {
+  constructor(leaf: boolean, region: Bounds) {
     this.leaf = leaf;
-    this.bounds = bounds;
+    this.region = region;
   }
 }
 
-/** O(d): a fresh copy of a box so node bounds never alias a stored entry. */
-function cloneBounds(bounds: Bounds): Bounds {
-  return { min: [...bounds.min], max: [...bounds.max] };
+/** O(d): the region covering all of space. */
+function universe(dimensions: number): Bounds {
+  return {
+    min: new Array<number>(dimensions).fill(Number.NEGATIVE_INFINITY),
+    max: new Array<number>(dimensions).fill(Number.POSITIVE_INFINITY),
+  };
 }
 
-/** O(1): entries in a leaf or children in an internal node. */
-function occupancy<T>(node: RPlusNode<T>): number {
-  return node.leaf ? node.entries.length : node.children.length;
+/** O(d): the two closed halves of `region` on either side of the plane `x[axis] = cut`. */
+function cutRegion(region: Bounds, axis: number, cut: number): [Bounds, Bounds] {
+  const leftMax = [...region.max];
+  const rightMin = [...region.min];
+  leftMax[axis] = cut;
+  rightMin[axis] = cut;
+  return [
+    { min: [...region.min], max: leftMax },
+    { min: rightMin, max: [...region.max] },
+  ];
 }
 
-/** O(d·n): exact MBR of a node's entries or children, or null when it is empty. */
-function nodeBounds<T>(node: RPlusNode<T>): Bounds | null {
-  const items: ReadonlyArray<Bounds> = node.leaf
-    ? node.entries.map((entry) => entry.bounds)
-    : node.children.map((child) => child.bounds);
-  if (items.length === 0) {
-    return null;
+/** O(d): intersection of a box with a region it intersects. */
+function clip(box: Bounds, region: Bounds): Bounds {
+  const min = new Array<number>(box.min.length);
+  const max = new Array<number>(box.min.length);
+  for (let axis = 0; axis < box.min.length; axis++) {
+    min[axis] = Math.max(box.min[axis] as number, region.min[axis] as number);
+    max[axis] = Math.min(box.max[axis] as number, region.max[axis] as number);
   }
-  let bounds = cloneBounds(items[0] as Bounds);
-  for (let index = 1; index < items.length; index++) {
-    bounds = unionBounds(bounds, items[index] as Bounds);
-  }
-  return bounds;
+  return { min, max };
 }
 
-/** One decorated item while choosing an R+-tree split. */
-interface SplitItem<U> {
-  item: U;
-  index: number;
-  low: number;
-  high: number;
-  center: number;
-}
-
-/** A candidate partition and the score used to choose among them. */
-interface SplitCandidate<U> {
-  first: U[];
-  second: U[];
-  overlap: number;
-  area: number;
-  margin: number;
-  imbalance: number;
-  axis: number;
-  mode: number;
-  position: number;
-}
-
-/** O(1): true when `candidate` is a better R+-tree split than `best`. */
-function betterSplit<U>(
-  candidate: SplitCandidate<U>,
-  best: SplitCandidate<U> | null,
-): boolean {
-  if (best === null) {
-    return true;
+/** O(B·d): exact clipped MBR of a node's contents, or null when it holds nothing. */
+function contentBounds<T>(node: RPlusNode<T>): Bounds | null {
+  let bounds: Bounds | null = null;
+  if (node.leaf) {
+    for (const entry of node.entries) {
+      const part = clip(entry.bounds, node.region);
+      bounds = bounds === null ? part : unionBounds(bounds, part);
+    }
+    return bounds;
   }
-  if (candidate.overlap !== best.overlap) {
-    return candidate.overlap < best.overlap;
-  }
-  if (candidate.area !== best.area) {
-    return candidate.area < best.area;
-  }
-  if (candidate.margin !== best.margin) {
-    return candidate.margin < best.margin;
-  }
-  if (candidate.imbalance !== best.imbalance) {
-    return candidate.imbalance < best.imbalance;
-  }
-  if (candidate.axis !== best.axis) {
-    return candidate.axis < best.axis;
-  }
-  if (candidate.mode !== best.mode) {
-    return candidate.mode < best.mode;
-  }
-  return candidate.position < best.position;
-}
-
-/** O(m): MBR of one split group. */
-function groupBounds<U>(
-  items: readonly U[],
-  boundsOf: (item: U) => Bounds,
-): Bounds {
-  let bounds = cloneBounds(boundsOf(items[0] as U));
-  for (let index = 1; index < items.length; index++) {
-    bounds = unionBounds(bounds, boundsOf(items[index] as U));
+  for (const child of node.children) {
+    if (child.bounds !== null) {
+      bounds = bounds === null
+        ? { min: [...child.bounds.min], max: [...child.bounds.max] }
+        : unionBounds(bounds, child.bounds);
+    }
   }
   return bounds;
 }
 
 /**
- * O(m²·d²): partitions an overfull node into two non-empty groups that each respect `minEntries`.
- * Every axis is considered in lower-corner, upper-corner, and center order; the candidate with the
- * least overlap between the two group MBRs wins, with total area, perimeter, balance, axis, and
- * position as deterministic tie-breakers. Overlap is unavoidable for coincident or nested boxes,
- * so it is minimized rather than treated as an error.
+ * O(m·d): true when every box in `boxes` contains one common point. By Helly's theorem for boxes
+ * this holds exactly when the largest lower corner is at most the smallest upper corner on every
+ * axis. Such a set cannot be separated by any cut, so it is kept as one oversized leaf.
  */
-function partitionItems<U>(
-  items: readonly U[],
-  boundsOf: (item: U) => Bounds,
-  minEntries: number,
-  maxEntries: number,
-): [U[], U[]] {
-  const dimensions = boundsOf(items[0] as U).min.length;
-  const firstPosition = Math.max(minEntries, items.length - maxEntries);
-  const lastPosition = Math.min(maxEntries, items.length - minEntries);
-  let best: SplitCandidate<U> | null = null;
-
+function shareCommonPoint(boxes: readonly Bounds[]): boolean {
+  const dimensions = (boxes[0] as Bounds).min.length;
   for (let axis = 0; axis < dimensions; axis++) {
-    const decorated: SplitItem<U>[] = items.map((item, index) => {
-      const bounds = boundsOf(item);
-      const low = bounds.min[axis] as number;
-      const high = bounds.max[axis] as number;
-      return { item, index, low, high, center: (low + high) / 2 };
-    });
-
-    for (let mode = 0; mode < 3; mode++) {
-      decorated.sort((a, b) => {
-        const aValue = mode === 0 ? a.low : mode === 1 ? a.high : a.center;
-        const bValue = mode === 0 ? b.low : mode === 1 ? b.high : b.center;
-        return aValue - bValue || a.index - b.index;
-      });
-
-      for (
-        let position = firstPosition;
-        position <= lastPosition;
-        position++
-      ) {
-        const firstItems = decorated.slice(0, position).map((entry) => entry.item);
-        const secondItems = decorated
-          .slice(position)
-          .map((entry) => entry.item);
-        const firstBounds = groupBounds(firstItems, boundsOf);
-        const secondBounds = groupBounds(secondItems, boundsOf);
-        const candidate: SplitCandidate<U> = {
-          first: firstItems,
-          second: secondItems,
-          overlap: boundsIntersectionArea(firstBounds, secondBounds),
-          area: boundsArea(firstBounds) + boundsArea(secondBounds),
-          margin: boundsMargin(firstBounds) + boundsMargin(secondBounds),
-          imbalance: Math.abs(position - (items.length - position)),
-          axis,
-          mode,
-          position,
-        };
-        if (betterSplit(candidate, best)) {
-          best = candidate;
-        }
-      }
+    let largestMin = Number.NEGATIVE_INFINITY;
+    let smallestMax = Number.POSITIVE_INFINITY;
+    for (const box of boxes) {
+      largestMin = Math.max(largestMin, box.min[axis] as number);
+      smallestMax = Math.min(smallestMax, box.max[axis] as number);
     }
-  }
-
-  if (best === null) {
-    // Defensive fallback; option validation guarantees at least one feasible split.
-    const half = Math.max(1, Math.floor(items.length / 2));
-    return [items.slice(0, half), items.slice(half)];
-  }
-  return [best.first, best.second];
-}
-
-/** O(m²·d²): splits an overfull node and returns the new sibling. */
-function splitNode<T>(
-  node: RPlusNode<T>,
-  options: ResolvedRTreeCapacity,
-): RPlusNode<T> {
-  const sibling = new RPlusNode<T>(node.leaf, cloneBounds(node.bounds));
-  sibling.parent = node.parent;
-
-  if (node.leaf) {
-    const [first, second] = partitionItems(
-      node.entries,
-      (entry) => entry.bounds,
-      options.minEntries,
-      options.maxEntries,
-    );
-    node.entries = first;
-    sibling.entries = second;
-    node.children = [];
-    sibling.children = [];
-  } else {
-    const [first, second] = partitionItems(
-      node.children,
-      (child) => child.bounds,
-      options.minEntries,
-      options.maxEntries,
-    );
-    node.children = first;
-    sibling.children = second;
-    node.entries = [];
-    sibling.entries = [];
-    for (const child of first) {
-      child.parent = node;
-    }
-    for (const child of second) {
-      child.parent = sibling;
-    }
-  }
-
-  const firstBounds = nodeBounds(node);
-  const secondBounds = nodeBounds(sibling);
-  if (firstBounds !== null) {
-    node.bounds = firstBounds;
-  }
-  if (secondBounds !== null) {
-    sibling.bounds = secondBounds;
-  }
-  return sibling;
-}
-
-/** O(h·B + splits): inserts a copy of `record` below `node` and returns a split sibling, if any. */
-function insertIntoSubtree<T>(
-  node: RPlusNode<T>,
-  record: RPlusRecord<T>,
-  options: ResolvedRTreeCapacity,
-): RPlusNode<T> | null {
-  if (node.leaf) {
-    if (!node.entries.includes(record)) {
-      node.entries.push(record);
-    }
-    const bounds = nodeBounds(node);
-    if (bounds !== null) {
-      node.bounds = bounds;
-    }
-    if (node.entries.length <= options.maxEntries) {
-      return null;
-    }
-    return splitNode(node, options);
-  }
-
-  const intersecting: RPlusNode<T>[] = [];
-  for (const child of node.children) {
-    if (intersects(child.bounds, record.bounds)) {
-      intersecting.push(child);
-    }
-  }
-
-  const childrenAreLeaves = node.children[0]?.leaf === true;
-  let targets: RPlusNode<T>[];
-  if (childrenAreLeaves && intersecting.length > 1) {
-    // Duplicate across the overlapping leaves. Above the leaf level insert along one path so a
-    // record that spans many ancestor MBRs cannot multiply exponentially as the tree grows.
-    targets = intersecting;
-  } else {
-    const candidates = intersecting.length > 0 ? intersecting : node.children;
-    let best = candidates[0] as RPlusNode<T>;
-    let bestEnlargement = Number.POSITIVE_INFINITY;
-    let bestArea = Number.POSITIVE_INFINITY;
-    let bestOccupancy = Number.POSITIVE_INFINITY;
-    for (const child of candidates) {
-      const enlargement =
-        boundsArea(unionBounds(child.bounds, record.bounds)) -
-        boundsArea(child.bounds);
-      const area = boundsArea(child.bounds);
-      const count = occupancy(child);
-      if (
-        enlargement < bestEnlargement ||
-        (enlargement === bestEnlargement && area < bestArea) ||
-        (enlargement === bestEnlargement &&
-          area === bestArea &&
-          count < bestOccupancy)
-      ) {
-        best = child;
-        bestEnlargement = enlargement;
-        bestArea = area;
-        bestOccupancy = count;
-      }
-    }
-    targets = [best];
-  }
-
-  const additions: Array<{ target: RPlusNode<T>; sibling: RPlusNode<T> }> = [];
-  for (const target of targets) {
-    const sibling = insertIntoSubtree(target, record, options);
-    if (sibling !== null) {
-      additions.push({ target, sibling });
-    }
-  }
-  for (const { target, sibling } of additions) {
-    const index = node.children.indexOf(target);
-    if (index < 0) {
-      node.children.push(sibling);
-    } else {
-      node.children.splice(index + 1, 0, sibling);
-    }
-  }
-
-  const bounds = nodeBounds(node);
-  if (bounds !== null) {
-    node.bounds = bounds;
-  }
-  if (node.children.length <= options.maxEntries) {
-    return null;
-  }
-  return splitNode(node, options);
-}
-
-/** O(h + copies): inserts one logical record, duplicating it into every matching leaf. */
-function insertRecord<T>(
-  root: RPlusNode<T> | null,
-  record: RPlusRecord<T>,
-  options: ResolvedRTreeCapacity,
-): RPlusNode<T> {
-  if (root === null) {
-    const node = new RPlusNode<T>(true, cloneBounds(record.bounds));
-    node.entries.push(record);
-    return node;
-  }
-
-  const sibling = insertIntoSubtree(root, record, options);
-  if (sibling === null) {
-    return root;
-  }
-  const newRoot = new RPlusNode<T>(
-    false,
-    unionBounds(root.bounds, sibling.bounds),
-  );
-  newRoot.children = [root, sibling];
-  root.parent = newRoot;
-  sibling.parent = newRoot;
-  return newRoot;
-}
-
-/** O(d): closed-box intersection predicate. */
-function intersects(a: Bounds, b: Bounds): boolean {
-  for (let axis = 0; axis < a.min.length; axis++) {
-    if (
-      (a.max[axis] as number) < (b.min[axis] as number) ||
-      (a.min[axis] as number) > (b.max[axis] as number)
-    ) {
+    if (largestMin > smallestMax) {
       return false;
     }
   }
   return true;
 }
 
-/** O(h + copies): removes every physical copy of `record` and reports the touched leaves. */
+/** A candidate cut and its score; smaller scores are better. */
+interface Cut {
+  axis: number;
+  value: number;
+  overfull: number;
+  duplicates: number;
+  imbalance: number;
+}
+
+/** O(1): true when `candidate` is a better cut than `best`. */
+function betterCut(candidate: Cut, best: Cut | null): boolean {
+  if (best === null) {
+    return true;
+  }
+  if (candidate.overfull !== best.overfull) {
+    return candidate.overfull < best.overfull;
+  }
+  if (candidate.duplicates !== best.duplicates) {
+    return candidate.duplicates < best.duplicates;
+  }
+  return candidate.imbalance < best.imbalance;
+}
+
+/**
+ * O(d·m log m): the best plane separating the boxes of an overfull leaf. Cuts lie strictly between
+ * two consecutive distinct box coordinates, so no box merely touches the plane; a box crossing it
+ * is copied to both sides. A cut is legal only when both sides lose at least one box and it copies
+ * at most `MAX_CUT_DUPLICATION` of the boxes. Preference: both sides fit in `B`, then fewest
+ * copies, then balance, then the lower axis and coordinate. Returns null when no cut is legal,
+ * always the case when the boxes share a common point; such a leaf stays oversized.
+ */
+function chooseLeafCut(
+  boxes: readonly Bounds[],
+  region: Bounds,
+  maxEntries: number,
+): Cut | null {
+  if (shareCommonPoint(boxes)) {
+    return null;
+  }
+  const count = boxes.length;
+  const dimensions = region.min.length;
+  let best: Cut | null = null;
+  for (let axis = 0; axis < dimensions; axis++) {
+    const mins = boxes.map((box) => box.min[axis] as number).sort((a, b) => a - b);
+    const maxes = boxes.map((box) => box.max[axis] as number).sort((a, b) => a - b);
+    const values = [...new Set([...mins, ...maxes])].sort((a, b) => a - b);
+    let left = 0;
+    let notRight = 0;
+    for (let index = 0; index + 1 < values.length; index++) {
+      const low = values[index] as number;
+      const high = values[index + 1] as number;
+      const cut = low + (high - low) / 2;
+      if (!(cut > low && cut < high)) {
+        continue;
+      }
+      if (
+        !(cut > (region.min[axis] as number) && cut < (region.max[axis] as number))
+      ) {
+        continue;
+      }
+      while (left < count && (mins[left] as number) < cut) {
+        left++;
+      }
+      while (notRight < count && (maxes[notRight] as number) < cut) {
+        notRight++;
+      }
+      const right = count - notRight;
+      if (left >= count || right >= count) {
+        continue;
+      }
+      if (left + right - count > Math.floor(count * MAX_CUT_DUPLICATION)) {
+        continue;
+      }
+      const candidate: Cut = {
+        axis,
+        value: cut,
+        overfull: Math.max(left, right) > maxEntries ? 1 : 0,
+        duplicates: left + right - count,
+        imbalance: Math.abs(left - right),
+      };
+      if (betterCut(candidate, best)) {
+        best = candidate;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * O(d·m²): the best plane separating the children of an overfull internal node. Candidate planes
+ * are child region boundaries strictly inside the node's region. Children wholly on one side move
+ * there; a child crossing the plane is split down to the leaves. Because child regions form a
+ * guillotine tiling, a plane crossing no child always exists, and it is preferred.
+ */
+function chooseInternalCut<T>(node: RPlusNode<T>): Cut | null {
+  const children = node.children;
+  const dimensions = node.region.min.length;
+  let best: Cut | null = null;
+  for (let axis = 0; axis < dimensions; axis++) {
+    const values = new Set<number>();
+    for (const child of children) {
+      values.add(child.region.min[axis] as number);
+      values.add(child.region.max[axis] as number);
+    }
+    const low = node.region.min[axis] as number;
+    const high = node.region.max[axis] as number;
+    for (const cut of [...values].sort((a, b) => a - b)) {
+      if (!(cut > low && cut < high)) {
+        continue;
+      }
+      let left = 0;
+      let right = 0;
+      for (const child of children) {
+        if ((child.region.max[axis] as number) <= cut) {
+          left++;
+        } else if ((child.region.min[axis] as number) >= cut) {
+          right++;
+        }
+      }
+      const crossing = children.length - left - right;
+      if (left === 0 || right === 0) {
+        continue;
+      }
+      const candidate: Cut = {
+        axis,
+        value: cut,
+        // Fewest crossing children first: a side still over `B` is cut again by the caller, while
+        // every crossing child costs a split all the way down to the leaves.
+        overfull: 0,
+        duplicates: crossing,
+        imbalance: Math.abs(left - right),
+      };
+      if (betterCut(candidate, best)) {
+        best = candidate;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * O(size of subtree): splits `node` by the plane `x[axis] = cut` into a left and a right node with
+ * the two halves of its region. Leaf entries go to every side whose closed half they intersect;
+ * internal children wholly on one side move there and crossing children are split recursively
+ * (the R+-tree's downward split propagation), so leaves stay at one depth. Pieces of a crossing
+ * child are repaired before they are attached, since a smaller piece may now admit a legal cut.
+ */
+function splitAt<T>(
+  node: RPlusNode<T>,
+  axis: number,
+  cut: number,
+  maxEntries: number,
+): [RPlusNode<T>, RPlusNode<T>] {
+  const [leftRegion, rightRegion] = cutRegion(node.region, axis, cut);
+  const left = new RPlusNode<T>(node.leaf, leftRegion);
+  const right = new RPlusNode<T>(node.leaf, rightRegion);
+  if (node.leaf) {
+    for (const entry of node.entries) {
+      if ((entry.bounds.min[axis] as number) <= cut) {
+        left.entries.push(entry);
+      }
+      if ((entry.bounds.max[axis] as number) >= cut) {
+        right.entries.push(entry);
+      }
+    }
+  } else {
+    for (const child of node.children) {
+      if ((child.region.max[axis] as number) <= cut) {
+        left.children.push(child);
+      } else if ((child.region.min[axis] as number) >= cut) {
+        right.children.push(child);
+      } else {
+        const [a, b] = splitAt(child, axis, cut, maxEntries);
+        left.children.push(...repairOverflow(a, maxEntries));
+        right.children.push(...repairOverflow(b, maxEntries));
+      }
+    }
+  }
+  left.bounds = contentBounds(left);
+  right.bounds = contentBounds(right);
+  return [left, right];
+}
+
+/**
+ * O(B·d log B) per produced node: repairs an overfull node by cutting it into pieces that each fit
+ * in `B`; a leaf with no legal cut stays whole. Returns the replacement nodes.
+ */
+function repairOverflow<T>(
+  node: RPlusNode<T>,
+  maxEntries: number,
+): RPlusNode<T>[] {
+  const count = node.leaf ? node.entries.length : node.children.length;
+  if (count <= maxEntries) {
+    return [node];
+  }
+  const cut = node.leaf
+    ? chooseLeafCut(
+        node.entries.map((entry) => entry.bounds),
+        node.region,
+        maxEntries,
+      )
+    : chooseInternalCut(node);
+  if (cut === null) {
+    return [node];
+  }
+  const [left, right] = splitAt(node, cut.axis, cut.value, maxEntries);
+  return [
+    ...repairOverflow(left, maxEntries),
+    ...repairOverflow(right, maxEntries),
+  ];
+}
+
+/** O(d): closed intersection of a box with a (possibly infinite) region. */
+function touchesRegion(region: Bounds, box: Bounds): boolean {
+  return boundsIntersect(region, box);
+}
+
+/**
+ * O(h·B + copies): adds a copy of `record` to every leaf under `node` whose region it intersects
+ * and repairs overflow on the way back up. Returns the node's replacement list.
+ */
+function insertInto<T>(
+  node: RPlusNode<T>,
+  record: RPlusRecord<T>,
+  maxEntries: number,
+): RPlusNode<T>[] {
+  if (node.leaf) {
+    if (!node.entries.includes(record)) {
+      node.entries.push(record);
+    }
+  } else {
+    const children: RPlusNode<T>[] = [];
+    for (const child of node.children) {
+      if (touchesRegion(child.region, record.bounds)) {
+        children.push(...insertInto(child, record, maxEntries));
+      } else {
+        children.push(child);
+      }
+    }
+    node.children = children;
+  }
+  node.bounds = contentBounds(node);
+  return repairOverflow(node, maxEntries);
+}
+
+/**
+ * O(h·B + copies): removes every copy of `record` under `node`, refreshes the MBRs it touched, and
+ * returns the node's replacement list. Removing a box from an oversized leaf can make a cheap cut
+ * legal again, so the leaf is re-examined exactly as after an insertion.
+ */
 function removeCopies<T>(
   node: RPlusNode<T>,
   record: RPlusRecord<T>,
-  leaves: RPlusNode<T>[],
-): void {
+  maxEntries: number,
+): RPlusNode<T>[] {
   if (node.leaf) {
-    let removed = false;
-    for (let index = node.entries.length - 1; index >= 0; index--) {
-      if (node.entries[index] === record) {
-        node.entries.splice(index, 1);
-        removed = true;
-      }
+    const index = node.entries.indexOf(record);
+    if (index >= 0) {
+      node.entries.splice(index, 1);
     }
-    if (removed) {
-      leaves.push(node);
-    }
-    return;
-  }
-  for (const child of node.children) {
-    if (intersects(child.bounds, record.bounds)) {
-      removeCopies(child, record, leaves);
-    }
-  }
-}
-
-/** O(n): collects the unique logical records in a detached subtree. */
-function collectSubtree<T>(
-  node: RPlusNode<T>,
-  out: Set<RPlusRecord<T>>,
-): void {
-  if (node.leaf) {
-    for (const entry of node.entries) {
-      out.add(entry);
-    }
-    return;
-  }
-  for (const child of node.children) {
-    collectSubtree(child, out);
-  }
-}
-
-/**
- * O(h·B + orphaned·h): repairs underfull nodes reachable from the affected leaves. Every detached
- * subtree contributes its unique active records to a single orphan set, which is reinserted after
- * all detachments so records are never lost or reinserted twice.
- */
-function condense<T>(
-  root: RPlusNode<T>,
-  leaves: readonly RPlusNode<T>[],
-  options: ResolvedRTreeCapacity,
-): RPlusNode<T> | null {
-  const detached = new Set<RPlusNode<T>>();
-  const orphans = new Set<RPlusRecord<T>>();
-
-  for (const leaf of leaves) {
-    let node: RPlusNode<T> | null = leaf;
-    while (node !== null && node.parent !== null) {
-      if (detached.has(node) || detached.has(node.parent)) {
-        break;
-      }
-      const parent: RPlusNode<T> = node.parent;
-      if (occupancy(node) < options.minEntries) {
-        const index = parent.children.indexOf(node);
-        if (index >= 0) {
-          parent.children.splice(index, 1);
-        }
-        collectSubtree(node, orphans);
-        node.parent = null;
-        detached.add(node);
+  } else {
+    const children: RPlusNode<T>[] = [];
+    for (const child of node.children) {
+      if (touchesRegion(child.region, record.bounds)) {
+        children.push(...removeCopies(child, record, maxEntries));
       } else {
-        const bounds = nodeBounds(node);
-        if (bounds !== null) {
-          node.bounds = bounds;
-        }
+        children.push(child);
       }
-      node = parent;
     }
+    node.children = children;
   }
-
-  let newRoot: RPlusNode<T> | null = root;
-  while (newRoot !== null && !newRoot.leaf && newRoot.children.length === 1) {
-    const child = newRoot.children[0] as RPlusNode<T>;
-    newRoot = child;
-    child.parent = null;
-  }
-  if (
-    newRoot !== null &&
-    ((newRoot.leaf && newRoot.entries.length === 0) ||
-      (!newRoot.leaf && newRoot.children.length === 0))
-  ) {
-    newRoot = null;
-  }
-  if (newRoot !== null) {
-    const bounds = nodeBounds(newRoot);
-    if (bounds !== null) {
-      newRoot.bounds = bounds;
-    }
-  }
-
-  const pending = [...orphans]
-    .filter((record) => record.active)
-    .sort((a, b) => a.seq - b.seq);
-  for (const record of pending) {
-    newRoot = insertRecord(newRoot, record, options);
-  }
-  return newRoot;
+  node.bounds = contentBounds(node);
+  return repairOverflow(node, maxEntries);
 }
 
 /**
- * R+-tree over axis-aligned boxes in `d` dimensions. Insertion descends into every child whose MBR
- * intersects the new box and duplicates the logical entry into each matching leaf; when no child
- * MBR intersects it, the child needing the least MBR enlargement is used. Overfull nodes split at
- * the axis and ordering that minimize overlap between the two new MBRs while respecting
- * `minEntries`. Deletion removes every physical copy, dissolves underfull nodes, and reinserts their
- * orphaned records.
+ * O(B²·d) per level: true when `children`' regions tile `box` exactly as a guillotine partition:
+ * a single child must equal the box, and otherwise some plane must separate the children into two
+ * non-empty groups that tile the two halves.
+ */
+function tiles<T>(box: Bounds, children: readonly RPlusNode<T>[]): boolean {
+  if (children.length === 1) {
+    return boundsEqual((children[0] as RPlusNode<T>).region, box);
+  }
+  for (let axis = 0; axis < box.min.length; axis++) {
+    const low = box.min[axis] as number;
+    const high = box.max[axis] as number;
+    const values = new Set<number>();
+    for (const child of children) {
+      values.add(child.region.min[axis] as number);
+      values.add(child.region.max[axis] as number);
+    }
+    for (const cut of values) {
+      if (!(cut > low && cut < high)) {
+        continue;
+      }
+      const left = children.filter((child) => (child.region.max[axis] as number) <= cut);
+      const right = children.filter((child) => (child.region.min[axis] as number) >= cut);
+      if (
+        left.length > 0 &&
+        right.length > 0 &&
+        left.length + right.length === children.length
+      ) {
+        const [leftBox, rightBox] = cutRegion(box, axis, cut);
+        return tiles(leftBox, left) && tiles(rightBox, right);
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * R+-tree (Sellis, Roussopoulos, and Faloutsos) over axis-aligned boxes in `d` dimensions. Every
+ * node owns a region of space, and the children of a node tile its region without interior
+ * overlap, so sibling MBRs never overlap and a point query follows a single root-to-leaf path. A
+ * box is stored in every leaf whose region it intersects. Overfull nodes are cut by an
+ * axis-aligned plane chosen to minimize copies; cutting an internal node splits any crossing
+ * child down to the leaves, so all leaves stay at one depth. A leaf whose boxes cannot be cut
+ * without copying more than a quarter of them (always the case when they share a common point) is
+ * kept as one oversized leaf, which bounds the copy blow-up of heavily overlapping data.
  *
- * Logical entries are stored once in the shared insertion-order list and once per matching leaf.
- * Iteration, `size`, and serialization therefore count each logical entry once. Queries deduplicate
- * physical copies by record identity, and results keep insertion-order ties.
+ * Deletion removes every copy. As Sellis et al. note, deletion leaves nodes underfull and the tree
+ * needs periodic reorganization: once the deletions since the last reorganization reach half of
+ * the entries that existed or arrived in that period, the tree is rebuilt from its live entries,
+ * which keeps space proportional to `n` and costs O(log n) amortized per deletion.
+ *
+ * Logical entries are stored once in the shared insertion-order list. Iteration, `size`, and
+ * serialization count each logical entry once, and queries deduplicate copies by record identity.
  */
 export class RPlusTree<T>
   extends ContainerBase<T>
@@ -515,13 +477,21 @@ export class RPlusTree<T>
 {
   readonly dimensions: number;
   readonly maxEntries: number;
+  /**
+   * Accepted for interface compatibility with the other R-trees. An R+-tree cannot guarantee a
+   * minimum fill (disjoint regions may hold few boxes); periodic reorganization bounds space instead.
+   */
   readonly minEntries: number;
 
-  /** Shared logical entries in insertion order; physical node copies reference these records. */
+  /** Shared logical entries in insertion order; physical leaf copies reference these records. */
   protected entries: RPlusRecord<T>[] = [];
   protected root: RPlusNode<T> | null = null;
   private readonly options: ResolvedRTreeCapacity;
   private _nextSeq = 0;
+  /** Live entries right after the last reorganization plus insertions since then. */
+  private _population = 0;
+  /** Deletions since the last reorganization. */
+  private _deletions = 0;
 
   /** O(1): resolves and validates node capacities. */
   constructor(options: RPlusTreeOptions) {
@@ -532,7 +502,7 @@ export class RPlusTree<T>
     this.minEntries = this.options.minEntries;
   }
 
-  /** O(n log n): validates a serialized tree and rebuilds it by R+-tree insertion. */
+  /** O(n log n) average: validates a serialized tree and rebuilds it by R+-tree insertion. */
   static deserialize<T>(
     json: unknown,
     options?: Partial<RPlusTreeOptions>,
@@ -544,19 +514,14 @@ export class RPlusTree<T>
       "RPlusTree",
     );
     const tree = new RPlusTree<T>(resolved);
-    for (const [bounds, value] of payload.entries) {
-      tree.insert(bounds, value);
-    }
+    tree.bulkLoad(payload.entries);
     return tree;
   }
 
   /** O(h): number of node levels; zero when empty and one for a root leaf. */
   get height(): number {
-    if (this.root === null) {
-      return 0;
-    }
     let height = 0;
-    let node: RPlusNode<T> | null = this.root;
+    let node = this.root;
     while (node !== null) {
       height++;
       node = node.leaf ? null : (node.children[0] as RPlusNode<T>);
@@ -564,7 +529,7 @@ export class RPlusTree<T>
     return height;
   }
 
-  /** O(h·B + splits): inserts one logical box/value pair, duplicating it across matching leaves. */
+  /** O(log n) average, O(n) worst: inserts one logical box, copying it into every leaf it meets. */
   insert(bounds: Bounds, value: T): void {
     const box = validateBounds(bounds, this.dimensions);
     assertDefined(value, "value");
@@ -576,51 +541,40 @@ export class RPlusTree<T>
     };
     this.entries.push(record);
     this._size++;
-    this.root = insertRecord(this.root, record, this.options);
+    this._population++;
+    this.place(record);
     this.touch();
   }
 
   /**
-   * O(n + reinserted·h): removes the earliest logical entry with exactly `bounds` (and `value`
-   * when supplied), deleting every physical copy before repairing underfull nodes.
+   * O(log n + copies) average plus O(log n) amortized reorganization, O(n) worst: removes the
+   * earliest logical entry with exactly `bounds` (and `value` when supplied) and every copy of it.
    */
   delete(bounds: Bounds, value?: T): boolean {
     const target = validateBounds(bounds, this.dimensions);
-    if (this.root === null || this._size === 0) {
+    if (this.root === null) {
       return false;
     }
-    let record: RPlusRecord<T> | null = null;
-    for (const entry of this.entries) {
-      if (
-        entry.active &&
-        sameBounds(entry.bounds, target) &&
-        (value === undefined || entry.value === value)
-      ) {
-        record = entry;
-        break;
-      }
-    }
+    const record = this.findRecord(target, value);
     if (record === null) {
       return false;
     }
-
-    const leaves: RPlusNode<T>[] = [];
-    removeCopies(this.root, record, leaves);
+    this.root = this.growRoot(removeCopies(this.root, record, this.maxEntries));
     record.active = false;
     this._size--;
+    this._deletions++;
     if (this._size === 0) {
       this.root = null;
       this.entries = [];
       this._nextSeq = 0;
-      this.touch();
-      return true;
+      this._population = 0;
+      this._deletions = 0;
+    } else if (
+      this._deletions >= MIN_REORGANIZE_DELETIONS &&
+      2 * this._deletions >= this._population
+    ) {
+      this.reorganize();
     }
-    if (leaves.length === 0) {
-      this.rebuildFromActive();
-    } else {
-      this.root = condense(this.root, leaves, this.options);
-    }
-    this.compactRecords();
     this.touch();
     return true;
   }
@@ -631,10 +585,12 @@ export class RPlusTree<T>
     this.entries = [];
     this._size = 0;
     this._nextSeq = 0;
+    this._population = 0;
+    this._deletions = 0;
     this.touch();
   }
 
-  /** O(n): active values in insertion order, one per logical entry. */
+  /** O(n): active values in insertion order. */
   override toArray(): T[] {
     const values: T[] = [];
     for (const record of this.entries) {
@@ -650,7 +606,11 @@ export class RPlusTree<T>
     return this.snapshotIterator(this.toArray());
   }
 
-  /** O(n·h·B): replaces the contents by inserting logical entries in the given order. */
+  /**
+   * O(n log n) average: validates the whole input first, then replaces the contents by inserting
+   * the entries in Sort-Tile-Recursive order (spatially coherent, so cuts settle early). Iteration
+   * keeps the caller's order.
+   */
   bulkLoad(entries: Iterable<readonly [Bounds, T]>): void {
     const checked: Array<[Bounds, T]> = [];
     for (const pair of entries) {
@@ -661,28 +621,47 @@ export class RPlusTree<T>
       assertDefined(pair[1], "value");
       checked.push([bounds, pair[1]]);
     }
-    this.replaceContents(checked);
+    this.entries = checked.map(([bounds, value], seq) => ({
+      bounds,
+      value,
+      seq,
+      active: true,
+    }));
+    this._size = this.entries.length;
+    this._nextSeq = this.entries.length;
+    this.rebuild();
     this.touch();
   }
 
-  /** Alias for `bulkLoad`, matching the shared spatial-index build surface. */
+  /** Alias for `bulkLoad`. */
   build(entries: Iterable<readonly [Bounds, T]>): void {
     this.bulkLoad(entries);
   }
 
-  /** O(n·k): distinct values whose boxes intersect the closed query box, in insertion order. */
+  /** O(log n + c·k) average, O(n) worst: values whose boxes meet the closed query box. */
   search(bounds: Bounds): T[] {
     const query = validateBounds(bounds, this.dimensions);
     const found = new Set<RPlusRecord<T>>();
-    if (this.root !== null) {
-      this.searchNode(this.root, query, found);
+    const stack: RPlusNode<T>[] = this.root === null ? [] : [this.root];
+    while (stack.length > 0) {
+      const node = stack.pop() as RPlusNode<T>;
+      if (node.bounds === null || !boundsIntersect(node.bounds, query)) {
+        continue;
+      }
+      if (node.leaf) {
+        for (const entry of node.entries) {
+          if (boundsIntersect(entry.bounds, query)) {
+            found.add(entry);
+          }
+        }
+      } else {
+        stack.push(...node.children);
+      }
     }
-    return [...found]
-      .sort((a, b) => a.seq - b.seq)
-      .map((record) => record.value);
+    return [...found].sort((a, b) => a.seq - b.seq).map((record) => record.value);
   }
 
-  /** Up to `k` distinct entries nearest to `point`, measured to each entry's box. */
+  /** O(log n + c·k log k) average: up to `k` entries nearest to `point` by box distance. */
   nearest(point: Point, k = 1): NearestResult<T>[] {
     const query = validatePoint(point, this.dimensions);
     if (typeof k !== "number" || !Number.isInteger(k)) {
@@ -702,22 +681,44 @@ export class RPlusTree<T>
     }));
   }
 
-  /** Every distinct entry whose box is within the closed Euclidean radius of `point`. */
+  /** O(log n + c·k log k) average: every entry whose box lies within `radius` of `point`. */
   range(point: Point, radius: number): NearestResult<T>[] {
     const query = validatePoint(point, this.dimensions);
     const limit = validateRadius(radius);
-    if (this.root === null || this._size === 0) {
-      return [];
-    }
     const found: DistanceCandidate<T>[] = [];
-    this.rangeNode(this.root, query, limit, found, new Set());
+    const seen = new Set<RPlusRecord<T>>();
+    const stack: RPlusNode<T>[] = this.root === null ? [] : [this.root];
+    while (stack.length > 0) {
+      const node = stack.pop() as RPlusNode<T>;
+      if (node.bounds === null) {
+        continue;
+      }
+      const distance = boxDistance(query, node.bounds);
+      if (distance > limit && distance - limit > pruneTolerance(distance, limit)) {
+        continue;
+      }
+      if (node.leaf) {
+        for (const entry of node.entries) {
+          if (seen.has(entry)) {
+            continue;
+          }
+          const entryDistance = boxDistance(query, entry.bounds);
+          if (withinRadius(entryDistance, limit)) {
+            seen.add(entry);
+            found.push({ value: entry.value, distance: entryDistance, seq: entry.seq });
+          }
+        }
+      } else {
+        stack.push(...node.children);
+      }
+    }
     return sortCandidates(found).map((candidate) => ({
       value: candidate.value,
       distance: candidate.distance,
     }));
   }
 
-  /** O(n): serializes capacities and the logical entries in insertion order. */
+  /** O(n): serializes capacities and logical entries once each in insertion order. */
   override serialize(): string {
     const entries: Array<[Bounds, T]> = [];
     for (const record of this.entries) {
@@ -727,7 +728,10 @@ export class RPlusTree<T>
       if (record.value === undefined) {
         throw new TypeError("Cannot serialize an undefined value");
       }
-      entries.push([cloneBounds(record.bounds), record.value]);
+      entries.push([
+        { min: [...record.bounds.min], max: [...record.bounds.max] },
+        record.value,
+      ]);
     }
     return serializeRecord("RPlusTree", {
       dimensions: this.dimensions,
@@ -737,7 +741,13 @@ export class RPlusTree<T>
     });
   }
 
-  /** O(n): checks records, occupancy, exact MBRs, equal leaf depth, and reachability. */
+  /**
+   * O(n·h·B + copies): checks the records and size counter; that the root owns all of space and
+   * every node's children tile its region as a guillotine partition (so sibling regions and MBRs
+   * never overlap); equal leaf depth; capacities (a leaf may exceed `B` only when its boxes share
+   * a common point); exact clipped MBRs; that every leaf copy intersects its leaf's region; and that
+   * every active record is stored in every leaf whose region it intersects.
+   */
   override validate(): true | string {
     let active = 0;
     for (const record of this.entries) {
@@ -747,9 +757,7 @@ export class RPlusTree<T>
       try {
         validateBounds(record.bounds, this.dimensions);
       } catch (error) {
-        return error instanceof Error
-          ? error.message
-          : "an entry has invalid bounds";
+        return error instanceof Error ? error.message : "an entry has invalid bounds";
       }
       if (record.active) {
         active++;
@@ -764,84 +772,176 @@ export class RPlusTree<T>
     if (this.root === null) {
       return "r+-tree root is missing";
     }
+    if (!boundsEqual(this.root.region, universe(this.dimensions))) {
+      return "r+-tree root region does not cover all of space";
+    }
 
     const reachable = new Set<RPlusRecord<T>>();
-    const inspection = this.validateNode(this.root, null, 0, reachable);
-    if (typeof inspection === "string") {
-      return inspection;
+    let leafDepth = -1;
+    const visit = (node: RPlusNode<T>, depth: number): string | null => {
+      const expected = contentBounds(node);
+      if (
+        (expected === null) !== (node.bounds === null) ||
+        (expected !== null && !boundsEqual(expected, node.bounds as Bounds))
+      ) {
+        return "r+-tree node bounds do not cover exactly its contents";
+      }
+      if (node.leaf) {
+        if (node.children.length !== 0) {
+          return "r+-tree leaf has children";
+        }
+        if (leafDepth < 0) {
+          leafDepth = depth;
+        } else if (leafDepth !== depth) {
+          return "r+-tree leaves are at different depths";
+        }
+        const local = new Set<RPlusRecord<T>>();
+        for (const entry of node.entries) {
+          if (!entry.active) {
+            return "r+-tree leaf contains an inactive entry";
+          }
+          if (local.has(entry)) {
+            return "r+-tree leaf stores an entry more than once";
+          }
+          if (!touchesRegion(node.region, entry.bounds)) {
+            return "r+-tree leaf stores an entry outside its region";
+          }
+          local.add(entry);
+          reachable.add(entry);
+        }
+        if (
+          node.entries.length > this.maxEntries &&
+          chooseLeafCut(
+            node.entries.map((entry) => entry.bounds),
+            node.region,
+            this.maxEntries,
+          ) !== null
+        ) {
+          return "r+-tree leaf exceeds maxEntries although a legal cut exists";
+        }
+        return null;
+      }
+      if (node.entries.length !== 0) {
+        return "r+-tree internal node holds entries";
+      }
+      if (node.children.length === 0) {
+        return "r+-tree internal node has no children";
+      }
+      if (node.children.length > this.maxEntries) {
+        return "r+-tree internal node exceeds maxEntries";
+      }
+      if (!tiles(node.region, node.children)) {
+        return "r+-tree child regions do not tile their parent without overlap";
+      }
+      for (const child of node.children) {
+        const failure = visit(child, depth + 1);
+        if (failure !== null) {
+          return failure;
+        }
+      }
+      return null;
+    };
+    const failure = visit(this.root, 0);
+    if (failure !== null) {
+      return failure;
     }
     if (reachable.size !== this._size) {
       return `r+-tree reaches ${reachable.size} distinct records but size is ${this._size}`;
     }
     for (const record of this.entries) {
-      if (record.active && !reachable.has(record)) {
-        return "an active entry is missing from the tree";
+      if (record.active && !this.storedEverywhere(this.root, record)) {
+        return "an active entry is missing from a leaf whose region it intersects";
       }
     }
     return true;
   }
 
-  /** O(n·h·B): replaces the records and rebuilds by insertion. */
-  private replaceContents(entries: Array<[Bounds, T]>): void {
-    this.entries = entries.map(([bounds, value], seq) => ({
-      bounds,
-      value,
-      seq,
-      active: true,
-    }));
-    this._size = this.entries.length;
-    this._nextSeq = this.entries.length;
-    this.root = null;
-    for (const record of this.entries) {
-      this.root = insertRecord(this.root, record, this.options);
+  /** O(h·B + copies): inserts the physical copies of one record, growing the root on overflow. */
+  private place(record: RPlusRecord<T>): void {
+    if (this.root === null) {
+      this.root = new RPlusNode<T>(true, universe(this.dimensions));
     }
+    this.root = this.growRoot(insertInto(this.root, record, this.maxEntries));
   }
 
-  /** O(n·h·B): rebuilds from the active records after an unexpected structure mismatch. */
-  private rebuildFromActive(): void {
-    const active = this.entries.filter((record) => record.active);
-    let nextSeq = 0;
-    for (const record of active) {
-      if (record.seq >= nextSeq) {
-        nextSeq = record.seq + 1;
+  /** O(B·d log B) per new level: stacks new roots over the pieces a root split produced. */
+  private growRoot(pieces: RPlusNode<T>[]): RPlusNode<T> {
+    while (pieces.length > 1) {
+      const root = new RPlusNode<T>(false, universe(this.dimensions));
+      root.children = pieces;
+      root.bounds = contentBounds(root);
+      pieces = repairOverflow(root, this.maxEntries);
+    }
+    return pieces[0] as RPlusNode<T>;
+  }
+
+  /** O(n log n) average: rebuilds the physical tree from the active records in STR order. */
+  private rebuild(): void {
+    this.root = null;
+    const order = strGroups(
+      this.entries,
+      this.dimensions,
+      this.maxEntries,
+      (record) => record.bounds,
+      (record) => record.seq,
+    ).flat();
+    for (const record of order) {
+      this.place(record);
+    }
+    this._population = this._size;
+    this._deletions = 0;
+  }
+
+  /** O(n log n) average: drops tombstones and rebuilds; runs after Θ(n) deletions. */
+  private reorganize(): void {
+    this.entries = this.entries.filter((record) => record.active);
+    this.rebuild();
+  }
+
+  /** O(log n + copies) average: earliest active record with exactly `target` (and `value`). */
+  private findRecord(target: Bounds, value: T | undefined): RPlusRecord<T> | null {
+    let best: RPlusRecord<T> | null = null;
+    const stack: RPlusNode<T>[] = this.root === null ? [] : [this.root];
+    while (stack.length > 0) {
+      const node = stack.pop() as RPlusNode<T>;
+      if (node.bounds === null || !boundsIntersect(node.bounds, target)) {
+        continue;
       }
-    }
-    this.entries = active;
-    this._size = active.length;
-    this._nextSeq = nextSeq;
-    this.root = null;
-    for (const record of this.entries) {
-      this.root = insertRecord(this.root, record, this.options);
-    }
-  }
-
-  /** O(n) when it runs, amortized O(1) per delete: drops inactive records once they dominate. */
-  private compactRecords(): void {
-    const inactive = this.entries.length - this._size;
-    if (inactive >= 64 && inactive >= this._size) {
-      this.entries = this.entries.filter((record) => record.active);
-    }
-  }
-
-  private searchNode(
-    node: RPlusNode<T>,
-    query: Bounds,
-    found: Set<RPlusRecord<T>>,
-  ): void {
-    if (!intersects(node.bounds, query)) {
-      return;
-    }
-    if (node.leaf) {
-      for (const entry of node.entries) {
-        if (entry.active && intersects(entry.bounds, query)) {
-          found.add(entry);
+      if (node.leaf) {
+        for (const entry of node.entries) {
+          if (
+            boundsEqual(entry.bounds, target) &&
+            (value === undefined || entry.value === value) &&
+            (best === null || entry.seq < best.seq)
+          ) {
+            best = entry;
+          }
+        }
+      } else {
+        for (const child of node.children) {
+          if (touchesRegion(child.region, target)) {
+            stack.push(child);
+          }
         }
       }
-      return;
+    }
+    return best;
+  }
+
+  /** O(h·B + copies): true when every leaf whose region meets the record's box holds it. */
+  private storedEverywhere(node: RPlusNode<T>, record: RPlusRecord<T>): boolean {
+    if (node.leaf) {
+      return node.entries.includes(record);
     }
     for (const child of node.children) {
-      this.searchNode(child, query, found);
+      if (
+        touchesRegion(child.region, record.bounds) &&
+        !this.storedEverywhere(child, record)
+      ) {
+        return false;
+      }
     }
+    return true;
   }
 
   private nearestNode(
@@ -850,173 +950,36 @@ export class RPlusTree<T>
     collector: NearestCollector<T>,
     seen: Set<RPlusRecord<T>>,
   ): void {
+    if (node.bounds === null) {
+      return;
+    }
     const nodeDistance = boxDistance(point, node.bounds);
     if (
       collector.full &&
-      nodeDistance >
-        collector.threshold + pruneTolerance(nodeDistance, collector.threshold)
+      nodeDistance > collector.threshold + pruneTolerance(nodeDistance, collector.threshold)
     ) {
       return;
     }
     if (node.leaf) {
       for (const entry of node.entries) {
-        if (!entry.active || seen.has(entry)) {
+        if (seen.has(entry)) {
           continue;
         }
         seen.add(entry);
-        collector.add(
-          entry.value,
-          boxDistance(point, entry.bounds),
-          entry.seq,
-        );
+        collector.add(entry.value, boxDistance(point, entry.bounds), entry.seq);
       }
       return;
     }
-
-    const order = node.children.map((child, index) => ({
-      child,
-      index,
-      distance: boxDistance(point, child.bounds),
-    }));
+    const order = node.children
+      .filter((child) => child.bounds !== null)
+      .map((child, index) => ({
+        child,
+        index,
+        distance: boxDistance(point, child.bounds as Bounds),
+      }));
     order.sort((a, b) => a.distance - b.distance || a.index - b.index);
     for (const item of order) {
       this.nearestNode(item.child, point, collector, seen);
     }
   }
-
-  private rangeNode(
-    node: RPlusNode<T>,
-    point: Point,
-    radius: number,
-    found: DistanceCandidate<T>[],
-    seen: Set<RPlusRecord<T>>,
-  ): void {
-    const nodeDistance = boxDistance(point, node.bounds);
-    if (
-      nodeDistance > radius &&
-      nodeDistance - radius > pruneTolerance(nodeDistance, radius)
-    ) {
-      return;
-    }
-    if (node.leaf) {
-      for (const entry of node.entries) {
-        if (!entry.active || seen.has(entry)) {
-          continue;
-        }
-        const distance = boxDistance(point, entry.bounds);
-        if (withinRadius(distance, radius)) {
-          seen.add(entry);
-          found.push({ value: entry.value, distance, seq: entry.seq });
-        }
-      }
-      return;
-    }
-    for (const child of node.children) {
-      this.rangeNode(child, point, radius, found, seen);
-    }
-  }
-
-  private validateNode(
-    node: RPlusNode<T>,
-    parent: RPlusNode<T> | null,
-    depth: number,
-    reachable: Set<RPlusRecord<T>>,
-  ): { leafDepth: number } | string {
-    if (node.parent !== parent) {
-      return "r+-tree node has a broken parent link";
-    }
-    try {
-      validateBounds(node.bounds, this.dimensions);
-    } catch {
-      return "r+-tree node has invalid bounds";
-    }
-
-    if (node.leaf) {
-      if (node.children.length !== 0) {
-        return "r+-tree leaf has children";
-      }
-      if (node.entries.length === 0) {
-        return "r+-tree leaf is empty";
-      }
-      if (node.entries.length > this.maxEntries) {
-        return "r+-tree leaf exceeds maxEntries";
-      }
-      if (parent !== null && node.entries.length < this.minEntries) {
-        return "r+-tree leaf is underfull";
-      }
-      const local = new Set<RPlusRecord<T>>();
-      let bounds: Bounds | null = null;
-      for (const entry of node.entries) {
-        if (!entry.active) {
-          return "r+-tree leaf contains an inactive entry";
-        }
-        if (local.has(entry)) {
-          return "r+-tree leaf stores an entry more than once";
-        }
-        local.add(entry);
-        reachable.add(entry);
-        try {
-          validateBounds(entry.bounds, this.dimensions);
-        } catch {
-          return "r+-tree entry has invalid bounds";
-        }
-        bounds =
-          bounds === null
-            ? cloneBounds(entry.bounds)
-            : unionBounds(bounds, entry.bounds);
-      }
-      if (bounds === null || !sameBounds(bounds, node.bounds)) {
-        return "r+-tree leaf bounds do not cover exactly its entries";
-      }
-      return { leafDepth: depth };
-    }
-
-    if (node.entries.length !== 0) {
-      return "r+-tree internal node holds entries";
-    }
-    if (node.children.length === 0) {
-      return "r+-tree internal node has no children";
-    }
-    if (node.children.length > this.maxEntries) {
-      return "r+-tree internal node exceeds maxEntries";
-    }
-    if (parent !== null && node.children.length < this.minEntries) {
-      return "r+-tree internal node is underfull";
-    }
-
-    let bounds: Bounds | null = null;
-    let leafDepth: number | null = null;
-    for (const child of node.children) {
-      const result = this.validateNode(child, node, depth + 1, reachable);
-      if (typeof result === "string") {
-        return result;
-      }
-      if (leafDepth === null) {
-        leafDepth = result.leafDepth;
-      } else if (leafDepth !== result.leafDepth) {
-        return "r+-tree leaves are at different depths";
-      }
-      bounds =
-        bounds === null
-          ? cloneBounds(child.bounds)
-          : unionBounds(bounds, child.bounds);
-    }
-    if (bounds === null || !sameBounds(bounds, node.bounds)) {
-      return "r+-tree internal bounds do not cover exactly its children";
-    }
-    return { leafDepth: leafDepth ?? depth };
-  }
-}
-
-/** O(d): true when two boxes have identical corners. */
-function sameBounds(a: Bounds, b: Bounds): boolean {
-  for (let axis = 0; axis < a.min.length; axis++) {
-    if (
-      (a.min[axis] as number) !== (b.min[axis] as number) ||
-      (a.max[axis] as number) !== (b.max[axis] as number)
-    ) {
-      return false;
-    }
-  }
-  return true;
 }

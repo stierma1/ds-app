@@ -1,19 +1,21 @@
-# r-trees — R-tree, R+-tree, R*-tree, and Hilbert R-tree over axis-aligned boxes
+# r-trees — R-trees, R+-tree, R*-tree, Hilbert R-tree, STR packing, and BVH
 
-Balanced bounding-box indexes from Part 20. The module ships the generic
-`RTree`, the `RPlusTree`, the `RStarTree`, and the `HilbertRTree`; the packed
-`STRTree` and BVH variants are intentionally deferred.
+Bounding-box indexes from Part 20. The module ships the generic `RTree`
+(quadratic, linear, and R\* splits), the `RPlusTree`, the `RStarTree`, the
+`HilbertRTree`, the packed `STRTree`, and the bounding-volume hierarchy `BVH`.
 
 An R-tree stores each logical entry once, even when its box overlaps another
-entry. An R+-tree duplicates an entry into every overlapping leaf region, so a
+entry. An R+-tree partitions space into disjoint regions and duplicates an entry
+into every leaf region it intersects, so a
 logical entry may have several physical copies while still counting once in
 `size`, iteration, and serialization. An R\*-tree keeps one copy per entry but
 uses overlap-aware insertion, forced reinsertion, and a margin/overlap split to
 produce better-shaped nodes. A Hilbert R-tree keeps one copy per entry, orders
 entries and nodes by the Hilbert distance of their box centers, and splits along
-that order. All four index types hold up to `maxEntries` boxes or children per
-node; every non-root node is at least half full by default, and all leaves are
-at the same depth.
+that order. The R-tree, R\*-tree, and Hilbert R-tree hold up to `maxEntries`
+boxes or children per node, every non-root node is at least half full by
+default, and all leaves are at the same depth. The R+-tree keeps equal leaf
+depth but has no minimum fill.
 
 ## Contract
 
@@ -22,14 +24,14 @@ interface RTreeOptions {
   dimensions: number;               // required, >= 1
   maxEntries?: number;              // default 8, >= 2
   minEntries?: number;              // default ceil(maxEntries / 2)
-  split?: "quadratic" | "linear";   // default "quadratic"
+  split?: "quadratic" | "linear" | "rstar";   // default "quadratic"
 }
 
 interface RTree<T> extends SpatialIndex<T> {
   readonly dimensions: number;
   readonly maxEntries: number;
   readonly minEntries: number;
-  readonly split: "quadratic" | "linear";
+  readonly split: "quadratic" | "linear" | "rstar";
   readonly height: number;          // 0 empty, 1 root leaf
   bulkLoad(entries: Iterable<[Bounds, T]>): void;
   build(entries: Iterable<[Bounds, T]>): void;   // alias for bulkLoad
@@ -139,7 +141,10 @@ const tree = new HilbertRTree<string>({
   and splits an overfull node. The `quadratic` split maximizes dead space
   between the seed pair; `linear` picks seeds from normalized axis separation.
   Both use Guttman's `PickNext` rule for the remaining entries and never create
-  a split group below `minEntries`.
+  a split group below `minEntries`. When `B >= 3` every split group also holds
+  at least two items, even with `minEntries: 1`; this stops nested boxes from
+  building a chain of single-child nodes. `B = 2` must split three items as
+  1 + 2, so its height is not logarithmic in the worst case.
 - `delete(bounds, value?)` removes the earliest inserted entry with exactly
   equal bounds and, when supplied, the same value. Underfull nodes are
   dissolved and their entries reinserted, so the occupancy invariant survives
@@ -154,7 +159,8 @@ const tree = new HilbertRTree<string>({
   closed radius, using the same ordering.
 - `bulkLoad(entries)` replaces the contents. It validates the whole input first,
   then orders entries with Sort-Tile-Recursive tiling, packs balanced leaves,
-  and builds balanced parent levels. The replacement is O(n log n); iteration
+  and builds balanced parent levels. Each slab holds whole leaves, so no leaf
+  straddles two slabs, and parent levels are tiled the same way. The replacement is O(n log n); iteration
   still follows the caller's input order. `build` is an alias.
 - `toArray()` and iteration yield active values in insertion order. Mutating the
   tree invalidates a live snapshot iterator with `ConcurrentModificationError`.
@@ -163,27 +169,57 @@ const tree = new HilbertRTree<string>({
 
 ### R+-tree semantics
 
-- `RPlusTree` inserts a logical entry into every sibling leaf whose MBR
-  intersects it, so a box that spans a leaf boundary is found from either side.
-  Above the leaf level, insertion follows one least-enlargement path; this keeps
-  the physical copy count bounded even when many ancestor MBRs overlap.
+- `RPlusTree` follows Sellis, Roussopoulos, and Faloutsos. Every node owns a
+  closed region of space (the root owns all of space), and the children's
+  regions tile the parent's region as a guillotine partition with no interior
+  overlap. A node's MBR is its contents clipped to its region, so sibling MBRs
+  never overlap and a point query away from region boundaries follows a single
+  root-to-leaf path.
+- A box is stored in every leaf whose region it intersects, so a box spanning a
+  region boundary is found from either side.
+- An overfull leaf is cut by an axis-aligned plane placed strictly between two
+  box coordinates. The cut is chosen to keep both sides within `B`, then to
+  copy the fewest boxes, then to balance the sides. A cut may copy at most a
+  quarter of the leaf. A leaf with no legal cut stays oversized; this always
+  happens when its boxes share a common point (Helly), and it stops heavily
+  overlapping data from being sliced into ever more copies.
+- An overfull internal node is cut along a child-region boundary that crosses
+  no child; the guillotine tiling guarantees one exists. Crossing children
+  would be split down to the leaves (downward split propagation), so all leaves
+  stay at one depth.
 - `delete(bounds, value?)` removes the earliest logical entry with exactly equal
-  bounds and, when supplied, the same value. Every physical copy is removed;
-  underfull nodes are dissolved and their unique records reinserted.
-- `search`, `nearest`, and `range` deduplicate physical copies by record
-  identity. Results therefore contain each logical entry at most once and keep
-  insertion-order ties, matching `RTree`.
-- Overfull nodes split along the axis and ordering that minimize overlap between
-  the two group MBRs while respecting `minEntries`; total area, perimeter,
-  balance, axis, and position break ties deterministically. Coincident, nested,
-  and touching boxes are supported, and unavoidable overlap is minimized rather
-  than rejected.
-- `bulkLoad` validates the entire input first, then replaces the contents by
-  R+-tree insertion in the caller's order, preserving duplication semantics.
-  `build` is an alias.
-- `validate()` checks logical records, occupancy, exact MBRs, equal leaf depth,
-  unique placement within a leaf, and that every active logical record is
-  reachable. Duplicate placement across leaves is expected and valid.
+  bounds and, when supplied, the same value, removes every copy, and re-examines
+  the touched leaves. Disjoint regions cannot guarantee a minimum fill, so
+  `minEntries` is accepted for interface compatibility but not enforced. As
+  Sellis et al. prescribe, the tree is reorganized periodically: once deletions
+  since the last reorganization reach half of the entries present or inserted
+  in that period, it is rebuilt from the live entries. That costs O(n log n)
+  after Θ(n) deletions, O(log n) amortized each.
+- `search`, `nearest`, and `range` deduplicate copies by record identity, so
+  results contain each logical entry once in insertion-order ties.
+- `bulkLoad` validates the entire input first, then inserts it in
+  Sort-Tile-Recursive order. `build` is an alias.
+- `validate()` checks that the root region is all of space, that regions tile
+  each parent, that every copy lies in a leaf whose region it meets, that every
+  entry is stored in every such leaf, exact clipped MBRs, equal leaf depth, and
+  that only leaves without a legal cut exceed `B`.
+
+### STRTree and BVH
+
+- `STRTree` is the packed, static R-tree. `build`/`bulkLoad` tile the entries
+  into slabs of whole leaves by box center, one axis at a time, and pack every
+  parent level the same way. Every non-root node holds `ceil(B/2)..B` items and
+  all leaves sit at one depth. `insert` and `delete` throw `UnsupportedError`.
+- `BVH` is a binary, unbalanced hierarchy. Leaves hold 1..`leafSize` entries
+  (default 4). `build` uses the configured strategy:
+  - `sah`: binned surface-area heuristic over 16 bins per axis.
+  - `median`: median centroid on the widest axis.
+  - `lbvh`: sorted Morton codes, split at the highest differing bit.
+- `refit` recomputes every box bottom-up for the same values, keeping the
+  topology. `insert`/`delete` work but degrade quality until the next `build`.
+- `raycast(origin, direction, maxDistance?)` returns `{ value, tMin, tMax }`
+  hits sorted by `tMin`. `overlaps(other)` and `selfOverlaps()` report
+  intersecting box pairs by simultaneous descent.
 
 ### R*-tree semantics
 
@@ -195,13 +231,14 @@ const tree = new HilbertRTree<string>({
   Above the leaf level it chooses the least area enlargement with the same ties.
 - When a non-root node overflows, it first removes the 30% of its entries or
   children whose centers are farthest from the node center and reinserts them at
-  the same level. The node is marked for the current insertion, so a second
-  overflow splits instead of reinserting again.
+  the same level. As in the R* paper, the level is marked for the current
+  insertion, so any later overflow at that level splits instead of reinserting
+  again; one insertion reinserts at most once per non-root level.
 - If reinsertion cannot absorb the overflow, the node splits with the R* rule:
   the split axis minimizes the total margin of both groups over all legal
   distributions, and the split point minimizes group overlap, then group area,
   then group margin. Splits propagate upward and never create a group below
-  `minEntries`.
+  `minEntries` (or below two items when `B >= 3`).
 - `bulkLoad` packs with Sort-Tile-Recursive tiling exactly like `RTree`, so a
   loaded R\*-tree is valid and remains fully dynamic; subsequent insertions and
   deletions use the R* algorithms.
@@ -225,7 +262,8 @@ const tree = new HilbertRTree<string>({
   area. Ties prefer less group overlap, then a smaller total margin, then a more
   balanced split, then keeps the group containing the just-inserted item
   smallest, and finally takes the later boundary. Isolating the hot edge keeps
-  monotonic insertion patterns balanced. Both groups respect `minEntries`.
+  monotonic insertion patterns balanced. Both groups respect `minEntries`, and
+  hold at least two items when `B >= 3`.
 - `bulkLoad` sorts the whole input by Hilbert key, packs balanced leaves, and
   builds balanced parent levels in `O(n log n)`. Iteration and serialization
   still follow the caller's insertion order, and the tree remains fully dynamic
@@ -249,18 +287,22 @@ height.
 | `bulkLoad` | O(n log n) | O(n log n) | Sort-Tile-Recursive packing. |
 | Space | O(n) | O(n) | One logical entry per value plus node MBRs. |
 
-For `RPlusTree`, `c` is the number of physical copies of an entry (at most the
-number of overlapping sibling leaves on its insertion path).
+For `RPlusTree`, `c` is the number of physical copies of an entry (the leaf
+regions its box meets).
 
 | Operation | Average | Worst | Notes |
 |-----------|---------|-------|-------|
-| `insert` | O(h·B + c·B + split) | O(n) | Duplicates across overlapping sibling leaves; splits minimize overlap. |
-| `delete` | O(n + reinserted·h) | O(n) | Finds the logical record, removes all copies, and condenses. |
-| Window `search` | O(h + c·k) | O(n) | Visits overlapping branches, then deduplicates by record. |
-| `nearest` | O(h log B + c·k log k) | O(n log k) | Branch-and-bound with physical-copy deduplication. |
-| `range` | O(h + c·k) | O(n) | Pruned by box distance and deduplicated. |
-| `bulkLoad` | O(n·h·B) | O(n²) | Builds by R+-tree insertion to preserve duplication semantics. |
-| Space | O(n·c) | O(n·B) | One logical record plus its physical copies and node MBRs. |
+| `insert` | O(log n + c) | O(n) | Copies into every intersecting leaf, then cuts overfull nodes. |
+| `delete` | O(log n + c) amortized | O(n) | Removes every copy; periodic reorganization is O(n log n) after Θ(n) deletions. |
+| Window `search` | O(log n + c·k) | O(n) | Disjoint siblings: one path per point away from region boundaries. |
+| `nearest` | O(log n + c·k log k) | O(n log k) | Branch-and-bound with copy deduplication. |
+| `range` | O(log n + c·k) | O(n) | Pruned by box distance and deduplicated. |
+| `bulkLoad` | O(n log n) | O(n²) | STR-ordered insertion. |
+| Space | O(n) to O(n log n) | O(n²) | Linear at constant density; oversized leaves cap the copies of heavily overlapping data. |
+
+`STRTree` builds in O(n log n), answers window queries in O(log n + k) average,
+and uses O(n) space. `BVH` `build` is O(n log n), `refit` O(n), `raycast`
+O(log n + hits) average, and `insert`/`delete` O(log n) average on a built tree.
 
 The R\*-tree performs more insertion work per node but keeps one copy per entry.
 `p = max(1, round(0.3·B))` entries are reinserted after a first overflow.
@@ -305,10 +347,12 @@ dropped.
 
 1. The root is null exactly when `size` is zero; an empty tree has height zero.
 2. Leaves hold 1..`B` entries and internal nodes hold 1..`B` children. Every
-   non-root node holds at least `minEntries`.
+   non-root node holds at least `minEntries`. (`RPlusTree`: no minimum fill,
+   and a leaf may exceed `B` only when no legal cut exists.)
 3. Every leaf is at the same depth. In `RTree`, `RStarTree`, and
    `HilbertRTree` every entry occurs in exactly one leaf; in `RPlusTree` an
-   entry may occur in several leaves, but never twice in the same leaf.
+   entry occurs in exactly the leaves whose regions it meets, never twice in
+   one leaf, and sibling regions never overlap.
 4. A node's MBR is exactly the union of its entries or children; every child is
    contained in its parent MBR.
 5. `minEntries` is between 1 and `ceil(B/2)`, which guarantees that a node with
@@ -334,10 +378,13 @@ never mutates the tree.
   high side, normalizes that gap by the total axis span, and uses the best axis
   as the seed pair. It costs O(B·d) before the common `PickNext` phase.
 
-`RPlusTree` uses a separate overflow split: it considers lower-corner,
-upper-corner, and center orderings on every axis, keeps both groups within
-`1..B`, and minimizes the overlap of the two group MBRs before applying the
-area, perimeter, balance, axis, and position tie-breakers.
+- **R\*** (`split: "rstar"`) uses the `RStarTree` split described below,
+  without forced reinsertion.
+
+`RPlusTree` does not group items: it cuts space. Leaf cuts sit strictly between
+box coordinates and prefer both sides within `B`, then fewest copies (at most a
+quarter of the leaf), then balance. Internal cuts follow a child-region boundary
+that crosses no child.
 
 `RStarTree` uses the R* split. For every axis it sorts the overflow items by
 lower and upper corner, sums the margins of both group MBRs over every legal
@@ -371,14 +418,18 @@ or `RStarTree`.
 }
 ```
 
+`split` may be `"quadratic"`, `"linear"`, or `"rstar"`.
 `deserialize(json, options?)` validates the payload, then rebuilds by insertion
 in the recorded order. `dimensions` may not conflict with the payload; the
 capacity and split options may be overridden. Malformed payloads never produce
 a partially populated tree.
 
 `RPlusTree` serializes the same way without a split field, under the type tag
-`"RPlusTree"`. Only logical entries are written; physical copies are rebuilt by
-insertion, so size and insertion order survive the round trip.
+`"RPlusTree"`. Only logical entries are written; regions and copies are rebuilt,
+so size and insertion order survive the round trip. `STRTree` writes
+`dimensions`, `maxEntries`, and `entries` under `"STRTree"`; `BVH` writes
+`dimensions`, `build`, `leafSize`, and `entries` under `"BVH"`. Both rebuild on
+deserialization.
 
 ```json
 {
@@ -478,8 +529,10 @@ hilbert.validate();                           // true
   linear model in 2D and 3D, bulk-load parity and dynamic updates after packing,
   serialization round trips, duplicate/tie ordering, and deliberate structural
   corruption.
-- `tests/unit/r-plus-trees.test.ts` covers the R+-tree contract, duplicate
-  placement across overlapping leaves with duplicate-free query results,
+- `tests/unit/r-plus-trees.test.ts` covers the R+-tree contract, disjoint
+  sibling regions and MBRs, single-path point queries, copies of a spanning box
+  in every leaf region it crosses, oversized leaves, reorganization and linear
+  space, duplicate-free query results,
   randomized differential insert/delete/search/nearest/range checks in 2D and
   3D, bulk-load parity and post-load updates, serialization, and structural
   corruption.
@@ -493,6 +546,12 @@ hilbert.validate();                           // true
   randomized differential insert/delete/search/nearest/range checks in 2D and
   3D, bulk-load parity and post-load updates, serialization, exact LHV and key
   validation, and structural corruption.
+- `tests/unit/str-trees.test.ts` covers the packed tree's fill, depth,
+  disjoint packing, query parity, static-mutation errors, and serialization;
+  `tests/unit/bvh.test.ts` checks every BVH build against brute force for
+  search, nearest, range, raycast, overlaps, and selfOverlaps, refit after
+  motion, randomized insert/delete, serialization, and that SAH visits fewer
+  nodes than the median build on a benchmark mesh.
 - `npm run benchmark:phase6-r-trees` compares incremental and bulk-loaded
   R-trees with both split heuristics against a linear scan for window search and
   nearest-neighbour queries in 2D and 3D. `npm run benchmark:phase6-r-plus-trees`

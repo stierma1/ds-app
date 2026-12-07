@@ -666,3 +666,103 @@ test("RStarTree validate reports deliberate structural corruption", () => {
   detachedRoot.entries.pop();
   assert.equal(typeof detached.validate(), "string");
 });
+
+interface InspectNode {
+  leaf: boolean;
+  bounds: Bounds;
+  entries: unknown[];
+  children: InspectNode[];
+}
+
+function leafNodes(tree: unknown): InspectNode[] {
+  const leaves: InspectNode[] = [];
+  const stack: InspectNode[] = [];
+  const root = (tree as { root: InspectNode | null }).root;
+  if (root !== null) {
+    stack.push(root);
+  }
+  while (stack.length > 0) {
+    const node = stack.pop() as InspectNode;
+    if (node.leaf) {
+      leaves.push(node);
+    } else {
+      stack.push(...node.children);
+    }
+  }
+  return leaves;
+}
+
+function overlappingLeafPairs(tree: unknown): number {
+  const leaves = leafNodes(tree);
+  let pairs = 0;
+  for (let i = 0; i < leaves.length; i++) {
+    for (let j = i + 1; j < leaves.length; j++) {
+      const a = (leaves[i] as InspectNode).bounds;
+      const b = (leaves[j] as InspectNode).bounds;
+      let overlap = true;
+      for (let axis = 0; axis < a.min.length; axis++) {
+        if (
+          (a.max[axis] as number) < (b.min[axis] as number) ||
+          (b.max[axis] as number) < (a.min[axis] as number)
+        ) {
+          overlap = false;
+        }
+      }
+      if (overlap) {
+        pairs++;
+      }
+    }
+  }
+  return pairs;
+}
+
+test("BUG: RStarTree bulkLoad packs leaves that straddle STR slabs", () => {
+  // With distinct coordinates, Sort-Tile-Recursive slabs are disjoint on the first axis and the
+  // leaves inside a slab are disjoint on the next, so no two packed leaves may overlap. Slab
+  // sizes that were not whole multiples of the leaf size let leaves straddle two slabs.
+  for (const [count, maxEntries, dimensions] of [
+    [1000, 8, 2],
+    [500, 6, 3],
+    [37, 4, 2],
+  ] as const) {
+    const random = seeded(count + maxEntries);
+    const items: Array<[Bounds, string]> = [];
+    for (let index = 0; index < count; index++) {
+      const point = Array.from({ length: dimensions }, () => random());
+      items.push([box(point, point), `p${index}`]);
+    }
+    const tree = new RStarTree<string>({ dimensions, maxEntries });
+    tree.bulkLoad(items);
+    assert.equal(tree.validate(), true);
+    assert.equal(overlappingLeafPairs(tree), 0, `${count}/${maxEntries}/${dimensions}`);
+  }
+});
+
+test("BUG: RStarTree with minEntries 1 grows linearly on nested boxes", () => {
+  // Each new box contains every earlier one. With minEntries 1 the split put a single child in
+  // one group every time, so the tree became a chain of unary nodes (height 43 for 300 boxes).
+  const tree = new RStarTree<number>({ dimensions: 2, maxEntries: 8, minEntries: 1 });
+  for (let index = 0; index < 300; index++) {
+    tree.insert(box([-index, -index], [index, index]), index);
+  }
+  assert.equal(tree.validate(), true);
+  assert.ok(tree.height <= Math.ceil(Math.log2(300)), `height ${tree.height}`);
+});
+
+test("BUG: RStarTree forced reinsertion cascades on diagonal insertion and overflows the stack", () => {
+  // Reinsertion was allowed once per node instead of once per level, so one insertion could
+  // trigger thousands of nested reinsertions (Θ(n) work) and finally a RangeError.
+  const tree = new RStarTree<number>({ dimensions: 2, maxEntries: 4 });
+  const counter = tree as unknown as { _reinsertions: number };
+  for (let index = 0; index < 10_000; index++) {
+    const before = counter._reinsertions;
+    tree.insert(box([index, index], [index + 1, index + 1]), index);
+    const reinsertions = counter._reinsertions - before;
+    assert.ok(
+      reinsertions < tree.height,
+      `insert ${index} reinserted ${reinsertions} times at height ${tree.height}`,
+    );
+  }
+  assert.equal(tree.validate(), true);
+  assert.equal(tree.size, 10_000);
+});

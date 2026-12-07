@@ -672,3 +672,218 @@ test("RPlusTree validate reports deliberate structural corruption", () => {
   detachedRoot.entries.pop();
   assert.equal(typeof detached.validate(), "string");
 });
+
+test("BUG: RPlusTree with minEntries 1 grows linearly on nested boxes", () => {
+  // Each new box contains every earlier one. With minEntries 1 the split put a single child in
+  // one group every time, so the tree became a chain of unary nodes (height 43 for 300 boxes).
+  const tree = new RPlusTree<number>({ dimensions: 2, maxEntries: 8, minEntries: 1 });
+  for (let index = 0; index < 300; index++) {
+    tree.insert(box([-index, -index], [index, index]), index);
+  }
+  assert.equal(tree.validate(), true);
+  assert.ok(tree.height <= Math.ceil(Math.log2(300)), `height ${tree.height}`);
+});
+
+test("BUG: RPlusTree orphan reinsertion keeps stale copies and grows the copy count", () => {
+  // Condensation reinserted orphans that still had copies elsewhere, so each churn added copies
+  // next to the surviving ones; one entry reached 26 copies with maxEntries 4.
+  const tree = new RPlusTree<string>({ dimensions: 2, maxEntries: 4 });
+  const shared = box([0, 0], [1, 1]);
+  const live: string[] = [];
+  let next = 0;
+  for (; next < 200; next++) {
+    tree.insert(shared, `e${next}`);
+    live.push(`e${next}`);
+  }
+  for (let round = 0; round < 1500; round++) {
+    assert.equal(tree.delete(shared, live.shift()), true);
+    tree.insert(shared, `e${next}`);
+    live.push(`e${next++}`);
+  }
+  assert.equal(tree.validate(), true);
+  assert.deepEqual(tree.toArray(), live);
+  let largest = 0;
+  for (const count of physicalCopies(tree).values()) {
+    largest = Math.max(largest, count);
+  }
+  assert.ok(largest <= tree.maxEntries, `an entry has ${largest} copies`);
+});
+
+interface RegionNode {
+  leaf: boolean;
+  region: Bounds;
+  bounds: Bounds | null;
+  entries: Array<{ value: string }>;
+  children: RegionNode[];
+}
+
+function rootOf(tree: RPlusTree<string>): RegionNode | null {
+  return (tree as unknown as { root: RegionNode | null }).root;
+}
+
+function allNodes(tree: RPlusTree<string>): RegionNode[] {
+  const out: RegionNode[] = [];
+  const root = rootOf(tree);
+  const stack = root === null ? [] : [root];
+  while (stack.length > 0) {
+    const node = stack.pop() as RegionNode;
+    out.push(node);
+    stack.push(...node.children);
+  }
+  return out;
+}
+
+function interiorsOverlap(a: Bounds, b: Bounds): boolean {
+  return a.min.every(
+    (_, axis) =>
+      (a.max[axis] as number) > (b.min[axis] as number) &&
+      (b.max[axis] as number) > (a.min[axis] as number),
+  );
+}
+
+function randomBoxes(count: number, seed: number, side = 100, width = 5): Array<[Bounds, string]> {
+  const random = seeded(seed);
+  const out: Array<[Bounds, string]> = [];
+  for (let index = 0; index < count; index++) {
+    const x = random() * side;
+    const y = random() * side;
+    const w = random() * width;
+    out.push([box([x, y], [x + w, y + random() * width]), `r${index}`]);
+  }
+  return out;
+}
+
+test("RPlusTree sibling regions and MBRs never overlap after inserts and deletes", () => {
+  for (const maxEntries of [2, 4, 8]) {
+    const tree = new RPlusTree<string>({ dimensions: 2, maxEntries });
+    const entries = randomBoxes(600, maxEntries);
+    for (const [bounds, value] of entries) {
+      tree.insert(bounds, value);
+    }
+    for (const [bounds, value] of entries.slice(0, 250)) {
+      assert.equal(tree.delete(bounds, value), true);
+    }
+    assert.equal(tree.validate(), true);
+    for (const node of allNodes(tree)) {
+      for (let i = 0; i < node.children.length; i++) {
+        for (let j = i + 1; j < node.children.length; j++) {
+          const a = node.children[i] as RegionNode;
+          const b = node.children[j] as RegionNode;
+          assert.equal(interiorsOverlap(a.region, b.region), false, "sibling regions overlap");
+          if (a.bounds !== null && b.bounds !== null) {
+            assert.equal(interiorsOverlap(a.bounds, b.bounds), false, "sibling MBRs overlap");
+          }
+        }
+      }
+    }
+  }
+});
+
+test("RPlusTree point queries on distinct points follow a single root-to-leaf path", () => {
+  const random = seeded(11);
+  const tree = new RPlusTree<string>({ dimensions: 2, maxEntries: 6 });
+  for (let index = 0; index < 3000; index++) {
+    const point = [random(), random()];
+    tree.insert(box(point, point), `p${index}`);
+  }
+  assert.equal(tree.validate(), true);
+  const root = rootOf(tree) as RegionNode;
+  for (let query = 0; query < 500; query++) {
+    const point = [random(), random()];
+    let level = [root];
+    while (level.length > 0) {
+      assert.ok(level.length <= 1, "a point query entered two siblings");
+      level = level.flatMap((node) =>
+        node.children.filter(
+          (child) =>
+            child.bounds !== null &&
+            child.bounds.min.every(
+              (_, axis) =>
+                (child.bounds as Bounds).min[axis] as number <= (point[axis] as number) &&
+                (point[axis] as number) <= ((child.bounds as Bounds).max[axis] as number),
+            ),
+        ),
+      );
+    }
+  }
+});
+
+test("RPlusTree copies a spanning box into every leaf region it crosses", () => {
+  const tree = new RPlusTree<string>({ dimensions: 2, maxEntries: 4 });
+  for (let x = 0; x < 20; x++) {
+    for (let y = 0; y < 20; y++) {
+      tree.insert(box([x * 5, y * 5], [x * 5 + 1, y * 5 + 1]), `c${x},${y}`);
+    }
+  }
+  const spanning = box([0, 48], [100, 49]);
+  tree.insert(spanning, "bar");
+  assert.equal(tree.validate(), true);
+  const leaves = allNodes(tree).filter((node) => node.leaf);
+  const crossed = leaves.filter((leaf) =>
+    leaf.region.min.every(
+      (_, axis) =>
+        (leaf.region.max[axis] as number) >= (spanning.min[axis] as number) &&
+        (leaf.region.min[axis] as number) <= (spanning.max[axis] as number),
+    ),
+  );
+  assert.ok(crossed.length > 1);
+  for (const leaf of crossed) {
+    assert.ok(leaf.entries.some((entry) => entry.value === "bar"));
+  }
+  assert.equal(physicalCopies(tree).get("bar"), crossed.length);
+  assert.deepEqual(tree.search(box([2, 48.5], [2, 48.5])), ["bar"]);
+  assert.deepEqual(tree.search(box([97, 48.5], [97, 48.5])), ["bar"]);
+  assert.equal(tree.delete(spanning, "bar"), true);
+  assert.equal(physicalCopies(tree).has("bar"), false);
+  assert.equal(tree.validate(), true);
+});
+
+test("RPlusTree keeps boxes that cannot be cut cheaply in one oversized leaf", () => {
+  const tree = new RPlusTree<string>({ dimensions: 2, maxEntries: 4 });
+  for (let index = 0; index < 40; index++) {
+    tree.insert(box([-index, -index], [index + 1, index + 1]), `n${index}`);
+  }
+  assert.equal(tree.validate(), true);
+  assert.equal(tree.height, 1);
+  assert.deepEqual(tree.search(box([0, 0], [0, 0])).length, 40);
+  for (const [bounds, value] of randomBoxes(200, 3, 400)) {
+    tree.insert(bounds, value);
+  }
+  assert.equal(tree.validate(), true);
+  assert.equal(tree.search(box([0.5, 0.5], [0.5, 0.5])).length >= 40, true);
+});
+
+test("RPlusTree reorganizes after many deletions and keeps space linear", () => {
+  const tree = new RPlusTree<string>({ dimensions: 2, maxEntries: 4 });
+  const entries = randomBoxes(4000, 21, 400, 3);
+  for (const [bounds, value] of entries) {
+    tree.insert(bounds, value);
+  }
+  for (const [bounds, value] of entries.slice(0, 3900)) {
+    assert.equal(tree.delete(bounds, value), true);
+  }
+  assert.equal(tree.validate(), true);
+  assert.deepEqual(tree.toArray(), entries.slice(3900).map(([, value]) => value));
+  const leaves = allNodes(tree).filter((node) => node.leaf).length;
+  assert.ok(leaves <= 100, `${leaves} leaves for 100 entries`);
+  let copies = 0;
+  for (const count of physicalCopies(tree).values()) {
+    copies += count;
+  }
+  assert.ok(copies <= 3 * tree.size, `${copies} copies for ${tree.size} entries`);
+});
+
+test("RPlusTree space stays linear at constant density", () => {
+  for (const count of [1000, 8000]) {
+    const side = Math.sqrt((count * 8.33) / 2);
+    const tree = new RPlusTree<string>({ dimensions: 2, maxEntries: 8 });
+    for (const [bounds, value] of randomBoxes(count, count, side)) {
+      tree.insert(bounds, value);
+    }
+    let copies = 0;
+    for (const count of physicalCopies(tree).values()) {
+      copies += count;
+    }
+    assert.ok(copies / count < 4, `${(copies / count).toFixed(2)} copies per entry at n=${count}`);
+  }
+});

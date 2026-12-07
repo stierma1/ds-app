@@ -23,6 +23,7 @@ import {
   boundsIntersectionArea,
   boundsMargin,
   resolveHilbertRTreeOptions,
+  splitMinimum,
   unionBounds,
 } from "./geometry.ts";
 import type { ResolvedRTreeCapacity } from "./geometry.ts";
@@ -371,7 +372,7 @@ function splitNodeHilbert<T>(
       node.entries,
       (entry) => entry.bounds,
       (entry) => entry.hilbert,
-      options.minEntries,
+      splitMinimum(options.maxEntries, options.minEntries),
       (entry) => entry.seq,
       hotItem as HilbertRecord<T> | undefined,
     );
@@ -384,7 +385,7 @@ function splitNodeHilbert<T>(
       node.children,
       (child) => child.bounds,
       (child) => child.lhv,
-      options.minEntries,
+      splitMinimum(options.maxEntries, options.minEntries),
       undefined,
       hotItem as HilbertNode<T> | undefined,
     );

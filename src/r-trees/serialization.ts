@@ -107,8 +107,8 @@ export function readRTreePayload<T>(
   const record = parseSerialized(json, type);
   const capacity = readCapacityPayload(record);
   const split = readString(record, "split");
-  if (split !== "quadratic" && split !== "linear") {
-    throw new TypeError('split must be "quadratic" or "linear"');
+  if (split !== "quadratic" && split !== "linear" && split !== "rstar") {
+    throw new TypeError('split must be "quadratic", "linear", or "rstar"');
   }
   return {
     ...capacity,
@@ -316,5 +316,65 @@ export function resolveHilbertRTreeDeserializeOptions(
     dimensions: payload.dimensions,
     maxEntries,
     minEntries,
+  };
+}
+
+/** Validated serialized contents of a bounding-volume hierarchy. */
+export interface BVHPayload<T> {
+  dimensions: number;
+  build: import("./types.ts").BVHBuild;
+  leafSize: number;
+  entries: Array<[Bounds, T]>;
+}
+
+/**
+ * O(size of json): parses and validates the BVH payload. Entries are logical entries in insertion
+ * order; the tree itself is rebuilt with `build`. Malformed input throws TypeError before any
+ * structure is constructed.
+ */
+export function readBVHPayload<T>(json: unknown, type: string): BVHPayload<T> {
+  const record = parseSerialized(json, type);
+  const dimensions = readInteger(record, "dimensions");
+  if (dimensions < 1) {
+    throw new TypeError("dimensions must be a positive integer");
+  }
+  const build = readString(record, "build");
+  if (build !== "sah" && build !== "median" && build !== "lbvh") {
+    throw new TypeError('build must be "sah", "median", or "lbvh"');
+  }
+  const leafSize = readInteger(record, "leafSize");
+  if (leafSize < 1) {
+    throw new TypeError("leafSize must be at least 1");
+  }
+  return {
+    dimensions,
+    build,
+    leafSize,
+    entries: readBoundsEntries<T>(record, dimensions),
+  };
+}
+
+/**
+ * O(1): merges caller-supplied deserialization options over a validated BVH payload. A conflicting
+ * dimension count throws; `build` and `leafSize` fall back to the serialized values.
+ */
+export function resolveBVHDeserializeOptions(
+  payload: BVHPayload<unknown>,
+  options: Partial<import("./types.ts").BVHOptions> | undefined,
+  name: string,
+): import("./types.ts").BVHOptions {
+  if (options !== undefined && (options === null || typeof options !== "object")) {
+    throw new TypeError(`${name} deserialize options must be an object`);
+  }
+  if (
+    options?.dimensions !== undefined &&
+    options.dimensions !== payload.dimensions
+  ) {
+    throw new TypeError("dimensions do not match the serialized value");
+  }
+  return {
+    dimensions: payload.dimensions,
+    build: options?.build ?? payload.build,
+    leafSize: options?.leafSize ?? payload.leafSize,
   };
 }

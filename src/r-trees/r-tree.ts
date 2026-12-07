@@ -18,17 +18,19 @@ import type { DistanceCandidate } from "../spatial/geometry.ts";
 
 import {
   boundsArea,
-  boundsCenter,
   boundsEnlargement,
   boundsEqual,
   boundsIntersect,
   resolveRTreeOptions,
+  splitMinimum,
+  strGroups,
 } from "./geometry.ts";
 import type { ResolvedRTreeOptions } from "./geometry.ts";
 import {
   readRTreePayload,
   resolveRTreeDeserializeOptions,
 } from "./serialization.ts";
+import { partitionRStar } from "./r-star-tree.ts";
 import type {
   RTree as RTreeContract,
   RTreeOptions,
@@ -251,6 +253,14 @@ function partitionItems<U>(
   minEntries: number,
   split: RTreeSplit,
 ): [U[], U[]] {
+  if (split === "rstar") {
+    return partitionRStar(
+      items,
+      boundsOf,
+      boundsOf(items[0] as U).min.length,
+      minEntries,
+    );
+  }
   const seeds =
     split === "linear"
       ? chooseLinearSeeds(items, boundsOf)
@@ -344,7 +354,7 @@ function splitNode<T>(
     const [first, second] = partitionItems(
       node.entries,
       (entry) => entry.bounds,
-      options.minEntries,
+      splitMinimum(options.maxEntries, options.minEntries),
       options.split,
     );
     node.entries = first;
@@ -355,7 +365,7 @@ function splitNode<T>(
     const [first, second] = partitionItems(
       node.children,
       (child) => child.bounds,
-      options.minEntries,
+      splitMinimum(options.maxEntries, options.minEntries),
       options.split,
     );
     node.children = first;
@@ -453,81 +463,10 @@ function insertRecord<T>(
   return root;
 }
 
-/** O(m log m): balanced integer partition, e.g. 10 into 3 parts is [4, 3, 3]. */
-function distribute(total: number, parts: number): number[] {
-  const sizes = new Array<number>(parts);
-  const base = Math.floor(total / parts);
-  const extra = total % parts;
-  for (let index = 0; index < parts; index++) {
-    sizes[index] = base + (index < extra ? 1 : 0);
-  }
-  return sizes;
-}
-
 /**
- * O(n log n): Sort-Tile-Recursive ordering. Each dimension is sorted by box center and tiled
- * into slices; the final axis is sorted, then the array is chunked into balanced leaves.
+ * O(n log n): Sort-Tile-Recursive bulk load. Records are tiled into leaves with `strGroups`, and
+ * every parent level tiles the level below it the same way, up to a single root.
  */
-function strOrder<T>(
-  records: RTreeRecord<T>[],
-  dimensions: number,
-  maxEntries: number,
-): RTreeRecord<T>[] {
-  const leafCount = Math.ceil(records.length / maxEntries);
-  if (leafCount <= 1) {
-    return records;
-  }
-
-  const tile = (
-    items: RTreeRecord<T>[],
-    axis: number,
-    remainingDimensions: number,
-    leaves: number,
-  ): void => {
-    if (remainingDimensions <= 1) {
-      items.sort(
-        (a, b) =>
-          boundsCenter(a.bounds, axis) - boundsCenter(b.bounds, axis) ||
-          (a.bounds.min[axis] as number) - (b.bounds.min[axis] as number) ||
-          a.seq - b.seq,
-      );
-      return;
-    }
-    items.sort(
-      (a, b) =>
-        boundsCenter(a.bounds, axis) - boundsCenter(b.bounds, axis) ||
-        (a.bounds.min[axis] as number) - (b.bounds.min[axis] as number) ||
-        a.seq - b.seq,
-    );
-    const slices = Math.min(
-      items.length,
-      Math.max(2, Math.ceil(leaves ** (1 / remainingDimensions))),
-    );
-    if (slices <= 1) {
-      tile(items, axis + 1, remainingDimensions - 1, leaves);
-      return;
-    }
-    const sizes = distribute(items.length, slices);
-    let start = 0;
-    for (const size of sizes) {
-      const segment = items.slice(start, start + size);
-      const segmentLeaves = Math.max(
-        1,
-        Math.round((leaves * size) / items.length),
-      );
-      tile(segment, axis + 1, remainingDimensions - 1, segmentLeaves);
-      for (let index = 0; index < segment.length; index++) {
-        items[start + index] = segment[index] as RTreeRecord<T>;
-      }
-      start += size;
-    }
-  };
-
-  tile(records, 0, dimensions, leafCount);
-  return records;
-}
-
-/** O(n log n): STR bulk load into leaves, then balanced parent levels up to the root. */
 function buildPackedTree<T>(
   records: RTreeRecord<T>[],
   options: ResolvedRTreeOptions,
@@ -535,56 +474,37 @@ function buildPackedTree<T>(
   if (records.length === 0) {
     return null;
   }
-  if (records.length <= options.maxEntries) {
-    const leaf = new RTreeNode<T>(true, cloneBounds(records[0]!.bounds));
-    leaf.entries = records.slice();
-    const bounds = nodeBounds(leaf);
-    if (bounds !== null) {
-      leaf.bounds = bounds;
-    }
+  let level: RTreeNode<T>[] = strGroups(
+    records,
+    options.dimensions,
+    options.maxEntries,
+    (record) => record.bounds,
+    (record) => record.seq,
+  ).map((group) => {
+    const leaf = new RTreeNode<T>(true, cloneBounds((group[0] as RTreeRecord<T>).bounds));
+    leaf.entries = group;
+    leaf.bounds = nodeBounds(leaf) as Bounds;
     return leaf;
-  }
+  });
 
-  const ordered = strOrder(records.slice(), options.dimensions, options.maxEntries);
-  const leafCount = Math.ceil(ordered.length / options.maxEntries);
-  const leafSizes = distribute(ordered.length, leafCount);
-  const leaves: RTreeNode<T>[] = [];
-  let start = 0;
-  for (const size of leafSizes) {
-    const leaf = new RTreeNode<T>(true, cloneBounds(ordered[start]!.bounds));
-    leaf.entries = ordered.slice(start, start + size);
-    const bounds = nodeBounds(leaf);
-    if (bounds !== null) {
-      leaf.bounds = bounds;
-    }
-    leaves.push(leaf);
-    start += size;
-  }
-
-  let level = leaves;
   while (level.length > 1) {
-    const parentCount = Math.ceil(level.length / options.maxEntries);
-    const parentSizes = distribute(level.length, parentCount);
-    const parents: RTreeNode<T>[] = [];
-    let offset = 0;
-    for (const size of parentSizes) {
-      const children = level.slice(offset, offset + size);
-      const parent = new RTreeNode<T>(
-        false,
-        cloneBounds((children[0] as RTreeNode<T>).bounds),
-      );
+    const position = new Map<RTreeNode<T>, number>();
+    level.forEach((node, index) => position.set(node, index));
+    level = strGroups(
+      level,
+      options.dimensions,
+      options.maxEntries,
+      (node) => node.bounds,
+      (node) => position.get(node) as number,
+    ).map((children) => {
+      const parent = new RTreeNode<T>(false, cloneBounds((children[0] as RTreeNode<T>).bounds));
       parent.children = children;
       for (const child of children) {
         child.parent = parent;
       }
-      const bounds = nodeBounds(parent);
-      if (bounds !== null) {
-        parent.bounds = bounds;
-      }
-      parents.push(parent);
-      offset += size;
-    }
-    level = parents;
+      parent.bounds = nodeBounds(parent) as Bounds;
+      return parent;
+    });
   }
   return level[0] as RTreeNode<T>;
 }
@@ -717,7 +637,7 @@ export class RTree<T> extends ContainerBase<T> implements RTreeContract<T> {
     return tree;
   }
 
-  /** O(1) for an empty tree, otherwise O(n): number of node levels. */
+  /** O(h): number of node levels; zero when empty and one for a root leaf. */
   get height(): number {
     if (this.root === null) {
       return 0;
@@ -826,7 +746,7 @@ export class RTree<T> extends ContainerBase<T> implements RTreeContract<T> {
     this.bulkLoad(entries);
   }
 
-  /** O(n·k): values whose boxes intersect the closed query box, in insertion order. */
+  /** O(h + k log k) typical: values whose boxes intersect the closed query box, in insertion order. */
   search(bounds: Bounds): T[] {
     const query = validateBounds(bounds, this.dimensions);
     const found: RTreeRecord<T>[] = [];
