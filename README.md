@@ -190,8 +190,16 @@ tables, and range-minimum queries. Part 18 `quadtrees` is complete with region,
 point, PR, and linear quadtrees plus the three-dimensional octree. Part 19
 `bsp` is complete with polygon BSP construction, all four splitter strategies,
 point classification and query, visibility-order traversal, clipping, CSG, and
-serialization. Parts 20-21 remain deferred. Phase 5 is complete except for the
-FM-index, which
+serialization. Part 20 `r-trees` ships the generic `RTree` with quadratic and
+linear splits, condensation-based deletion, window and nearest-neighbour
+queries, STR bulk loading, serialization, and validation, plus the `RPlusTree`
+with overlapping-leaf duplication, overlap-minimizing splits, deduplicated
+queries, and duplicate-aware deletion, the `RStarTree` with overlap-aware
+descent, forced reinsertion, and margin/overlap splits, and the `HilbertRTree`
+with center Hilbert keys, largest-Hilbert-value subtree selection, and
+Hilbert-order splits; the packed STR and BVH variants are deferred, as is
+Part 21. Phase 5 is complete
+except for the FM-index, which
 is deferred to Phase 7 because it depends on Part 26. All Phase 4 modules pass
 one shared ordered-map conformance suite and the Phase 4 exit criteria are
 covered by automated tests and benchmarks.
@@ -416,8 +424,9 @@ against a linear scan; results are exact where the structure is exact and within
 the documented epsilon where it is approximate; degenerate geometry (duplicate
 points, collinear segments, empty input) is covered.
 
-**Status:** Parts 15, 16, 17, 18, and 19 are complete; Parts 20-21 are still
-deferred.
+**Status:** Parts 15, 16, 17, 18, 19, and the Part 20 `RTree`, `RPlusTree`,
+`RStarTree`, and `HilbertRTree` are complete; the packed STR and BVH variants
+and Part 21 remain deferred.
 `spatial` provides `KdTree` (median-split dynamic kd-tree), `RangeTreeD`
 (d-dimensional range tree), `VantagePointTree`, `MetricTree` (a
 balanced metric tree; the legacy `BKTree` alias is retained), `BallTree` (bucket
@@ -471,7 +480,44 @@ caller's values while traversal and CSG operate on fragments.
 cube clipping and CSG volumes, model-based insert/delete, malformed input,
 structural corruption, and a 4,000-node degenerate tree for stack safety; run
 `npm run benchmark:phase6-bsp` for build, traversal, classification, height,
-split, and CSG measurements.
+split, and CSG measurements. `r-trees` provides the generic `RTree`: least-
+enlargement insertion, Guttman quadratic and linear split heuristics,
+condensation deletion with orphan reinsertion, exact closed-box search,
+branch-and-bound nearest-neighbour and radius queries measured to each entry's
+box, Sort-Tile-Recursive bulk loading, insertion-order iteration,
+serialization, and `validate()`. Logical entries are stored once even when
+boxes overlap. `tests/unit/r-trees.test.ts` runs the spatial contract and a
+randomized differential model in 2D and 3D for every split/capacity combination,
+checks bulk-load parity and post-load dynamic updates, and verifies structural
+corruption detection; run `npm run benchmark:phase6-r-trees` for insertion,
+bulk-load, box-search, and nearest-neighbour measurements against a linear scan.
+`RPlusTree` stores a shared logical record in every overlapping sibling leaf,
+splits overfull nodes by minimizing MBR overlap across lower, upper, and center
+orderings, deduplicates query results by record identity, removes every physical
+copy on deletion, and exposes the same `bulkLoad`, serialization, and
+`validate()` surface. `tests/unit/r-plus-trees.test.ts` covers duplicate
+placement, duplicate-free query parity, randomized 2D/3D differential operations,
+bulk loading, serialization, and corruption detection; run
+`npm run benchmark:phase6-r-plus-trees` for insertion, bulk-load, box-search, and
+nearest-neighbour measurements. `RStarTree` adds overlap-aware subtree
+selection, 30% forced reinsertion on a first overflow, the R* split that
+minimizes group margins and overlap, the same query/deletion/bulk-load surface
+as `RTree`, and level-aware validation. `tests/unit/r-star-trees.test.ts` covers
+forced reinsertion across capacities 2 through 8, randomized 2D/3D differential
+operations, bulk loading, serialization, and corruption detection; run
+`npm run benchmark:phase6-r-star-trees` for insertion, bulk-load, box-search, and
+nearest-neighbour measurements against the quadratic R-tree baseline.
+`HilbertRTree` keys each box by the Hilbert distance of its center, descends
+through the smallest subtree largest-Hilbert-value at least as large as the new
+key, and sorts and splits overfull nodes along Hilbert order into the two groups
+with the least total area. It keeps one copy per entry and shares the
+`RTree` query, deletion, bulk-load, and serialization surface.
+`tests/unit/hilbert-r-trees.test.ts` covers randomized 2D/3D differential
+operations, Hilbert-order splits across capacities 2 through 8, bulk loading,
+serialization, exact LHV validation, and corruption detection; run
+`npm run benchmark:phase6-hilbert-r-trees` for insertion, bulk-load, box-search,
+and nearest-neighbour measurements against the quadratic R-tree baseline. The
+packed STR and BVH variants remain deferred.
 
 ---
 

@@ -22,6 +22,7 @@
     "./mwpl-trees": "./src/mwpl-trees/index.ts",
     "./pslg": "./src/pslg/index.ts",
     "./quadtrees": "./src/quadtrees/index.ts",
+    "./r-trees": "./src/r-trees/index.ts",
     "./randomized": "./src/randomized/index.ts",
     "./sets": "./src/sets/index.ts",
     "./skew-heaps": "./src/skew-heaps/index.ts",
@@ -53,9 +54,13 @@
     "benchmark:phase5-suffix": "node benchmarks/phase5-suffix.ts",
     "benchmark:phase5-tries": "node benchmarks/phase5-tries.ts",
     "benchmark:phase6-bsp": "node benchmarks/phase6-bsp.ts",
+    "benchmark:phase6-hilbert-r-trees": "node benchmarks/phase6-hilbert-r-trees.ts",
     "benchmark:phase6-interval": "node benchmarks/phase6-interval.ts",
     "benchmark:phase6-pslg": "node benchmarks/phase6-pslg.ts",
     "benchmark:phase6-quadtrees": "node benchmarks/phase6-quadtrees.ts",
+    "benchmark:phase6-r-plus-trees": "node benchmarks/phase6-r-plus-trees.ts",
+    "benchmark:phase6-r-trees": "node benchmarks/phase6-r-trees.ts",
+    "benchmark:phase6-r-star-trees": "node benchmarks/phase6-r-star-trees.ts",
     "benchmark:phase6-spatial": "node benchmarks/phase6-spatial.ts"
   },
   "engines": {
