@@ -1,6 +1,6 @@
 # Part 21 — Approximate Geometric Query Structures
 
-**Module:** `ds-app/approximate` · **Source:** `src/approximate/` · **Status:** planned
+**Module:** `ds-app/approximate` · **Source:** `src/approximate/` · **Status:** done
 
 ## Scope
 
@@ -9,10 +9,15 @@ approximate range searching, approximate nearest-neighbor search, annulus
 queries, BBD-trees, and epsilon-kernel/core-set constructions. Every query
 carries an explicit error parameter.
 
+The module ships `BBDTree`, `ApproximateKdTree`, and `AnnulusIndex`, which
+implement the approximate point-index contract, plus `EpsilonKernel` for
+approximate extent, width, diameter, and minimum-enclosing-ball queries.
+
 ## Common API
 
 ```ts
-import type { Container, NearestResult, Point, Bounds } from 'ds-app/core';
+import type { Bounds, Container, Point } from 'ds-app/core';
+import type { Metric } from 'ds-app/spatial';
 
 export interface ApproximateResult<T> {
   value: T;
@@ -25,6 +30,7 @@ export interface ApproximateSpatialIndex<T> extends Container<T> {
   readonly dimensions: number;
   insert(point: Point, value: T): void;
   delete(point: Point, value?: T): boolean;
+  build(points: Iterable<readonly [Point, T]>): void;
   search(bounds: Bounds, epsilon?: number): T[];
   nearest(point: Point, epsilon?: number): ApproximateResult<T> | undefined;
   nearestK(point: Point, k: number, epsilon?: number): ApproximateResult<T>[];
@@ -34,26 +40,76 @@ export interface ApproximateSpatialIndex<T> extends Container<T> {
 export interface ApproximateOptions {
   dimensions: number;
   epsilon: number;
-  metric?: (a: Point, b: Point) => number;
+  metric?: Metric;
+  leafSize?: number;
+  maxDepth?: number;
+}
+
+export interface EpsilonKernelOptions {
+  dimensions: number;
+  epsilon: number;
+  metric?: Metric;
+  exactThreshold?: number;
+}
+
+export interface MinimumEnclosingBall {
+  center: Point;
+  radius: number;
+}
+
+export class EpsilonKernel extends ContainerBase<Point> {
+  readonly dimensions: number;
+  readonly epsilon: number;
+  readonly exactThreshold: number;
+  build(points: Iterable<Point>): void;
+  extent(): Bounds | undefined;
+  width(direction: Point): number;
+  diameter(): number;
+  minimumEnclosingBall(): MinimumEnclosingBall | undefined;
 }
 ```
 
 ### Semantics
 
-- `epsilon` is a positive relative error; `0` means exact and is allowed only by
-  structures that also implement an exact mode.
+- `epsilon` is a required, finite, non-negative relative error. Every shipped
+  point index also supports the exact mode `epsilon = 0`; there is no
+  `UnsupportedError` path. A per-query `epsilon` overrides the construction
+  value.
 - `search(bounds, epsilon)` returns every point inside `bounds` and may also
-  return points within an `epsilon`-expanded boundary. It never omits an exact
-  match.
+  return points inside an `epsilon`-expanded boundary. The expansion is
+  `epsilon * max(span, 1)` on each axis, so a point or line query still has a
+  usable tolerance band. An exact-inside point is never omitted, and every
+  reported point lies inside the expanded box.
 - `nearest` returns a point whose distance is at most `(1 + epsilon)` times the
-  true nearest distance, and reports that ratio in `errorBound`.
-- `annulus` reports points with distance in `[inner, outer]`; the boundary may
-  be relaxed by `epsilon` for approximate structures.
-- Results are deterministic for a fixed build and query.
-- `validate()` checks node decomposition, stored bounding data, epsilon bounds,
-  and size.
+  true nearest distance. `errorBound` is an honest upper bound on
+  `distance / trueDistance`: it is `1` when the search was exact, and never
+  exceeds `1 + epsilon`. `undefined` means the index is empty.
+- `nearestK` returns up to `k` results in `(distance, insertion order)` order.
+  The bound applies to each reported rank: the reported distance is at most
+  `(1 + epsilon)` times the corresponding true rank distance. `k = 0` returns
+  an empty array.
+- `annulus(center, inner, outer)` reports the points whose distance lies in the
+  closed shell `[inner, outer]`, in insertion order. The implementation returns
+  the exact shell; relaxation is permitted but never needed. `inner > outer`
+  throws `RangeError`.
+- Results are deterministic for a fixed build and query. In approximate mode a
+  distance tie may resolve differently from exact mode because equal-distance
+  candidates can be pruned; exact mode preserves insertion order.
+- Duplicate points are allowed. `delete(point, value)` removes the first active
+  matching value; `delete(point)` removes the first active matching point.
+- Mutations are recorded and the structure is rebuilt before its next query,
+  matching the lazy-rebuild pattern used by the other Phase 6 indexes.
+- With a custom metric the BBD-tree, kd-tree, and annulus index fall back to an
+  exact linear scan for `nearest`, `nearestK`, and `annulus`, because
+  coordinate-box pruning is only a valid lower bound for Euclidean distance.
+  Box `search` is coordinate-based and remains pruned.
+- `validate()` checks the size counter, stored points and values, epsilon bounds,
+  and the structure-specific decomposition. A lazily dirty index validates its
+  live entry set until the next rebuild.
 
 ## Implementations and complexity
+
+`n` points, `k` reported results, `d` dimensions, `ε` relative error.
 
 | Structure | Build | Range query | Nearest | Space |
 |-----------|-------|-------------|---------|-------|
@@ -68,26 +124,77 @@ the approximate kd-tree has no worst-case guarantee and is listed with its
 typical cost. Constants hidden by the `ε` terms grow quickly with dimension;
 these structures are most useful for moderate `d` or with a larger `ε`.
 
+Insertion and deletion are O(1) to record; the accumulated work is paid at the
+next query by one O(n log n) rebuild, so a batch of mutations followed by a
+query is O(n log n) for the batch. `annulus` uses the same tree as the range
+query and costs O(log n + ε^{-(d-1)} + k) for the Euclidean indexes.
+
 ### Notes
 
-- **BBD-tree (box-decomposition tree):** recursively splits a bounding box into
-  cells with bounded aspect ratio. Each node stores an inner and outer box; a
-  query descends only where the inner box intersects and stops when the outer
-  box is contained.
-- **Approximate kd-tree:** prunes a subtree when its bounding box is farther
-  than the current best divided by `(1 + ε)`.
-- **Epsilon-kernel:** a small subset of points that preserves the width of the
-  original set in every direction to within a factor `(1 + ε)`. Used for
-  approximate extent, diameter, and minimum enclosing ball.
-- **Annulus/ring queries:** report points in a distance shell; bounding-distance
-  pruning is especially effective here.
+- **BBD-tree (box-decomposition tree):** each node owns an outer cell and a
+  tight inner box. The build splits the widest side of the inner box, so cells
+  keep bounded aspect ratio, and stops at a leaf bucket when the entries are
+  few, coincident, or the depth cap is reached. A range query descends only
+  where the inner box intersects and stops when the outer cell is contained.
+  Nearest-neighbour pruning divides the current worst distance by `1 + ε`.
+- **Approximate kd-tree:** a balanced median-split tree with a tight box at
+  every node. It prunes a subtree when its box distance exceeds the current
+  worst distance divided by `1 + ε`; without the bounded-cell guarantee its
+  worst case is linear, but it is simple and fast in practice.
+- **Epsilon-kernel:** a small subset preserving the set's extent and width. In
+  one dimension it keeps the two endpoints; in two dimensions it is the exact
+  convex hull, so width in every direction and diameter are preserved exactly;
+  in higher dimensions small inputs are retained exactly and large inputs use
+  deterministic farthest-point sampling plus the per-axis extremes. The kernel
+  size grows like `ε^{-(d-1)/2}`. `minimumEnclosingBall` runs the
+  Badoiu-Clarkson iterative update over the kernel and returns a ball that
+  contains the kernel; the radius is the true farthest distance from the
+  returned centre.
+- **Annulus/ring queries:** report points in a distance shell; the traversal
+  discards a cell entirely inside the hole using a farthest-corner bound and a
+  cell outside the ring using a nearest-corner bound.
 - Exact range searching is available in Parts 15 and 17; this part is for cases
   where the exact structure's query cost is dominated by dimension.
+
+## Serialization
+
+The point indexes serialize the shared approximate shape. `BBDTree` and
+`AnnulusIndex` also record `maxDepth`; every point index records `leafSize`:
+
+```json
+{
+  "type": "BBDTree",
+  "version": 1,
+  "dimensions": 2,
+  "epsilon": 0.1,
+  "leafSize": 8,
+  "maxDepth": 32,
+  "entries": [[[1, 1], "a"], [[4, 4], "b"]]
+}
+```
+
+`EpsilonKernel` serializes the kernel points, not the original input:
+
+```json
+{
+  "type": "EpsilonKernel",
+  "version": 1,
+  "dimensions": 2,
+  "epsilon": 0.1,
+  "points": [[0, 0], [10, 0], [0, 10]]
+}
+```
+
+Metrics are functions and are not serialized. `deserialize(json, options?)`
+rebuilds the structure; pass the same `metric` through `options` when it is not
+Euclidean. Supplying `options.dimensions`, `options.epsilon`, or a structural
+size that differs from the payload throws `TypeError`. Malformed payloads never
+produce a partially populated structure.
 
 ## Example
 
 ```js
-import { BBDTree } from 'ds-app/approximate';
+import { BBDTree, EpsilonKernel } from 'ds-app/approximate';
 
 const index = new BBDTree({ dimensions: 2, epsilon: 0.1 });
 index.insert([1, 1], 'a');
@@ -97,16 +204,44 @@ index.nearest([1.05, 1.05]);            // value 'a', errorBound <= 1.1
 index.search({ min: [0, 0], max: [2, 2] }, 0.1); // ['a']
 index.annulus([0, 0], 1, 3);             // points in the shell
 index.validate();                        // true
+
+const kernel = new EpsilonKernel({ dimensions: 2, epsilon: 0.1 });
+kernel.build([[0, 0], [10, 0], [0, 10], [5, 5]]);
+kernel.width([1, 0]);                    // 10
+kernel.diameter();                       // sqrt(200)
+kernel.minimumEnclosingBall();           // approximate enclosing ball
+kernel.validate();                       // true
 ```
 
 ## Conformance checklist
 
 - Approximate nearest results are compared against exact brute force; the
-  distance ratio never exceeds `1 + ε`.
-- Approximate range queries never omit an exact-inside point.
-- `epsilon = 0` either delegates to an exact index or throws
-  `UnsupportedError`, as documented.
-- Degenerate data (coincident points, points on a line) respects the error
-  bound.
-- Core-set size and width approximation are checked for exhaustive small sets.
-- `validate()` detects an invalid epsilon and a cell outside its parent.
+  distance ratio never exceeds `1 + ε`, and the reported `errorBound` is an
+  upper bound on the realized ratio and at most `1 + ε`.
+- Approximate range queries never omit an exact-inside point, and every reported
+  point lies inside the epsilon-expanded box.
+- `epsilon = 0` runs the exact mode of every shipped index; query-level epsilon
+  overrides are validated and supported.
+- Degenerate data (coincident points, collinear points, empty input) respects
+  the error bound and deterministic exact-mode ordering.
+- Core-set size and width approximation are checked exhaustively on small sets;
+  in two dimensions the kernel width equals the true width in every tested
+  direction, and the diameter and extent are exact.
+- `validate()` detects an invalid epsilon and a cell or stored box outside its
+  parent.
+- Serialization round-trips every structure and rejects malformed payloads
+  atomically.
+
+## Testing and benchmarks
+
+- `tests/unit/approximate.test.ts` runs one contract suite over `BBDTree`,
+  `AnnulusIndex`, and `ApproximateKdTree`, randomized differential checks
+  against exact brute force for nearest, k-NN, range, and annulus queries,
+  per-query epsilon overrides, custom-metric fallbacks, degenerate data,
+  serialization round trips, and deliberate structural corruption.
+- The same file checks `EpsilonKernel` width on exhaustive two-dimensional
+  directions, exact extent and diameter, minimum-enclosing-ball accuracy
+  against a brute-force circle, higher-dimensional sampling, and validation.
+- `npm run benchmark:phase6-approximate` compares build, k-NN, box-search, and
+  annulus-query times for epsilon 0, 0.1, and 0.5 in 2D, 3D, and 4D against a
+  linear scan.

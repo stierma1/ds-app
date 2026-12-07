@@ -7,6 +7,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./approximate": "./src/approximate/index.ts",
     "./b-trees": "./src/b-trees/index.ts",
     "./balanced-trees": "./src/balanced-trees/index.ts",
     "./bsp": "./src/bsp/index.ts",
@@ -53,6 +54,7 @@
     "benchmark:phase4-wb": "node benchmarks/phase4-wb.ts",
     "benchmark:phase5-suffix": "node benchmarks/phase5-suffix.ts",
     "benchmark:phase5-tries": "node benchmarks/phase5-tries.ts",
+    "benchmark:phase6-approximate": "node benchmarks/phase6-approximate.ts",
     "benchmark:phase6-bsp": "node benchmarks/phase6-bsp.ts",
     "benchmark:phase6-hilbert-r-trees": "node benchmarks/phase6-hilbert-r-trees.ts",
     "benchmark:phase6-interval": "node benchmarks/phase6-interval.ts",

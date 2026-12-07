@@ -179,8 +179,8 @@ counted through the comparator):
 | 7 | Advanced structures | 25-38 | v0.7 |
 | 8 | Applications | A1-A15 | v1.0 |
 
-Status legend: `planned` · `in progress` · `done`. Current status: **Phase 6 in
-progress**; Part 15 `spatial` is complete with `KdTree`, `RangeTreeD`,
+Status legend: `planned` · `in progress` · `done`. Current status: **Phase 6
+complete**; Part 15 `spatial` is complete with `KdTree`, `RangeTreeD`,
 `VantagePointTree`, `MetricTree`, `BallTree`, `CoverTree`, and `SpatialHash`,
 and Part 16 `pslg` is complete with the DCEL `PlanarGraph`, triangulation,
 overlay, and the trapezoidal map, and Part 17 `interval-trees` is complete with
@@ -196,9 +196,12 @@ regions, copies in every intersecting leaf, downward split propagation, and
 periodic reorganization), the `RStarTree` (overlap-aware descent, per-level
 forced reinsertion, and margin/overlap splits), the `HilbertRTree`, the packed
 `STRTree`, and the `BVH` (SAH, median, and LBVH builds, refit, ray casting, and
-pairwise overlap). Part 21 is deferred. Phase 5 is complete
-except for the FM-index, which
-is deferred to Phase 7 because it depends on Part 26. All Phase 4 modules pass
+pairwise overlap). Part 21 `approximate` is complete with `BBDTree`,
+`ApproximateKdTree`, `AnnulusIndex`, and `EpsilonKernel`, covering
+epsilon-bounded range and nearest-neighbour queries, annulus queries, and
+core-set width, diameter, extent, and minimum-enclosing-ball constructions.
+Phase 5 is complete except for the FM-index, which is deferred to Phase 7
+because it depends on Part 26. All Phase 4 modules pass
 one shared ordered-map conformance suite and the Phase 4 exit criteria are
 covered by automated tests and benchmarks.
 `balanced-trees` ships the AVL, red-black, and weight-balanced trees,
@@ -422,8 +425,8 @@ against a linear scan; results are exact where the structure is exact and within
 the documented epsilon where it is approximate; degenerate geometry (duplicate
 points, collinear segments, empty input) is covered.
 
-**Status:** Parts 15 through 20 are complete; Part 21 remains deferred.
-`spatial` provides `KdTree` (median-split dynamic kd-tree), `RangeTreeD`
+**Status:** Phase 6 is complete. `spatial` provides `KdTree` (median-split
+dynamic kd-tree), `RangeTreeD`
 (d-dimensional range tree), `VantagePointTree`, `MetricTree` (a
 balanced metric tree; the legacy `BKTree` alias is retained), `BallTree` (bucket
 leaves and metric ball pruning), `CoverTree` (leveled covers with duplicate
@@ -521,7 +524,22 @@ packing, and query parity. `BVH` is the binary bounding-volume hierarchy with
 SAH, median, and LBVH builds, `refit`, `raycast`, `overlaps`, and
 `selfOverlaps`; `tests/unit/bvh.test.ts` checks every build against brute force,
 refit after motion, and that SAH visits fewer nodes than the median build on a
-benchmark mesh.
+benchmark mesh. `approximate` provides `BBDTree` (bounded-aspect-ratio
+box-decomposition cells), `ApproximateKdTree` (median-split tree with box
+pruning), and `AnnulusIndex` (the BBD-tree specialized for closed-shell
+queries), all sharing the `ApproximateSpatialIndex<T>` contract with exact
+`epsilon = 0` mode, per-query epsilon overrides, insertion-order iteration,
+duplicate points, lazy rebuilds, serialization, and `validate()`. `EpsilonKernel`
+is the core-set construction: exact endpoints in one dimension, the exact convex
+hull in two, and deterministic farthest-point sampling with per-axis extremes in
+higher dimensions, plus width, diameter, extent, and minimum-enclosing-ball
+queries. `tests/unit/approximate.test.ts` runs one contract suite and randomized
+differential comparisons against exact brute force for nearest, k-NN, range, and
+annulus queries, checks the `1 + epsilon` ratio and error bound, exercises
+degenerate data and corruption detection, and verifies kernel width, diameter,
+and ball accuracy. Run `npm run benchmark:phase6-approximate` for build, k-NN,
+box-search, and annulus measurements at several epsilon values in 2D, 3D, and 4D
+against a linear scan.
 
 ---
 

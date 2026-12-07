@@ -1,3 +1,4 @@
+export * from "./approximate/index.ts";
 export * from "./b-trees/index.ts";
 export * from "./balanced-trees/index.ts";
 export * from "./bsp/index.ts";
