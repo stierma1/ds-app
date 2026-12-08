@@ -29,47 +29,56 @@ class CenteredNode<T> {
   }
 }
 
-/** O(n log n): balances a centered interval tree over the endpoints of `entries`. */
+/**
+ * O(n log n): balances a centered interval tree over the endpoints of `entries`. The entries are
+ * sorted once by `lo` and once by `hi`; every level then finds its median endpoint by merging the two
+ * sorted orders and partitions both orders stably in O(n), so no level re-sorts.
+ */
 function buildCentered<T>(
   entries: IntervalEntry<T>[],
 ): CenteredNode<T> | null {
-  if (entries.length === 0) {
+  return buildCenteredSorted(
+    entries.slice().sort(byLo),
+    entries.slice().sort(byHi),
+  );
+}
+
+/**
+ * O(n) per call plus its recursion: `sortedByLo` is ascending `(lo, seq)` and `sortedByHi` is
+ * descending `hi`, then ascending `seq`; both hold the same entries.
+ */
+function buildCenteredSorted<T>(
+  sortedByLo: IntervalEntry<T>[],
+  sortedByHi: IntervalEntry<T>[],
+): CenteredNode<T> | null {
+  const count = sortedByLo.length;
+  if (count === 0) {
     return null;
   }
-  const endpoints: number[] = [];
-  for (const entry of entries) {
-    endpoints.push(entry.interval.lo, entry.interval.hi);
-  }
-  endpoints.sort((a, b) => a - b);
-  const center = endpoints[endpoints.length >> 1] as number;
+  const center = medianEndpoint(sortedByLo, sortedByHi);
 
-  const leftEntries: IntervalEntry<T>[] = [];
-  const rightEntries: IntervalEntry<T>[] = [];
-  const centerEntries: IntervalEntry<T>[] = [];
-  for (const entry of entries) {
-    if (entry.interval.hi < center) {
-      leftEntries.push(entry);
-    } else if (entry.interval.lo > center) {
-      rightEntries.push(entry);
-    } else {
-      centerEntries.push(entry);
-    }
+  const leftByLo: IntervalEntry<T>[] = [];
+  const rightByLo: IntervalEntry<T>[] = [];
+  const centerByLo: IntervalEntry<T>[] = [];
+  for (const entry of sortedByLo) {
+    const side = sideOf(entry, center);
+    (side < 0 ? leftByLo : side > 0 ? rightByLo : centerByLo).push(entry);
+  }
+  const leftByHi: IntervalEntry<T>[] = [];
+  const rightByHi: IntervalEntry<T>[] = [];
+  const centerByHi: IntervalEntry<T>[] = [];
+  for (const entry of sortedByHi) {
+    const side = sideOf(entry, center);
+    (side < 0 ? leftByHi : side > 0 ? rightByHi : centerByHi).push(entry);
   }
 
-  const node = new CenteredNode<T>(
-    center,
-    centerEntries.slice().sort(byLo),
-    centerEntries.slice().sort(byHi),
-  );
-  node.left = buildCentered(leftEntries);
-  node.right = buildCentered(rightEntries);
+  const node = new CenteredNode<T>(center, centerByLo, centerByHi);
+  node.left = buildCenteredSorted(leftByLo, leftByHi);
+  node.right = buildCenteredSorted(rightByLo, rightByHi);
 
-  let minLo = center;
-  let maxHi = center;
-  for (const entry of centerEntries) {
-    minLo = Math.min(minLo, entry.interval.lo);
-    maxHi = Math.max(maxHi, entry.interval.hi);
-  }
+  // The center list is sorted both ways, so its extreme endpoints are its first elements.
+  let minLo = Math.min(center, (centerByLo[0] as IntervalEntry<T>).interval.lo);
+  let maxHi = Math.max(center, (centerByHi[0] as IntervalEntry<T>).interval.hi);
   if (node.left !== null) {
     minLo = Math.min(minLo, node.left.minLo);
     maxHi = Math.max(maxHi, node.left.maxHi);
@@ -81,6 +90,47 @@ function buildCentered<T>(
   node.minLo = minLo;
   node.maxHi = maxHi;
   return node;
+}
+
+/** O(1): -1 when the interval ends before `center`, 1 when it starts after it, else 0. */
+function sideOf<T>(entry: IntervalEntry<T>, center: number): number {
+  if (entry.interval.hi < center) {
+    return -1;
+  }
+  return entry.interval.lo > center ? 1 : 0;
+}
+
+/**
+ * O(n): the endpoint at index `n` of the ascending multiset of all `2n` endpoints, found by merging
+ * the ascending `lo` values with the `hi` values (read backwards from the descending order). Every
+ * side of the split then holds at most half of the intervals, so the tree depth is O(log n).
+ */
+function medianEndpoint<T>(
+  sortedByLo: IntervalEntry<T>[],
+  sortedByHi: IntervalEntry<T>[],
+): number {
+  const count = sortedByLo.length;
+  let loIndex = 0;
+  let hiIndex = count - 1;
+  let current = 0;
+  for (let taken = 0; taken <= count; taken++) {
+    const lo =
+      loIndex < count
+        ? (sortedByLo[loIndex] as IntervalEntry<T>).interval.lo
+        : Number.POSITIVE_INFINITY;
+    const hi =
+      hiIndex >= 0
+        ? (sortedByHi[hiIndex] as IntervalEntry<T>).interval.hi
+        : Number.POSITIVE_INFINITY;
+    if (lo <= hi) {
+      current = lo;
+      loIndex++;
+    } else {
+      current = hi;
+      hiIndex--;
+    }
+  }
+  return current;
 }
 
 /** O(1) per call: ascending `lo`, then insertion order. */
@@ -229,7 +279,14 @@ export class IntervalTree<T> extends IntervalIndexBase<T> {
     if (this._root === null) {
       return "centered tree root is missing";
     }
-    return this.inspectNode(this._root);
+    const seen = new Set<IntervalEntry<T>>();
+    const inspection = this.inspectNode(this._root, seen);
+    if (inspection !== true) {
+      return inspection;
+    }
+    return seen.size === this._size
+      ? true
+      : `centered tree holds ${seen.size} intervals but size is ${this._size}`;
   }
 
   private ensureBuilt(): void {
@@ -273,7 +330,13 @@ export class IntervalTree<T> extends IntervalIndexBase<T> {
     this.collectOverlap(node.right, query, found);
   }
 
-  private inspectNode(node: CenteredNode<T>): true | string {
+  private inspectNode(
+    node: CenteredNode<T>,
+    seen: Set<IntervalEntry<T>>,
+  ): true | string {
+    if (node.byLo.length !== node.byHi.length) {
+      return "centered tree byLo and byHi lists differ in length";
+    }
     for (let index = 1; index < node.byLo.length; index++) {
       if (byLo(node.byLo[index - 1] as IntervalEntry<T>, node.byLo[index] as IntervalEntry<T>) > 0) {
         return "centered tree byLo list is not sorted";
@@ -293,6 +356,10 @@ export class IntervalTree<T> extends IntervalIndexBase<T> {
       if (!entry.active) {
         return "centered tree contains an inactive interval";
       }
+      if (seen.has(entry)) {
+        return "centered tree stores an interval twice";
+      }
+      seen.add(entry);
       if (
         entry.interval.lo > node.center ||
         entry.interval.hi < node.center
@@ -302,11 +369,18 @@ export class IntervalTree<T> extends IntervalIndexBase<T> {
       minLo = Math.min(minLo, entry.interval.lo);
       maxHi = Math.max(maxHi, entry.interval.hi);
     }
+    // Every byLo entry was distinct, so byHi matches it iff it removes each of them exactly once.
+    const unmatched = new Set(node.byLo);
+    for (const entry of node.byHi) {
+      if (!unmatched.delete(entry)) {
+        return "centered tree byHi list does not match its byLo list";
+      }
+    }
     if (node.left !== null) {
       if (node.left.maxHi >= node.center) {
         return "centered tree left subtree crosses the center";
       }
-      const left = this.inspectNode(node.left);
+      const left = this.inspectNode(node.left, seen);
       if (left !== true) {
         return left;
       }
@@ -317,7 +391,7 @@ export class IntervalTree<T> extends IntervalIndexBase<T> {
       if (node.right.minLo <= node.center) {
         return "centered tree right subtree crosses the center";
       }
-      const right = this.inspectNode(node.right);
+      const right = this.inspectNode(node.right, seen);
       if (right !== true) {
         return right;
       }

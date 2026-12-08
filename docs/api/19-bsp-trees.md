@@ -124,6 +124,11 @@ are split into front and back fragments at node planes; logical entries keep
 their caller values for `size`, `toArray`, iteration, deletion, and
 serialization, while `traverse` and the CSG operations work on the stored
 fragments. Planes are normalized on input, so `offset` is a signed distance.
+`epsilon` is relative to polygon size: a vertex is on a plane within
+`epsilon · extent + 1e-12 · magnitude` of its logical polygon (bounding-box
+side and largest absolute coordinate), so results do not change under uniform
+scaling or translation beyond that rounding allowance. Non-planar and
+degenerate (zero-area) polygons throw `TypeError`.
 
 `query(point)` walks one root-to-leaf path and reports values stored in the
 nodes whose cells contain the query, deduplicated per logical entry and ordered
@@ -142,11 +147,13 @@ overlapping cubes; serialization round trips, including `intersect` and
 options and payloads, including non-planar polygons; deliberate structural
 corruption for `validate()` (an unnormalized plane, a misclassified polygon,
 swapped children, a polygon behind a grandparent plane); scale robustness
-(`epsilon: 0`, cubes at 1e-10 and 1e6, a triangle at 1e8); operation-count
+(`epsilon: 0`, cubes at 1e-10 and 1e6, a triangle at 1e8, unit cubes translated
+by 1e9, a wall through the origin); operation-count
 probes for `query`, `delete`, and `clip` growth and for entry compaction; and
 degenerate chains for stack safety (4,000 nodes for `traverse`, 1,500 nodes on
-a 100 KB stack for `clip` and `union`). Point classification is spot-checked
-on a few points rather than differential-tested, and CSG results are not
-checked for closure or fragment count.
+a 100 KB stack for `clip` and `union`). Randomized CSG chains on integer boxes
+(coplanar, touching, and nested faces) check exact volume, closure, and
+`classify` against the composed membership predicate; random rays check that
+`back-to-front` is a painter's order. CSG fragment counts are not checked.
 Run `npm run benchmark:phase6-bsp` for build, traversal, classification, height,
 split, and CSG measurements.

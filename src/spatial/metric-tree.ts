@@ -3,7 +3,9 @@ import type { Bounds, Point } from "../core/index.ts";
 import { PointIndexBase } from "./base.ts";
 import {
   NearestCollector,
+  lowerBound,
   pruneTolerance,
+  shellLowerBound,
   sortCandidates,
   withinRadius,
 } from "./geometry.ts";
@@ -239,24 +241,21 @@ export class MetricTree<T> extends PointIndexBase<T> {
     }
     const insideChild = node.children.get(0);
     const outsideChild = node.children.get(1);
+    // Visit the side that contains the query first. A side is skipped only when its
+    // triangle-inequality lower bound exceeds the k-th distance by more than the rounding slack;
+    // overflowed distances never prune.
     if (distance <= node.radius) {
       this.nearestNode(insideChild ?? null, point, collector);
-      const slack = pruneTolerance(
-        distance,
-        node.radius,
-        collector.threshold,
-      );
-      if (distance + collector.threshold >= node.radius - slack) {
+      const threshold = collector.threshold;
+      const slack = pruneTolerance(distance, node.radius, threshold);
+      if (!(shellLowerBound(distance, node.radius) > threshold + slack)) {
         this.nearestNode(outsideChild ?? null, point, collector);
       }
     } else {
       this.nearestNode(outsideChild ?? null, point, collector);
-      const slack = pruneTolerance(
-        distance,
-        node.radius,
-        collector.threshold,
-      );
-      if (distance - collector.threshold <= node.radius + slack) {
+      const threshold = collector.threshold;
+      const slack = pruneTolerance(distance, node.radius, threshold);
+      if (!(lowerBound(distance, node.radius) > threshold + slack)) {
         this.nearestNode(insideChild ?? null, point, collector);
       }
     }
@@ -296,14 +295,14 @@ export class MetricTree<T> extends PointIndexBase<T> {
     const insideChild = node.children.get(0);
     if (
       insideChild !== undefined &&
-      distance - node.radius <= radius + slack
+      lowerBound(distance, node.radius) <= radius + slack
     ) {
       this.rangeNode(insideChild, point, radius, found);
     }
     const outsideChild = node.children.get(1);
     if (
       outsideChild !== undefined &&
-      distance + radius >= node.radius - slack
+      shellLowerBound(distance, node.radius) <= radius + slack
     ) {
       this.rangeNode(outsideChild, point, radius, found);
     }
@@ -315,8 +314,8 @@ export class MetricTree<T> extends PointIndexBase<T> {
     if (!node.entry.active) {
       return "metric tree contains an inactive entry";
     }
-    if (!Number.isFinite(node.radius) || node.radius < 0) {
-      return "metric tree radius is not a finite non-negative number";
+    if (Number.isNaN(node.radius) || node.radius < 0) {
+      return "metric tree radius is not a non-negative number";
     }
     let count = 1;
     for (const entry of node.bucket) {

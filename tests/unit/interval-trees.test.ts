@@ -603,7 +603,9 @@ test("BUG: FenwickTree.lowerBound keeps rejecting after a negative value is rest
 
 test("BUG: SegmentTree and FenwickTree validate report NaN leaves as corruption", () => {
   assert.equal(new SegmentTree<number>([1, Number.NaN, 2]).validate(), true);
-  assert.equal(new FenwickTree<number>([1, Number.NaN, 2]).validate(), true);
+  // Part 17 audit (2026-12-08): the default numeric Fenwick group now rejects NaN up front (a NaN
+  // element made every range through a prefix difference NaN), so there is no NaN leaf to validate.
+  assert.throws(() => new FenwickTree<number>([1, Number.NaN, 2]), TypeError);
 });
 
 test("BUG: validate tolerance hides real corruption of large integer aggregates", () => {
@@ -810,4 +812,183 @@ test("SegmentTree and FenwickTree validate: exact on integers, rounding-aware on
   assert.equal(segment.validate(), true);
   (segment as unknown as { _tree: number[] })._tree[1] += 1;
   assert.equal(typeof segment.validate(), "string");
+});
+
+/* ---- Phase 6 part 17 audit (2026-12-08): failing tests that pin confirmed bugs ---- */
+
+test("BUG: deleting one of many identical intervals by value scans every duplicate (quadratic churn)", () => {
+  const count = 20_000;
+  const run = (make: () => IntervalIndex<number>, duplicate: boolean): number => {
+    let best = Number.POSITIVE_INFINITY;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const index = make();
+      for (let value = 0; value < count; value++) {
+        index.insert(duplicate ? { lo: 0, hi: 2 } : { lo: 0, hi: 1 + value / count }, value);
+      }
+      const start = performance.now();
+      for (let value = count - 1; value >= 0; value--) {
+        index.delete(duplicate ? { lo: 0, hi: 2 } : { lo: 0, hi: 1 + value / count }, value);
+      }
+      best = Math.min(best, performance.now() - start);
+      assert.equal(index.size, 0);
+    }
+    return best;
+  };
+  const coordinates = [0, 2, ...Array.from({ length: count }, (_value, index) => 1 + index / count)];
+  for (const [name, make] of [
+    ["IntervalTree", () => new IntervalTree<number>()],
+    ["AugmentedIntervalTree", () => new AugmentedIntervalTree<number>({ seed: 5 })],
+    ["IntervalSegmentTree", () => new IntervalSegmentTree<number>(coordinates)],
+  ] as Array<[string, () => IntervalIndex<number>]>) {
+    const distinct = run(make, false);
+    const duplicates = run(make, true);
+    assert.ok(
+      duplicates < 5 * distinct + 25,
+      `${name}: deleting ${count} duplicates took ${duplicates.toFixed(1)} ms vs ${distinct.toFixed(1)} ms for distinct intervals`,
+    );
+  }
+});
+
+test("BUG: centered IntervalTree rebuild re-sorts the endpoints at every level (O(n log^2 n) build)", () => {
+  const random = seeded(0xce17);
+  const count = 4096;
+  const tree = new IntervalTree<number>();
+  for (let value = 0; value < count; value++) {
+    const lo = random() * 1000;
+    tree.insert({ lo, hi: lo + random() * 5 }, value);
+  }
+  const original = Array.prototype.sort;
+  let sorted = 0;
+  Array.prototype.sort = function (this: unknown[], compare?: (a: unknown, b: unknown) => number) {
+    sorted += this.length;
+    return original.call(this, compare);
+  } as typeof Array.prototype.sort;
+  try {
+    assert.deepEqual(tree.stab(-1), []);
+  } finally {
+    Array.prototype.sort = original;
+  }
+  assert.ok(sorted <= 6 * count, `rebuild sorted ${sorted} elements for ${count} intervals`);
+  assert.equal(tree.validate(), true);
+});
+
+test("BUG: centered IntervalTree.validate misses an interval dropped from one node list", () => {
+  const tree = new IntervalTree<string>();
+  tree.insert({ lo: 0, hi: 10 }, "a");
+  tree.insert({ lo: 1, hi: 9 }, "b");
+  tree.insert({ lo: 2, hi: 8 }, "c");
+  assert.deepEqual(tree.stab(5), ["a", "b", "c"]);
+  type Node = { byLo: unknown[]; byHi: unknown[] };
+  const root = (tree as unknown as { _root: Node })._root;
+  root.byHi[0] = root.byHi[1];
+  assert.equal(typeof tree.validate(), "string", "byHi duplicates one interval and loses another");
+
+  const missing = new IntervalTree<string>();
+  missing.insert({ lo: 0, hi: 10 }, "a");
+  missing.insert({ lo: 1, hi: 9 }, "b");
+  missing.stab(5);
+  const node = (missing as unknown as { _root: Node })._root;
+  node.byLo.pop();
+  node.byHi.pop();
+  assert.equal(typeof missing.validate(), "string", "an active interval is missing from the tree");
+});
+
+test("BUG: FenwickTree.query returns NaN for a finite range when another element is not finite", () => {
+  // A Fenwick range is prefix(hi) - prefix(lo); non-finite elements are not group elements, so the
+  // default numeric group must reject them instead of answering NaN.
+  assert.throws(() => new FenwickTree<number>([Number.POSITIVE_INFINITY, 1]), TypeError);
+  assert.throws(() => new FenwickTree<number>([1, Number.NaN]), TypeError);
+  assert.throws(() => new FenwickTree<number>(["a" as unknown as number, 1]), TypeError);
+  const tree = new FenwickTree<number>([1, 2]);
+  assert.throws(() => tree.update(0, Number.NEGATIVE_INFINITY), TypeError);
+  assert.throws(() => tree.update(0, Number.NaN), TypeError);
+  const huge = new FenwickTree<number>([Number.MAX_VALUE, 1]);
+  assert.throws(() => huge.update(0, Number.MAX_VALUE), RangeError);
+  assert.deepEqual(huge.toArray(), [Number.MAX_VALUE, 1]);
+  assert.equal(huge.prefix(1), Number.MAX_VALUE);
+  assert.deepEqual(tree.toArray(), [1, 2]);
+  assert.equal(tree.query(1, 2), 2);
+  assert.equal(tree.validate(), true);
+});
+
+test("BUG: default numeric SparseTable and SegmentTree silently coerce non-number values", () => {
+  assert.throws(() => new SparseTable<number>(["b", 1, "a"] as unknown as number[]), TypeError);
+  assert.throws(() => new SegmentTree<number>(["a", "b"] as unknown as number[]), TypeError);
+  const segment = new SegmentTree<number>([1, 2]);
+  assert.throws(() => segment.update(0, "x" as unknown as number), TypeError);
+  assert.throws(() => segment.rangeUpdate(0, 2, "x" as unknown as number), TypeError);
+  assert.deepEqual(segment.toArray(), [1, 2]);
+  assert.equal(segment.query(0, 2), 3);
+});
+
+test("BUG: a build that throws part-way leaves RMQ, SparseTable, SegmentTree, and FenwickTree corrupt", () => {
+  const strict = (a: number, b: number): number => {
+    if (Number.isNaN(a) || Number.isNaN(b)) {
+      throw new TypeError("NaN");
+    }
+    return a + b;
+  };
+  const rmq = new RangeMinimumQuery<unknown>([3, 1, 2]);
+  assert.throws(() => rmq.build([1, {}, 2, 3]), TypeError);
+  const sparse = new SparseTable<number>((a, b) => Math.min(strict(a, 0), strict(b, 0)), {
+    identity: Number.POSITIVE_INFINITY,
+  });
+  sparse.build([3, 1, 2]);
+  assert.throws(() => sparse.build([1, Number.NaN, 2, 3]), TypeError);
+  const segment = new SegmentTree<number>(strict, { identity: 0 });
+  segment.build([3, 1, 2]);
+  assert.throws(() => segment.build([1, Number.NaN, 2, 3]), TypeError);
+  const fenwick = new FenwickTree<number>({ add: strict, subtract: (a, b) => a - b, identity: 0 });
+  fenwick.build([3, 1, 2]);
+  assert.throws(() => fenwick.build([1, Number.NaN, 2, 3]), TypeError);
+
+  assert.equal(rmq.query(0, 3), 1);
+  assert.equal(rmq.validate(), true);
+  assert.equal(sparse.query(0, 3), 1);
+  assert.equal(sparse.validate(), true);
+  assert.equal(segment.query(0, 3), 6);
+  assert.equal(segment.validate(), true);
+  assert.equal(fenwick.query(0, 3), 6);
+  assert.equal(fenwick.validate(), true);
+});
+
+test("BUG: SparseTable and RMQ validate accept a table with missing levels", () => {
+  const values = [5, 3, 8, 1, 9, 2, 7, 4];
+  const sparse = new SparseTable<number>(values);
+  (sparse as unknown as { _levels: unknown[] })._levels.pop();
+  assert.equal(typeof sparse.validate(), "string");
+  const rmq = new RangeMinimumQuery<number>(values);
+  (rmq as unknown as { _levels: unknown[] })._levels.pop();
+  assert.equal(typeof rmq.validate(), "string");
+});
+
+test("BUG: IntervalSegmentTree.deserialize throws RangeError for an internally inconsistent payload", () => {
+  const offGrid = { type: "IntervalSegmentTree", version: 1, coordinates: [0, 1], entries: [[0, 5, "a"]] };
+  assert.throws(() => IntervalSegmentTree.deserialize(offGrid), TypeError);
+  assert.throws(() => IntervalSegmentTree.deserialize(JSON.stringify(offGrid)), TypeError);
+  const noCoordinates = { type: "IntervalSegmentTree", version: 1, coordinates: [], entries: [] };
+  assert.throws(() => IntervalSegmentTree.deserialize(noCoordinates), TypeError);
+  assert.throws(() => IntervalSegmentTree.deserialize(offGrid, { coordinates: [0, 1] }), TypeError);
+});
+
+test("BUG: AugmentedIntervalTree is a treap, so its O(log n) height is only expected, not worst case", () => {
+  // Doc 17 gives AugmentedIntervalTree bare O(log n) insert/delete bounds, which are worst case.
+  type Node = { left: Node | null; right: Node | null } | null;
+  const height = (node: Node): number =>
+    node === null ? 0 : 1 + Math.max(height(node.left), height(node.right));
+  for (const seed of [1, 2, 3]) {
+    const tree = new AugmentedIntervalTree<number>({ seed });
+    const count = 10_000;
+    for (let value = 0; value < count; value++) {
+      tree.insert({ lo: value, hi: value + 1 }, value);
+    }
+    for (let value = 0; value < count; value += 3) {
+      tree.delete({ lo: value, hi: value + 1 }, value);
+    }
+    const size = tree.size;
+    const bound = 1.4405 * Math.log2(size + 2) - 0.3277;
+    const actual = height((tree as unknown as { _root: Node })._root);
+    assert.ok(actual <= bound, `seed ${seed}: height ${actual} exceeds the AVL bound ${bound.toFixed(1)}`);
+    assert.equal(tree.validate(), true);
+  }
 });

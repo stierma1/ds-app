@@ -149,11 +149,15 @@ the global formula.
 - `buildLocation` builds a vertical-slab decomposition from the sorted vertex
   x-coordinates. Each slab stores its spanning edges in vertical order, and the
   face of each gap follows from the face on the upper side of the edge below it.
+  One left-to-right sweep keeps the active edges ordered (non-crossing edges
+  never swap between slabs), so construction is O(n²) worst case with no
+  per-slab sort.
   The `rng` option is validated and accepted for interface compatibility; the
   construction itself is deterministic.
 - `triangulate` batch-ear-clips each simple bounded face. Faces with holes and
   faces with isolated interior vertices add validated bridges or diagonals and
-  continue from the live embedding, so no crossing diagonal is introduced.
+  continue from the live embedding, so no crossing diagonal is introduced; once
+  a face has become a single (weak) ring, it is ear-clipped in one batch as well.
   Simple polygons with no self-intersections are supported directly; general
   PSLGs should be refined with `overlay` first.
 - `overlay` reports every pairwise intersection, splits both inputs at the

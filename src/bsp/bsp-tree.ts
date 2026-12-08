@@ -13,16 +13,18 @@ import {
   MIN_DIMENSIONS,
   normalizePolygon,
   planeIsNormalized,
-  planeTolerance,
   pointSide,
   polygonDimensions,
+  polygonScale,
+  ROUNDING_SLACK,
   samePlane,
+  scaleTolerance,
   signedDistance,
   splitPolygon,
   validateFreeQueryPoint,
   validatePoint,
 } from "./geometry.ts";
-import type { PolygonSplit } from "./geometry.ts";
+import type { PolygonScale, PolygonSplit } from "./geometry.ts";
 import { readBSPPayload, serializeBSP } from "./serialization.ts";
 import type {
   BSPOptions,
@@ -38,7 +40,8 @@ const COMPACT_MIN_INACTIVE = 32;
 
 /**
  * One stored polygon fragment. Fragments of the same logical entry share `ownerId` and point at
- * the entry through `owner`, so `query` reaches the entry without scanning `_entries`.
+ * the entry through `owner`, so `query` reaches the entry without scanning `_entries`. `slot` is
+ * the fragment's index in `node.entries`, so `delete` removes it in O(1).
  */
 interface StoredPolygon<T> {
   polygon: Polygon;
@@ -46,16 +49,31 @@ interface StoredPolygon<T> {
   ownerId: number;
   owner: LogicalEntry<T>;
   node: BSPNode<T> | null;
+  slot: number;
 }
 
-/** One logical entry supplied by the caller; splitting produces several stored fragments. */
+/**
+ * One logical entry supplied by the caller; splitting produces several stored fragments. `scale`
+ * is the logical polygon's size (see `PolygonScale`); every fragment is classified with the
+ * tolerance it implies, so cuts never shrink the tolerance a fragment is judged by.
+ */
 interface LogicalEntry<T> {
   id: number;
   value: T;
   seq: number;
   polygon: Polygon;
+  scale: PolygonScale;
   active: boolean;
   fragments: StoredPolygon<T>[];
+}
+
+/**
+ * The active logical entries sharing one value, in insertion order from `head`. `delete` always
+ * removes the first of them, so it advances `head` instead of shifting the array.
+ */
+interface ValueBucket<T> {
+  entries: LogicalEntry<T>[];
+  head: number;
 }
 
 /** A queued build item carrying the logical entry it belongs to. */
@@ -64,15 +82,27 @@ interface BuildItem<T> {
   owner: LogicalEntry<T>;
 }
 
-/** A polygon/value pair detached from any tree, used by the CSG algorithms. */
+/**
+ * A polygon/value pair detached from any tree, used by the CSG algorithms. `scale` is that of the
+ * logical polygon the fragment was cut from.
+ */
 interface PolygonPair<T> {
   polygon: Polygon;
   value: T;
+  scale: PolygonScale;
 }
 
-/** One node of the binary space partition. `parent` lets `delete` prune upward only. */
+/** A polygon, its value, and the scale its tolerance is computed from. */
+type ScaledPair<T> = [Polygon, T, PolygonScale];
+
+/**
+ * One node of the binary space partition. `parent` lets `delete` prune upward only. `extent` is
+ * the size of the logical polygon whose plane the node uses; point queries treat a point as on
+ * the plane within `epsilon · extent` (plus rounding).
+ */
 class BSPNode<T> {
   plane: Plane;
+  extent: number;
   entries: StoredPolygon<T>[] = [];
   front: BSPNode<T> | null = null;
   back: BSPNode<T> | null = null;
@@ -80,8 +110,9 @@ class BSPNode<T> {
   /** Set once `delete` splices the node out of the tree. */
   removed = false;
 
-  constructor(plane: Plane, parent: BSPNode<T> | null) {
+  constructor(plane: Plane, extent: number, parent: BSPNode<T> | null) {
     this.plane = plane;
+    this.extent = extent;
     this.parent = parent;
   }
 }
@@ -125,30 +156,25 @@ function flipPolygon(polygon: Polygon): Polygon {
 }
 
 /**
- * O(v·d): which sides of `plane` the polygon reaches, using one tolerance for the whole polygon:
- * `planeTolerance` evaluated at the polygon's largest coordinate magnitude. `validate` uses this
- * looser, order-independent test so fragments whose cut vertices moved toward the origin are not
- * reported as off-plane by rounding alone.
+ * O(v·d): which sides of `plane` the polygon reaches beyond the tolerance of `scale` plus one more
+ * rounding allowance. `validate` uses this slightly looser test so the cut vertices created by
+ * splitting (convex combinations rounded to the nearest double) are not reported as off-plane.
  */
 function polygonReach(
   polygon: Polygon,
   plane: Plane,
   epsilon: number,
+  scale: PolygonScale,
 ): { front: boolean; back: boolean } {
-  let scale = 0;
-  for (const vertex of polygon.vertices) {
-    for (const coordinate of vertex) {
-      scale = Math.max(scale, Math.abs(coordinate));
-    }
-  }
-  const tolerance = planeTolerance(plane, [scale], epsilon);
+  const tolerance =
+    scaleTolerance(scale, epsilon) + ROUNDING_SLACK * scale.magnitude;
   let front = false;
   let back = false;
   for (const vertex of polygon.vertices) {
-    const distance = signedDistance(plane, vertex);
-    if (distance > tolerance) {
+    const side = pointSide(plane, vertex, tolerance);
+    if (side > 0) {
       front = true;
-    } else if (distance < -tolerance) {
+    } else if (side < 0) {
       back = true;
     }
   }
@@ -162,6 +188,7 @@ function copyForCSG<T>(root: BSPNode<T>): CSGNode<T> {
     pairs: node.entries.map((stored) => ({
       polygon: stored.polygon,
       value: stored.value,
+      scale: stored.owner.scale,
     })),
     front: null,
     back: null,
@@ -194,6 +221,7 @@ function invertCSG<T>(root: CSGNode<T>): void {
     node.pairs = node.pairs.map((pair) => ({
       polygon: flipPolygon(pair.polygon),
       value: pair.value,
+      scale: pair.scale,
     }));
     const front = node.front;
     node.front = node.back;
@@ -227,7 +255,7 @@ function clipPairsTo<T>(
     const frontPairs: PolygonPair<T>[] = [];
     const backPairs: PolygonPair<T>[] = [];
     for (const pair of frame.pairs) {
-      const split = splitPolygon(pair.polygon, node.plane, epsilon);
+      const split = splitPolygon(pair.polygon, node.plane, epsilon, pair.scale);
       if (split.classification === "coplanar") {
         if (split.coplanarFront === true) {
           frontPairs.push(pair);
@@ -236,10 +264,10 @@ function clipPairsTo<T>(
         }
       } else {
         if (split.front !== undefined) {
-          frontPairs.push({ polygon: split.front, value: pair.value });
+          frontPairs.push({ polygon: split.front, value: pair.value, scale: pair.scale });
         }
         if (split.back !== undefined) {
-          backPairs.push({ polygon: split.back, value: pair.value });
+          backPairs.push({ polygon: split.back, value: pair.value, scale: pair.scale });
         }
       }
     }
@@ -279,14 +307,14 @@ function clipCSGTo<T>(
   }
 }
 
-/** O(n): every polygon/value pair of a CSG operand in node order. */
-function collectCSGPairs<T>(root: CSGNode<T>): Array<[Polygon, T]> {
-  const pairs: Array<[Polygon, T]> = [];
+/** O(n): every polygon/value/scale triple of a CSG operand in node order. */
+function collectCSGPairs<T>(root: CSGNode<T>): Array<ScaledPair<T>> {
+  const pairs: Array<ScaledPair<T>> = [];
   const stack: CSGNode<T>[] = [root];
   while (stack.length > 0) {
     const node = stack.pop() as CSGNode<T>;
     for (const pair of node.pairs) {
-      pairs.push([pair.polygon, pair.value]);
+      pairs.push([pair.polygon, pair.value, pair.scale]);
     }
     if (node.back !== null) {
       stack.push(node.back);
@@ -393,7 +421,7 @@ export class BSPTree<T>
 {
   private _root: BSPNode<T> | null = null;
   private _entries: LogicalEntry<T>[] = [];
-  private _byValue = new Map<T, LogicalEntry<T>[]>();
+  private _byValue = new Map<T, ValueBucket<T>>();
   private _dimensions = 0;
   private _nextId = 0;
   private _nextSeq = 0;
@@ -436,8 +464,10 @@ export class BSPTree<T>
   }
 
   /**
-   * O(1): relative coplanarity tolerance. A point is on a plane when its signed distance is at
-   * most `max(epsilon, 1e-12) · max(|offset|, max_i |point_i|)` (see `planeTolerance`).
+   * O(1): relative coplanarity tolerance. A polygon's vertex is on a plane when its signed
+   * distance is at most `epsilon · extent + 1e-12 · magnitude`, where `extent` is the largest side
+   * of the logical polygon's bounding box and `magnitude` its largest absolute coordinate (see
+   * `scaleTolerance`); a query point uses the extent of the polygon that defined the node plane.
    */
   get epsilon(): number {
     return this._epsilon;
@@ -482,7 +512,9 @@ export class BSPTree<T>
 
   /**
    * O(n log n) typical: validates every pair, replaces the contents, and builds the tree with the
-   * requested splitter strategy. A malformed entry leaves the previous contents unchanged.
+   * requested splitter strategy. The new tree is built off to the side and adopted only once it is
+   * complete, so a malformed entry or a failing random source leaves the previous contents,
+   * splitter, epsilon, and random source unchanged.
    */
   build(entries: Iterable<[Polygon, T]>, options?: BSPOptions): void {
     const resolved = readOptions(
@@ -510,10 +542,24 @@ export class BSPTree<T>
       resolved.rng === undefined
         ? this._rng
         : resolveRandomSource(resolved.rng);
-    this._splitter = resolved.splitter;
-    this._epsilon = resolved.epsilon;
+    const next = new BSPTree<T>({
+      splitter: resolved.splitter,
+      epsilon: resolved.epsilon,
+    });
+    next._rng = rng;
+    next._buildCore(dimensions, validated);
+    this._splitter = next._splitter;
+    this._epsilon = next._epsilon;
     this._rng = rng;
-    this._buildCore(dimensions, validated);
+    this._root = next._root;
+    this._entries = next._entries;
+    this._byValue = next._byValue;
+    this._dimensions = next._dimensions;
+    this._nextId = next._nextId;
+    this._nextSeq = next._nextSeq;
+    this._inactive = next._inactive;
+    this._splitCount = next._splitCount;
+    this._size = next._size;
     this.touch();
   }
 
@@ -536,25 +582,11 @@ export class BSPTree<T>
     if (this._dimensions === 0) {
       this._dimensions = dimensions;
     }
-    const owner: LogicalEntry<T> = {
-      id: this._nextId++,
-      value,
-      seq: this._nextSeq++,
-      polygon: copy,
-      active: true,
-      fragments: [],
-    };
-    this._entries.push(owner);
-    this._size++;
-    const bucket = this._byValue.get(value);
-    if (bucket === undefined) {
-      this._byValue.set(value, [owner]);
-    } else {
-      bucket.push(owner);
-    }
+    const owner = this._addLogical(copy, value);
+    const scale = owner.scale;
 
     if (this._root === null) {
-      const node = new BSPNode<T>(clonePlane(copy.plane), null);
+      const node = new BSPNode<T>(clonePlane(copy.plane), scale.extent, null);
       this._root = node;
       this._store(node, owner, copy);
     } else {
@@ -570,7 +602,7 @@ export class BSPTree<T>
           this._store(node, owner, current);
           continue;
         }
-        const split = splitPolygon(current, node.plane, this._epsilon);
+        const split = splitPolygon(current, node.plane, this._epsilon, scale);
         if (split.classification === "coplanar") {
           this._store(node, owner, current);
         } else if (split.classification === "front") {
@@ -588,23 +620,24 @@ export class BSPTree<T>
   /**
    * O(log n) average, O(n) worst: removes the first logical entry whose value is `value` and every
    * fragment derived from it, then prunes emptied nodes upward from the nodes that held those
-   * fragments. Returns false when no active entry matches. `_entries` is compacted (amortized O(1))
-   * once inactive entries outnumber active ones and number at least 32.
+   * fragments. Returns false when no active entry matches. Finding the entry and removing each
+   * fragment from its node are O(1) (amortized for the per-value queue), however many entries
+   * share the value or the node; the cost is the fragments plus the pruned paths. `_entries` is
+   * compacted (amortized O(1)) once inactive entries outnumber active ones and number at least 32.
    */
   delete(value: T): boolean {
     const bucket = this._byValue.get(value);
     if (bucket === undefined) {
       return false;
     }
-    let target: LogicalEntry<T> | undefined;
-    for (const entry of bucket) {
-      if (entry.active) {
-        target = entry;
-        break;
-      }
-    }
-    if (target === undefined) {
-      return false;
+    // Every entry from `head` on is active, in insertion order; the first is the one to remove.
+    const target = bucket.entries[bucket.head] as LogicalEntry<T>;
+    bucket.head++;
+    if (bucket.head === bucket.entries.length) {
+      this._byValue.delete(value);
+    } else if (bucket.head >= COMPACT_MIN_INACTIVE && 2 * bucket.head >= bucket.entries.length) {
+      bucket.entries = bucket.entries.slice(bucket.head);
+      bucket.head = 0;
     }
     target.active = false;
     this._size--;
@@ -613,9 +646,11 @@ export class BSPTree<T>
     for (const stored of target.fragments) {
       const node = stored.node;
       if (node !== null) {
-        const index = node.entries.indexOf(stored);
-        if (index >= 0) {
-          node.entries.splice(index, 1);
+        // Swap-remove: the order of coplanar fragments within one node carries no meaning.
+        const last = node.entries.pop() as StoredPolygon<T>;
+        if (last !== stored) {
+          node.entries[stored.slot] = last;
+          last.slot = stored.slot;
         }
         affected.push(node);
       }
@@ -626,13 +661,6 @@ export class BSPTree<T>
       this._splitCount - Math.max(0, target.fragments.length - 1),
     );
     target.fragments = [];
-    const index = bucket.indexOf(target);
-    if (index >= 0) {
-      bucket.splice(index, 1);
-    }
-    if (bucket.length === 0) {
-      this._byValue.delete(value);
-    }
     if (this._size === 0) {
       this._resetStructure(0);
     } else {
@@ -685,7 +713,7 @@ export class BSPTree<T>
     const query = validatePoint(point, this._dimensions);
     let node = this._root;
     while (node !== null) {
-      const side = pointSide(node.plane, query, this._epsilon);
+      const side = pointSide(node.plane, query, this._epsilon * node.extent);
       if (side === 0) {
         return 0;
       }
@@ -722,7 +750,7 @@ export class BSPTree<T>
       for (const stored of node.entries) {
         owners.add(stored.owner);
       }
-      const side = pointSide(node.plane, query, this._epsilon);
+      const side = pointSide(node.plane, query, this._epsilon * node.extent);
       if (side > 0) {
         node = node.front;
       } else if (side < 0) {
@@ -843,6 +871,7 @@ export class BSPTree<T>
     if (this._root === null) {
       return [];
     }
+    const scale = polygonScale(copy);
     const inside: Polygon[] = [];
     const stack: Array<{ node: BSPNode<T>; pieces: Polygon[] }> = [
       { node: this._root, pieces: [copy] },
@@ -853,7 +882,7 @@ export class BSPTree<T>
       const backPieces: Polygon[] = [];
       const frontPieces: Polygon[] = [];
       for (const piece of frame.pieces) {
-        const split = splitPolygon(piece, node.plane, this._epsilon);
+        const split = splitPolygon(piece, node.plane, this._epsilon, scale);
         if (split.classification === "coplanar") {
           backPieces.push(piece);
         } else {
@@ -984,10 +1013,12 @@ export class BSPTree<T>
   }
 
   /**
-   * O(n·h) worst, O(n log n) typical: checks the size and inactive-entry counters, plane
-   * normalization, parent links, that every stored polygon is coplanar with its node plane and on
-   * the correct side of every ancestor plane, fragment ownership (including that each fragment
-   * lies in its logical polygon's plane), and the split counter. Never mutates the tree.
+   * O(n·h) worst, O(n log n) typical: checks the size and inactive-entry counters, insertion order
+   * of the logical entries, the per-value index, plane normalization, parent links, that every
+   * stored polygon is coplanar with its node plane and on the correct side of every ancestor plane
+   * (within its logical polygon's tolerance plus one rounding allowance), fragment ownership in
+   * both directions (including slots and that each fragment lies in its logical polygon's plane),
+   * and the split counter. Never mutates the tree.
    */
   override validate(): true | string {
     if (
@@ -1000,16 +1031,37 @@ export class BSPTree<T>
     let inactive = 0;
     const activeIds = new Set<number>();
     const entriesById = new Map<number, LogicalEntry<T>>();
+    let previousSeq = Number.NEGATIVE_INFINITY;
     for (const entry of this._entries) {
+      if (entriesById.has(entry.id)) {
+        return "two logical entries share an id";
+      }
       entriesById.set(entry.id, entry);
       if (entry.value === undefined) {
         return "a logical entry has an undefined value";
+      }
+      if (!(entry.seq > previousSeq) || entry.seq >= this._nextSeq) {
+        return "logical entries are not in insertion order";
+      }
+      previousSeq = entry.seq;
+      if (
+        entry.scale === null ||
+        typeof entry.scale !== "object" ||
+        !Number.isFinite(entry.scale.extent) ||
+        !Number.isFinite(entry.scale.magnitude) ||
+        entry.scale.extent < 0 ||
+        entry.scale.magnitude < 0
+      ) {
+        return "a logical entry has an invalid scale";
       }
       if (entry.active) {
         active++;
         activeIds.add(entry.id);
       } else {
         inactive++;
+        if (entry.fragments.length !== 0) {
+          return "a deleted logical entry still owns fragments";
+        }
       }
       if (entry.fragments.length === 0 && entry.active) {
         return "a logical entry has no stored fragments";
@@ -1032,6 +1084,36 @@ export class BSPTree<T>
     }
     if (this._splitCount < 0) {
       return "splitCount must be non-negative";
+    }
+    let indexed = 0;
+    for (const [value, bucket] of this._byValue) {
+      if (
+        bucket === null ||
+        typeof bucket !== "object" ||
+        !Array.isArray(bucket.entries) ||
+        !Number.isInteger(bucket.head) ||
+        bucket.head < 0 ||
+        bucket.head >= bucket.entries.length
+      ) {
+        return "the value index has a malformed bucket";
+      }
+      let previous = Number.NEGATIVE_INFINITY;
+      for (let index = bucket.head; index < bucket.entries.length; index++) {
+        const entry = bucket.entries[index] as LogicalEntry<T>;
+        if (
+          entriesById.get(entry.id) !== entry ||
+          !entry.active ||
+          !(Object.is(entry.value, value) || entry.value === value) ||
+          !(entry.seq > previous)
+        ) {
+          return "the value index does not match the active logical entries";
+        }
+        previous = entry.seq;
+        indexed++;
+      }
+    }
+    if (indexed !== active) {
+      return "the value index does not list every active logical entry exactly once";
     }
     if (this._root === null) {
       return active === 0 && this._splitCount === 0
@@ -1075,10 +1157,14 @@ export class BSPTree<T>
         }
       }
 
-      for (const stored of node.entries) {
+      if (!Number.isFinite(node.extent) || node.extent < 0) {
+        return "a node has an invalid extent";
+      }
+      for (let slot = 0; slot < node.entries.length; slot++) {
+        const stored = node.entries[slot] as StoredPolygon<T>;
         fragments++;
-        if (stored.node !== node) {
-          return "a fragment points at the wrong node";
+        if (stored.node !== node || stored.slot !== slot) {
+          return "a fragment points at the wrong node or slot";
         }
         if (storedSet.has(stored)) {
           return "a fragment is stored more than once";
@@ -1121,7 +1207,8 @@ export class BSPTree<T>
             }
           }
         }
-        const own = polygonReach(stored.polygon, node.plane, this._epsilon);
+        const scale = stored.owner.scale;
+        const own = polygonReach(stored.polygon, node.plane, this._epsilon, scale);
         if (own.front || own.back) {
           return "a stored polygon is not coplanar with its node plane";
         }
@@ -1130,7 +1217,7 @@ export class BSPTree<T>
           link !== null;
           link = link.previous
         ) {
-          const reach = polygonReach(stored.polygon, link.plane, this._epsilon);
+          const reach = polygonReach(stored.polygon, link.plane, this._epsilon, scale);
           if ((link.side > 0 && reach.back) || (link.side < 0 && reach.front)) {
             return "a polygon is on the wrong side of an ancestor plane";
           }
@@ -1153,11 +1240,17 @@ export class BSPTree<T>
       }
     }
 
-    for (const stored of storedSet) {
-      const owner = entriesById.get(stored.ownerId);
-      if (owner === undefined || !owner.fragments.includes(stored)) {
-        return "a stored polygon is missing from its logical entry";
+    let owned = 0;
+    for (const entry of this._entries) {
+      for (const stored of entry.fragments) {
+        if (!storedSet.has(stored)) {
+          return "a logical entry owns a fragment that is not stored in the tree";
+        }
+        owned++;
       }
+    }
+    if (owned !== storedSet.size) {
+      return "a stored polygon is missing from its logical entry";
     }
     if (fragments - active !== this._splitCount) {
       return "splitCount does not match the stored fragments";
@@ -1195,32 +1288,16 @@ export class BSPTree<T>
    */
   private _buildCore(
     dimensions: number,
-    entries: ReadonlyArray<[Polygon, T]>,
+    entries: ReadonlyArray<[Polygon, T] | ScaledPair<T>>,
   ): void {
     this._resetStructure(entries.length === 0 ? 0 : dimensions);
     if (entries.length === 0) {
       return;
     }
     const logicals: LogicalEntry<T>[] = [];
-    for (const [polygon, value] of entries) {
-      const logical: LogicalEntry<T> = {
-        id: this._nextId++,
-        value,
-        seq: this._nextSeq++,
-        polygon,
-        active: true,
-        fragments: [],
-      };
-      logicals.push(logical);
-      this._entries.push(logical);
-      const bucket = this._byValue.get(value);
-      if (bucket === undefined) {
-        this._byValue.set(value, [logical]);
-      } else {
-        bucket.push(logical);
-      }
+    for (const entry of entries) {
+      logicals.push(this._addLogical(entry[0], entry[1], entry[2]));
     }
-    this._size = logicals.length;
 
     type Frame = {
       items: BuildItem<T>[];
@@ -1240,8 +1317,13 @@ export class BSPTree<T>
         continue;
       }
       const splitterIndex = this._chooseSplitter(items);
-      const splitterPlane = (items[splitterIndex] as BuildItem<T>).polygon.plane;
-      const node = new BSPNode<T>(clonePlane(splitterPlane), frame.parent);
+      const splitter = items[splitterIndex] as BuildItem<T>;
+      const splitterPlane = splitter.polygon.plane;
+      const node = new BSPNode<T>(
+        clonePlane(splitterPlane),
+        splitter.owner.scale.extent,
+        frame.parent,
+      );
       if (frame.parent === null) {
         this._root = node;
       } else if (frame.side === "front") {
@@ -1265,6 +1347,7 @@ export class BSPTree<T>
           item.polygon,
           node.plane,
           this._epsilon,
+          item.owner.scale,
         );
         if (split.classification === "coplanar") {
           this._store(node, item.owner, item.polygon);
@@ -1303,6 +1386,35 @@ export class BSPTree<T>
     }
   }
 
+  /**
+   * O(v·d): registers a new active logical entry (in `_entries`, the value index, and `size`).
+   * `scale` defaults to the polygon's own scale.
+   */
+  private _addLogical(
+    polygon: Polygon,
+    value: T,
+    scale: PolygonScale = polygonScale(polygon),
+  ): LogicalEntry<T> {
+    const logical: LogicalEntry<T> = {
+      id: this._nextId++,
+      value,
+      seq: this._nextSeq++,
+      polygon,
+      scale,
+      active: true,
+      fragments: [],
+    };
+    this._entries.push(logical);
+    this._size++;
+    const bucket = this._byValue.get(value);
+    if (bucket === undefined) {
+      this._byValue.set(value, { entries: [logical], head: 0 });
+    } else {
+      bucket.entries.push(logical);
+    }
+    return logical;
+  }
+
   /** O(1): appends a stored fragment to a node. */
   private _store(
     node: BSPNode<T>,
@@ -1315,6 +1427,7 @@ export class BSPTree<T>
       ownerId: owner.id,
       owner,
       node,
+      slot: node.entries.length,
     };
     node.entries.push(stored);
     owner.fragments.push(stored);
@@ -1330,7 +1443,11 @@ export class BSPTree<T>
   ): void {
     const child = side === "front" ? node.front : node.back;
     if (child === null) {
-      const created = new BSPNode<T>(clonePlane(polygon.plane), node);
+      const created = new BSPNode<T>(
+        clonePlane(polygon.plane),
+        owner.scale.extent,
+        node,
+      );
       if (side === "front") {
         node.front = created;
       } else {
@@ -1426,6 +1543,7 @@ export class BSPTree<T>
           item.polygon,
           plane,
           this._epsilon,
+          item.owner.scale,
         );
         if (classification === "spanning") {
           splits++;
@@ -1486,9 +1604,9 @@ export class BSPTree<T>
     return other;
   }
 
-  /** O(n): collects every stored polygon/value pair in node order. */
-  private _collectPairs(): Array<[Polygon, T]> {
-    const pairs: Array<[Polygon, T]> = [];
+  /** O(n): collects every stored polygon/value pair, with its owner's scale, in node order. */
+  private _collectPairs(): Array<ScaledPair<T>> {
+    const pairs: Array<ScaledPair<T>> = [];
     if (this._root === null) {
       return pairs;
     }
@@ -1496,7 +1614,7 @@ export class BSPTree<T>
     while (stack.length > 0) {
       const node = stack.pop() as BSPNode<T>;
       for (const stored of node.entries) {
-        pairs.push([stored.polygon, stored.value]);
+        pairs.push([stored.polygon, stored.value, stored.owner.scale]);
       }
       if (node.back !== null) {
         stack.push(node.back);
@@ -1513,13 +1631,13 @@ export class BSPTree<T>
    * tree, with its own random source, from copies of detached polygon/value pairs.
    */
   private _fromPairs(
-    pairs: ReadonlyArray<[Polygon, T]>,
+    pairs: ReadonlyArray<ScaledPair<T>>,
     dimensions: number,
   ): BSPTree<T> {
     const result = new BSPTree<T>(this._resultOptions());
     result._buildCore(
       dimensions,
-      pairs.map(([polygon, value]) => [clonePolygon(polygon), value]),
+      pairs.map(([polygon, value, scale]) => [clonePolygon(polygon), value, scale]),
     );
     return result;
   }
@@ -1528,11 +1646,11 @@ export class BSPTree<T>
    * Same cost as `_fromPairs`: builds a result tree from the pairs with every polygon flipped, so
    * the result's logical polygons are exactly the fragments it stores.
    */
-  private _fromFlippedPairs(pairs: ReadonlyArray<[Polygon, T]>): BSPTree<T> {
+  private _fromFlippedPairs(pairs: ReadonlyArray<ScaledPair<T>>): BSPTree<T> {
     const result = new BSPTree<T>(this._resultOptions());
     result._buildCore(
       this._dimensions,
-      pairs.map(([polygon, value]) => [flipPolygon(polygon), value]),
+      pairs.map(([polygon, value, scale]) => [flipPolygon(polygon), value, scale]),
     );
     return result;
   }

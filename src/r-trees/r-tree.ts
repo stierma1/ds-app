@@ -405,16 +405,72 @@ function insertRecord<T>(
     node.entries.push(record);
     return node;
   }
+  const leaf = chooseNode(root, record.bounds, nodeLevel(root), 0);
+  leaf.entries.push(record);
+  return splitUpward(root, leaf, options);
+}
 
+/**
+ * O(h·B + splits): reinserts a detached subtree whose leaves are `level` levels below it, as a
+ * child of a node one level above it (Guttman's CondenseTree), so leaf depth stays uniform. A tree
+ * too short to hold the subtree at its level receives the subtree's records instead.
+ */
+function insertSubtree<T>(
+  root: RTreeNode<T> | null,
+  subtree: RTreeNode<T>,
+  level: number,
+  options: ResolvedRTreeOptions,
+): RTreeNode<T> | null {
+  subtree.parent = null;
+  if (root === null) {
+    return subtree;
+  }
+  const rootLevel = nodeLevel(root);
+  if (rootLevel <= level) {
+    const records: RTreeRecord<T>[] = [];
+    collectSubtree(subtree, records);
+    let next: RTreeNode<T> = root;
+    for (const record of records) {
+      next = insertRecord(next, record, options);
+    }
+    return next;
+  }
+  const parent = chooseNode(root, subtree.bounds, rootLevel, level + 1);
+  parent.children.push(subtree);
+  subtree.parent = parent;
+  return splitUpward(root, parent, options);
+}
+
+/** O(h): number of levels below `node` (zero for a leaf). */
+function nodeLevel<T>(node: RTreeNode<T>): number {
+  let level = 0;
+  let current = node;
+  while (!current.leaf) {
+    current = current.children[0] as RTreeNode<T>;
+    level++;
+  }
+  return level;
+}
+
+/**
+ * O((rootLevel − level)·B·d): descends from `root` (at `rootLevel`) to a node at `level` by least
+ * MBR enlargement, breaking ties by smaller area and then occupancy.
+ */
+function chooseNode<T>(
+  root: RTreeNode<T>,
+  bounds: Bounds,
+  rootLevel: number,
+  level: number,
+): RTreeNode<T> {
   let node = root;
-  while (!node.leaf) {
+  for (let current = rootLevel; current > level; current--) {
     let best = 0;
     let bestEnlargement = Number.POSITIVE_INFINITY;
     let bestArea = Number.POSITIVE_INFINITY;
     let bestOccupancy = Number.POSITIVE_INFINITY;
     for (let index = 0; index < node.children.length; index++) {
       const child = node.children[index] as RTreeNode<T>;
-      const enlargement = boundsEnlargement(child.bounds, record.bounds);
+      const enlargement = boundsEnlargement(child.bounds, bounds);
       const area = boundsArea(child.bounds);
       const count = occupancy(child);
       if (
@@ -432,10 +488,19 @@ function insertRecord<T>(
     }
     node = node.children[best] as RTreeNode<T>;
   }
+  return node;
+}
 
-  node.entries.push(record);
+/**
+ * O(h·B + splits): refreshes the MBRs above a node that just gained an item and splits overfull
+ * nodes up to the root. Returns the (possibly new) root.
+ */
+function splitUpward<T>(
+  root: RTreeNode<T>,
+  node: RTreeNode<T>,
+  options: ResolvedRTreeOptions,
+): RTreeNode<T> {
   refreshBoundsUp(node);
-
   let current: RTreeNode<T> = node;
   while (occupancy(current) > options.maxEntries) {
     const sibling = splitNode(current, options);
@@ -816,7 +881,16 @@ export class RTree<T> extends ContainerBase<T> implements RTreeContract<T> {
   /** O(n): checks records, occupancy, subtree containment, and equal leaf depth. */
   override validate(): true | string {
     let active = 0;
+    let previousSeq = -1;
     for (const record of this.entries) {
+      if (
+        !Number.isInteger(record.seq) ||
+        record.seq <= previousSeq ||
+        record.seq >= this._nextSeq
+      ) {
+        return "entries are not in strictly increasing insertion order";
+      }
+      previousSeq = record.seq;
       if (record.value === undefined) {
         return "an entry has an undefined value";
       }
@@ -886,12 +960,17 @@ export class RTree<T> extends ContainerBase<T> implements RTreeContract<T> {
   }
 
   /**
-   * O(h + orphaned·h): walks from a leaf to the root, removes underfull nodes, and reinserts
-   * their records. Root collapse keeps the height minimal.
+   * O(h·(m·h·B + splits)): walks from a leaf to the root and detaches every underfull node. As in
+   * Guttman's CondenseTree, the entries of a detached leaf are reinserted as records and the
+   * children of a detached internal node are reinserted as whole subtrees at their own level, so
+   * one deletion reinserts fewer than `m` items per level instead of every record below. A unary
+   * root collapses afterwards, keeping the height minimal.
    */
   private condense(leaf: RTreeNode<T>): void {
-    const orphans: RTreeRecord<T>[] = [];
+    const orphanRecords: RTreeRecord<T>[] = [];
+    const orphanNodes: Array<{ node: RTreeNode<T>; level: number }> = [];
     let node: RTreeNode<T> | null = leaf;
+    let level = 0;
     while (node !== null && node.parent !== null) {
       const parent: RTreeNode<T> = node.parent;
       const count = occupancy(node);
@@ -900,7 +979,17 @@ export class RTree<T> extends ContainerBase<T> implements RTreeContract<T> {
         if (index >= 0) {
           parent.children.splice(index, 1);
         }
-        collectSubtree(node, orphans);
+        if (node.leaf) {
+          for (const entry of node.entries) {
+            if (entry.active) {
+              orphanRecords.push(entry);
+            }
+          }
+        } else {
+          for (const child of node.children) {
+            orphanNodes.push({ node: child, level: level - 1 });
+          }
+        }
         node.parent = null;
       } else {
         const bounds = nodeBounds(node);
@@ -909,6 +998,7 @@ export class RTree<T> extends ContainerBase<T> implements RTreeContract<T> {
         }
       }
       node = parent;
+      level++;
     }
 
     if (this.root !== null) {
@@ -933,10 +1023,13 @@ export class RTree<T> extends ContainerBase<T> implements RTreeContract<T> {
       }
     }
 
-    for (const record of orphans) {
-      if (record.active) {
-        this.root = insertRecord(this.root, record, this.options);
-      }
+    // Highest subtrees first, so lower orphans can land beneath them.
+    for (let index = orphanNodes.length - 1; index >= 0; index--) {
+      const orphan = orphanNodes[index] as { node: RTreeNode<T>; level: number };
+      this.root = insertSubtree(this.root, orphan.node, orphan.level, this.options);
+    }
+    for (const record of orphanRecords) {
+      this.root = insertRecord(this.root, record, this.options);
     }
   }
 

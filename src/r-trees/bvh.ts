@@ -1200,7 +1200,16 @@ export class BVH<T> extends ContainerBase<T> implements BVHContract<T> {
    */
   override validate(): true | string {
     let active = 0;
+    let previousSeq = -1;
     for (const record of this.entries) {
+      if (
+        !Number.isInteger(record.seq) ||
+        record.seq <= previousSeq ||
+        record.seq >= this._nextSeq
+      ) {
+        return "entries are not in strictly increasing insertion order";
+      }
+      previousSeq = record.seq;
       if (record.value === undefined) {
         return "an entry has an undefined value";
       }

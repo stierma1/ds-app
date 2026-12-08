@@ -23,12 +23,20 @@ export function childIndex(
   return index;
 }
 
-/** O(d): the geometric centre of a closed box. */
+/**
+ * O(d): the geometric centre of a closed box, always finite and inside `[min, max]`. The plain
+ * `(min + max) / 2` overflows to Infinity for a valid universe such as `[1e308, 1.7e308]`, which
+ * would send every point to the low child and drive the tree to `maxDepth`; the span form is exact
+ * for tiny cells, and the halved-sum form covers a span that itself overflows.
+ */
 export function midpoint(bounds: Bounds): number[] {
   const center = new Array<number>(bounds.min.length);
   for (let axis = 0; axis < center.length; axis++) {
-    center[axis] =
-      ((bounds.min[axis] as number) + (bounds.max[axis] as number)) / 2;
+    const min = bounds.min[axis] as number;
+    const max = bounds.max[axis] as number;
+    const span = max - min;
+    const middle = Number.isFinite(span) ? min + span / 2 : min / 2 + max / 2;
+    center[axis] = middle < min ? min : middle > max ? max : middle;
   }
   return center;
 }

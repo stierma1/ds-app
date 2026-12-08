@@ -69,7 +69,8 @@ container, so it exposes counts, iterators, and `validate()` directly.
 - `triangulate` returns a new graph. Every bounded face of the result is a
   triangle and every original vertex and edge is preserved.
 - `overlay` returns the arrangement of both inputs without mutating either one.
-- `validate` checks active handles, twin/next/prev identities, vertex incidence,
+- `validate` checks active handles, twin/next/prev identities (including that
+  `next(e)` starts where `e` ends), vertex incidence,
   face cycles, and Euler's formula `V - E + F = 1 + C`.
 
 `buildTrapezoidalMap` rejects crossing and overlapping segment pairs with
@@ -109,9 +110,14 @@ implemented.
 
 Geometric predicates use tolerances scaled to the coordinate magnitude
 (about 64 ulps), so tiny and huge coordinates behave like unit-scale input.
+A boundary cycle is a bounded face when its signed area is positive beyond the
+rounding-error bound of its own shoelace sum, so long thin faces are kept. A
+hole cycle is assigned to its enclosing face by testing one of its own
+vertices (a stepped-off sample point is used only for boundary ties).
 
 `buildLocation` sweeps the sorted vertex x-coordinates into vertical slabs.
-Each slab keeps its spanning edges in vertical order; the face of a gap is the
+Each slab keeps its spanning edges in vertical order (one left-to-right sweep
+maintains the order, O(n²) worst case); the face of a gap is the
 face above the edge below it, so query location needs two binary searches.
 Queries on a slab boundary or within tolerance of an edge fall back to the
 linear face scan. The slab table holds O(n²) entries in the worst case. The
@@ -120,7 +126,8 @@ slab construction is deterministic.
 
 `triangulate` batch-ear-clips simple bounded faces. Faces with holes, or with
 isolated vertices inside them, add validated bridges/diagonals and continue from
-the live embedding so no crossing diagonal is created. `overlay` splits both
+the live embedding so no crossing diagonal is created; the weak ring left after
+bridging is ear-clipped in one batch. `overlay` splits both
 inputs at every pairwise intersection and deduplicates coincident subsegments.
 
 ## Invariants

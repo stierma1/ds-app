@@ -59,6 +59,19 @@ export function cross(a: XY, b: XY, c: XY): number {
   return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 }
 
+/**
+ * O(1): the sign-reliable orientation of `c` relative to the directed line `a`-`b`. Returns the
+ * cross product when its magnitude exceeds a bound on its rounding error and `0` otherwise, so a
+ * positive result is a left turn regardless of coordinate scale or translation.
+ */
+export function orientation(a: XY, b: XY, c: XY): number {
+  const left = (b[0] - a[0]) * (c[1] - a[1]);
+  const right = (b[1] - a[1]) * (c[0] - a[0]);
+  const determinant = left - right;
+  const bound = Number.EPSILON * 8 * (Math.abs(left) + Math.abs(right));
+  return Math.abs(determinant) <= bound ? 0 : determinant;
+}
+
 /** O(n): the signed area of a ring (half the shoelace sum); positive when counterclockwise. */
 export function signedArea(ring: readonly XY[]): number {
   const origin = ring[0];
@@ -72,6 +85,34 @@ export function signedArea(ring: readonly XY[]): number {
     sum += cross(origin, a, b);
   }
   return sum / 2;
+}
+
+/**
+ * O(n): the signed area of a ring together with a bound on its floating-point rounding error.
+ * The bound is proportional to the sum of the absolute shoelace products (relative to `ring[0]`),
+ * so a cycle that traverses edges in both directions (a tree, true area 0) always lands within it,
+ * while a long, thin face with a genuinely positive area does not (a bound proportional to the
+ * squared extent classified such slivers as degenerate and dropped the face).
+ */
+export function signedAreaWithError(ring: readonly XY[]): { area: number; error: number } {
+  const origin = ring[0];
+  if (origin === undefined) {
+    return { area: 0, error: 0 };
+  }
+  let sum = 0;
+  let magnitude = 0;
+  for (let index = 1; index + 1 < ring.length; index++) {
+    const a = ring[index] as XY;
+    const b = ring[index + 1] as XY;
+    const first = (a[0] - origin[0]) * (b[1] - origin[1]);
+    const second = (a[1] - origin[1]) * (b[0] - origin[0]);
+    sum += first - second;
+    magnitude += Math.abs(first) + Math.abs(second);
+  }
+  return {
+    area: sum / 2,
+    error: (Number.EPSILON * (ring.length + 8) * magnitude) / 2,
+  };
 }
 
 /** O(1): y coordinate of the non-vertical segment `a`-`b` at `x`. */
@@ -333,4 +374,72 @@ export function distanceSquared(a: XY, b: XY): number {
   const dx = a[0] - b[0];
   const dy = a[1] - b[1];
   return dx * dx + dy * dy;
+}
+
+/**
+ * O(n² ) worst case, O(n + Σ|slab|) in general: for every open slab between consecutive sorted,
+ * distinct `xs`, the indices of the non-vertical segments that span it, ordered bottom to top.
+ * A left-to-right sweep keeps one ordered list of the active segments; each endpoint event inserts
+ * (binary search at the slab's mid x) or removes one segment with an O(n) splice, and each slab
+ * copies the list. Non-crossing segments never swap order between slabs, so no per-slab sort is
+ * needed (a sort per slab would cost O(n² log n)). Every `xs` entry must be an exact endpoint
+ * x-coordinate of some segment.
+ */
+export function sweepSlabOrders(
+  segments: ReadonlyArray<{ readonly a: XY; readonly b: XY }>,
+  xs: readonly number[],
+): number[][] {
+  const slabCount = Math.max(0, xs.length - 1);
+  const position = new Map<number, number>();
+  for (let index = 0; index < xs.length; index++) {
+    position.set(xs[index] as number, index);
+  }
+  const startAt: number[][] = Array.from({ length: xs.length }, () => []);
+  const endAt: number[][] = Array.from({ length: xs.length }, () => []);
+  for (let index = 0; index < segments.length; index++) {
+    const segment = segments[index] as { a: XY; b: XY };
+    const minX = Math.min(segment.a[0], segment.b[0]);
+    const maxX = Math.max(segment.a[0], segment.b[0]);
+    if (minX === maxX) {
+      continue;
+    }
+    const first = position.get(minX);
+    const last = position.get(maxX);
+    if (first === undefined || last === undefined) {
+      throw new RangeError("slab boundaries must include every segment endpoint");
+    }
+    (startAt[first] as number[]).push(index);
+    (endAt[last] as number[]).push(index);
+  }
+  const active: number[] = [];
+  const result: number[][] = [];
+  for (let slab = 0; slab < slabCount; slab++) {
+    for (const index of endAt[slab] as number[]) {
+      const at = active.indexOf(index);
+      if (at >= 0) {
+        active.splice(at, 1);
+      }
+    }
+    const midX = ((xs[slab] as number) + (xs[slab + 1] as number)) / 2;
+    for (const index of startAt[slab] as number[]) {
+      const segment = segments[index] as { a: XY; b: XY };
+      const y = yAtX(segment.a, segment.b, midX);
+      let lo = 0;
+      let hi = active.length;
+      while (lo < hi) {
+        const middle = (lo + hi) >> 1;
+        const other = active[middle] as number;
+        const otherSegment = segments[other] as { a: XY; b: XY };
+        const otherY = yAtX(otherSegment.a, otherSegment.b, midX);
+        if (otherY < y || (otherY === y && other < index)) {
+          lo = middle + 1;
+        } else {
+          hi = middle;
+        }
+      }
+      active.splice(lo, 0, index);
+    }
+    result.push(active.slice());
+  }
+  return result;
 }

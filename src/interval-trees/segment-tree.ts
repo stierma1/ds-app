@@ -97,30 +97,57 @@ export class SegmentTree<T>
     return tree;
   }
 
-  /** O(n): builds the tree from `values`; throws TypeError for an undefined element. */
+  /**
+   * O(n): builds the tree from `values`; throws TypeError for an undefined element or, with the
+   * default numeric sum, a non-number. A failed build (including a throwing `combine`) leaves the
+   * previous contents untouched.
+   */
   build(values: Iterable<T>): void {
     const collected: T[] = [];
     for (const value of values) {
       assertDefined(value, "value");
+      this.assertNumeric(value, "value", this._combine === numericCombine);
       collected.push(value);
     }
+    const previous = {
+      values: this._values,
+      length: this._length,
+      tree: this._tree,
+      lazy: this._lazy,
+    };
     this._values = collected;
     this._length = collected.length;
+    this.resetArrays();
+    try {
+      if (this._length > 0) {
+        this.buildNode(1, 0, this._length - 1);
+      }
+    } catch (error) {
+      this._values = previous.values;
+      this._length = previous.length;
+      this._tree = previous.tree;
+      this._lazy = previous.lazy;
+      throw error;
+    }
     this._size = collected.length;
     this._budget.reset();
     for (const value of collected) {
       this._budget.record(value);
     }
-    this.resetArrays();
-    if (this._length > 0) {
-      this.buildNode(1, 0, this._length - 1);
-    }
     this.touch();
+  }
+
+  /** O(1): the default numeric callbacks accept only numbers (no silent string concatenation). */
+  private assertNumeric(value: T, name: string, numeric: boolean): void {
+    if (numeric && typeof value !== "number") {
+      throw new TypeError(`${name} must be a number for the default numeric aggregate`);
+    }
   }
 
   /** O(log n): replaces the element at `index`; pushes pending lazy tags along the path. */
   update(index: number, value: T): void {
     assertDefined(value, "value");
+    this.assertNumeric(value, "value", this._combine === numericCombine);
     assertInteger(index);
     assertInRange(index, 0, this._length - 1);
     this._values[index] = value;
@@ -151,6 +178,7 @@ export class SegmentTree<T>
         "rangeUpdate requires apply and compose options",
       );
     }
+    this.assertNumeric(value, "value", this._apply === numericApply);
     this._budget.record(value, hi - lo);
     this._budget.countOperation();
     this.rangeUpdateNode(1, 0, this._length - 1, lo, hi, value);

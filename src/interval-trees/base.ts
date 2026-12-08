@@ -23,8 +23,13 @@ export abstract class IntervalIndexBase<T>
   implements IntervalIndex<T>
 {
   protected entries: IntervalEntry<T>[] = [];
-  /** Live entries keyed by their endpoints, so deletion does not scan every entry. */
-  private _byInterval = new Map<string, IntervalEntry<T>[]>();
+  /**
+   * Live entries keyed by their endpoints. Each endpoint bucket links its entries in insertion order
+   * and, per value, in a second insertion-order list, so `delete` finds and unlinks the earliest
+   * match in O(1) expected time however many duplicates share the endpoints.
+   */
+  private _byInterval = new Map<string, DeletionBucket<T>>();
+  private _links = new Map<IntervalEntry<T>, DeletionLink<T>>();
   protected _nextSeq = 0;
 
   /** Serialized `type` tag used by `serialize` and the static `deserialize` factories. */
@@ -57,22 +62,16 @@ export abstract class IntervalIndexBase<T>
       active: true,
     };
     this.entries.push(entry);
-    const key = intervalKey(copy);
-    const bucket = this._byInterval.get(key);
-    if (bucket === undefined) {
-      this._byInterval.set(key, [entry]);
-    } else {
-      bucket.push(entry);
-    }
+    this.link(intervalKey(copy), entry);
     this._size++;
     this.onInsert(entry);
     this.touch();
   }
 
   /**
-   * O(m): removes the first active entry matching the endpoints and, when supplied, the value,
-   * where `m` is the number of entries with those endpoints. An endpoint lookup replaces the full
-   * scan, so delete no longer costs O(n).
+   * O(1) expected plus the subclass hook: removes the earliest active entry matching the endpoints
+   * and, when supplied, the value (compared with `SameValueZero`, so `NaN` matches `NaN`). Duplicate
+   * intervals are found through per-endpoint and per-value insertion-order lists, never by a scan.
    */
   delete(interval: Interval, value?: T): boolean {
     const target = validateInterval(interval);
@@ -81,29 +80,30 @@ export abstract class IntervalIndexBase<T>
     if (bucket === undefined) {
       return false;
     }
-    for (let index = 0; index < bucket.length; index++) {
-      const entry = bucket[index] as IntervalEntry<T>;
-      if (value !== undefined && entry.value !== value) {
-        continue;
-      }
-      entry.active = false;
-      bucket.splice(index, 1);
-      if (bucket.length === 0) {
-        this._byInterval.delete(key);
-      }
-      this._size--;
-      this.onDelete(entry);
-      this.compactEntries();
-      this.touch();
-      return true;
+    let link: DeletionLink<T> | null;
+    if (value === undefined) {
+      link = bucket.head;
+    } else {
+      link = bucket.byValue.get(value)?.head ?? null;
     }
-    return false;
+    if (link === null) {
+      return false;
+    }
+    const entry = link.entry;
+    this.unlink(key, bucket, link);
+    entry.active = false;
+    this._size--;
+    this.onDelete(entry);
+    this.compactEntries();
+    this.touch();
+    return true;
   }
 
   /** O(1): discards all entries and resets structure-specific state. */
   override clear(): void {
     this.entries = [];
     this._byInterval = new Map();
+    this._links = new Map();
     this._size = 0;
     this._nextSeq = 0;
     this.onClear();
@@ -180,6 +180,10 @@ export abstract class IntervalIndexBase<T>
     if (active !== this._size) {
       return `size is ${this._size} but ${active} entries are active`;
     }
+    const indexed = this.validateDeletionIndex();
+    if (indexed !== true) {
+      return indexed;
+    }
     return this.validateStructure();
   }
 
@@ -212,6 +216,161 @@ export abstract class IntervalIndexBase<T>
     }
     return values;
   }
+
+  /** O(1) expected: appends `entry` to its endpoint list and its per-value list. */
+  private link(key: string, entry: IntervalEntry<T>): void {
+    let bucket = this._byInterval.get(key);
+    if (bucket === undefined) {
+      bucket = { head: null, tail: null, byValue: new Map() };
+      this._byInterval.set(key, bucket);
+    }
+    const link: DeletionLink<T> = {
+      entry,
+      prev: null,
+      next: null,
+      prevSame: null,
+      nextSame: null,
+    };
+    link.prev = bucket.tail;
+    if (bucket.tail === null) {
+      bucket.head = link;
+    } else {
+      bucket.tail.next = link;
+    }
+    bucket.tail = link;
+    let same = bucket.byValue.get(entry.value);
+    if (same === undefined) {
+      same = { head: null, tail: null };
+      bucket.byValue.set(entry.value, same);
+    }
+    link.prevSame = same.tail;
+    if (same.tail === null) {
+      same.head = link;
+    } else {
+      same.tail.nextSame = link;
+    }
+    same.tail = link;
+    this._links.set(entry, link);
+  }
+
+  /** O(1) expected: removes `link` from both of its lists and drops emptied buckets. */
+  private unlink(
+    key: string,
+    bucket: DeletionBucket<T>,
+    link: DeletionLink<T>,
+  ): void {
+    if (link.prev === null) {
+      bucket.head = link.next;
+    } else {
+      link.prev.next = link.next;
+    }
+    if (link.next === null) {
+      bucket.tail = link.prev;
+    } else {
+      link.next.prev = link.prev;
+    }
+    const same = bucket.byValue.get(link.entry.value) as DeletionList<T>;
+    if (link.prevSame === null) {
+      same.head = link.nextSame;
+    } else {
+      link.prevSame.nextSame = link.nextSame;
+    }
+    if (link.nextSame === null) {
+      same.tail = link.prevSame;
+    } else {
+      link.nextSame.prevSame = link.prevSame;
+    }
+    if (same.head === null) {
+      bucket.byValue.delete(link.entry.value);
+    }
+    if (bucket.head === null) {
+      this._byInterval.delete(key);
+    }
+    this._links.delete(link.entry);
+  }
+
+  /** O(n): the deletion index links exactly the active entries, in insertion order. */
+  private validateDeletionIndex(): true | string {
+    if (this._links.size !== this._size) {
+      return `the deletion index holds ${this._links.size} entries but size is ${this._size}`;
+    }
+    let linked = 0;
+    for (const [key, bucket] of this._byInterval) {
+      let previous: DeletionLink<T> | null = null;
+      for (let link = bucket.head; link !== null; link = link.next) {
+        const entry = link.entry;
+        if (
+          !entry.active ||
+          intervalKey(entry.interval) !== key ||
+          this._links.get(entry) !== link ||
+          link.prev !== previous ||
+          (previous !== null && previous.entry.seq >= entry.seq)
+        ) {
+          return "the deletion index holds a stale or misordered entry";
+        }
+        previous = link;
+        linked++;
+      }
+      if (bucket.tail !== previous) {
+        return "the deletion index has a stale list tail";
+      }
+      let sameCount = 0;
+      for (const [value, same] of bucket.byValue) {
+        let prior: DeletionLink<T> | null = null;
+        for (let link = same.head; link !== null; link = link.nextSame) {
+          if (!sameValueZero(link.entry.value, value)) {
+            return "the deletion index files an entry under the wrong value";
+          }
+          if (link.prevSame !== prior || (prior !== null && prior.entry.seq >= link.entry.seq)) {
+            return "the deletion index has a misordered value list";
+          }
+          prior = link;
+          sameCount++;
+        }
+        if (same.tail !== prior || prior === null) {
+          return "the deletion index has a stale value list";
+        }
+      }
+      if (previous === null) {
+        return "the deletion index holds an empty bucket";
+      }
+      let bucketCount = 0;
+      for (let link = bucket.head; link !== null; link = link.next) {
+        bucketCount++;
+      }
+      if (sameCount !== bucketCount) {
+        return "the deletion index value lists do not match the endpoint list";
+      }
+    }
+    return linked === this._size
+      ? true
+      : `the deletion index links ${linked} entries but size is ${this._size}`;
+  }
+}
+
+/** One linked deletion-index record. */
+interface DeletionLink<T> {
+  entry: IntervalEntry<T>;
+  prev: DeletionLink<T> | null;
+  next: DeletionLink<T> | null;
+  prevSame: DeletionLink<T> | null;
+  nextSame: DeletionLink<T> | null;
+}
+
+/** Head and tail of one insertion-order list of links. */
+interface DeletionList<T> {
+  head: DeletionLink<T> | null;
+  tail: DeletionLink<T> | null;
+}
+
+/** All live entries sharing one pair of endpoints. */
+interface DeletionBucket<T> extends DeletionList<T> {
+  byValue: Map<T, DeletionList<T>>;
+}
+
+/** O(1): the `Map` key equality used by the per-value deletion lists. */
+function sameValueZero(a: unknown, b: unknown): boolean {
+  return a === b || (a !== a && b !== b);
 }
 
 /** O(1): exact endpoint key for the deletion index. */

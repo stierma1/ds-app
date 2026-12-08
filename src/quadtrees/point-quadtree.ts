@@ -359,12 +359,23 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
     if (this.root === null) {
       return "point quadtree root is missing";
     }
+    if (!this.isUniverse(this.root.bounds)) {
+      return "point quadtree root cell does not match the universe";
+    }
     const census = { ghosts: 0 };
-    const result = this.validateNode(this.root, null, census);
+    const unclaimed = this.liveEntrySet();
+    const result = this.validateNode(
+      this.root,
+      null,
+      0,
+      (1 << this.dimensions) - 1,
+      unclaimed,
+      census,
+    );
     if (typeof result === "string") {
       return result;
     }
-    if (result !== this._size) {
+    if (result !== this._size || unclaimed.size !== 0) {
       return `point quadtree has ${result} active entries but size is ${this._size}`;
     }
     if (census.ghosts !== this.ghosts.count) {
@@ -499,13 +510,24 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
     }
   }
 
+  /**
+   * O(subtree): checks one node and returns its live entry count. `closedMax` marks the axes on
+   * which this cell's max is the universe's closed max rather than an exclusive split plane, so
+   * every stored point is checked against the exact half-open routing rule.
+   */
   private validateNode(
     node: PointNode<T>,
     expectedParent: PointNode<T> | null,
+    expectedDepth: number,
+    closedMax: number,
+    unclaimed: Set<SpatialEntry<T>>,
     census: { ghosts: number },
   ): string | number {
     if (node.parent !== expectedParent) {
       return "point quadtree node has a broken parent link";
+    }
+    if (node.depth !== expectedDepth) {
+      return "point quadtree node records the wrong depth";
     }
     if (node.depth > this.maxDepth) {
       return "point quadtree node exceeds maxDepth";
@@ -527,6 +549,15 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
     if (!this.entryInsideUniverse(node.entry)) {
       return "point quadtree pivot lies outside the universe";
     }
+    if (!this.routesInto(node.entry.point, node.bounds, closedMax)) {
+      return "point quadtree pivot is stored in a cell it does not route to";
+    }
+    if (!ghost) {
+      const claimed = this.claimEntry(node.entry, unclaimed);
+      if (claimed !== true) {
+        return claimed;
+      }
+    }
     let active = ghost ? 0 : 1;
     for (const entry of node.duplicates) {
       if (!entry.active) {
@@ -534,6 +565,10 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
       }
       if (!pointsEqual(entry.point, node.entry.point)) {
         return "point quadtree duplicate has a different point";
+      }
+      const claimed = this.claimEntry(entry, unclaimed);
+      if (claimed !== true) {
+        return claimed;
       }
       active++;
     }
@@ -546,6 +581,13 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
       }
       if (!this.entryInsideUniverse(entry)) {
         return "point quadtree overflow entry lies outside the universe";
+      }
+      if (!this.routesInto(entry.point, node.bounds, closedMax)) {
+        return "point quadtree overflow entry is stored in a cell it does not route to";
+      }
+      const claimed = this.claimEntry(entry, unclaimed);
+      if (claimed !== true) {
+        return claimed;
       }
       active++;
     }
@@ -580,7 +622,14 @@ export class PointQuadtree<T> extends QuadtreeBase<T> {
       ) {
         return "point quadtree child has the wrong cell bounds";
       }
-      const result = this.validateNode(child, node, census);
+      const result = this.validateNode(
+        child,
+        node,
+        expectedDepth + 1,
+        closedMax & index,
+        unclaimed,
+        census,
+      );
       if (typeof result === "string") {
         return result;
       }

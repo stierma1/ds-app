@@ -109,11 +109,28 @@ function readPlane(value: unknown, dimensions: number, name: string): Plane {
 
 /**
  * O(size of json): parses a serialized BSP tree and validates every polygon, including that each
- * vertex lies on its plane under `planarityEpsilon` (the serialized epsilon when omitted).
+ * vertex lies on its plane under `planarityEpsilon` (the serialized epsilon when omitted) and is
+ * not degenerate. Every malformed payload throws `TypeError`, including a point of the wrong
+ * dimension (which the shared point validator reports as `RangeError` for caller arguments).
  */
 export function readBSPPayload<T>(
   json: unknown,
   planarityEpsilon?: number,
+): BSPPayload<T> {
+  try {
+    return readPayload<T>(json, planarityEpsilon);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      throw new TypeError(error.message);
+    }
+    throw error;
+  }
+}
+
+/** O(size of json): the unwrapped body of `readBSPPayload`. */
+function readPayload<T>(
+  json: unknown,
+  planarityEpsilon: number | undefined,
 ): BSPPayload<T> {
   const record = parseSerialized(json, "BSPTree");
   const dimensions = readInteger(record, "dimensions");

@@ -526,7 +526,8 @@ test("serialization round-trips every approximate index", () => {
             entries: [],
           }),
         ),
-      RangeError,
+      // Malformed payloads report TypeError (common contract, Serialization).
+      TypeError,
     );
   }
 });
@@ -1013,4 +1014,262 @@ test("epsilon kernel with a custom metric keeps every distinct point", () => {
   kernel.build(points);
   assert.equal(kernel.size, points.length);
   assert.equal(kernel.validate(), true);
+});
+
+/* ---- Audit regressions (Part 21) ---- */
+
+interface InspectableNode {
+  entries: Array<{ point: readonly number[] }> | null;
+  left: InspectableNode | null;
+  right: InspectableNode | null;
+}
+
+function inspectBbd(root: InspectableNode | null): {
+  depth: number;
+  largestMixedLeaf: number;
+} {
+  let depth = 0;
+  let largestMixedLeaf = 0;
+  const stack: Array<[InspectableNode, number]> = root === null ? [] : [[root, 0]];
+  while (stack.length > 0) {
+    const [node, level] = stack.pop() as [InspectableNode, number];
+    depth = Math.max(depth, level);
+    if (node.entries !== null) {
+      const first = node.entries[0]?.point.join(",");
+      const coincident = node.entries.every((entry) => entry.point.join(",") === first);
+      if (!coincident) {
+        largestMixedLeaf = Math.max(largestMixedLeaf, node.entries.length);
+      }
+      continue;
+    }
+    if (node.left !== null) {
+      stack.push([node.left, level + 1]);
+    }
+    if (node.right !== null) {
+      stack.push([node.right, level + 1]);
+    }
+  }
+  return { depth, largestMixedLeaf };
+}
+
+/** Exponentially clustered 2-D points: every midpoint split separates only a handful of them. */
+function clusteredPoints(count: number): Array<[Point, number]> {
+  const entries: Array<[Point, number]> = [];
+  for (let index = 0; index < count; index++) {
+    const level = index % 900;
+    const scale = Math.pow(2, -level);
+    entries.push([[scale * (1 + (index / count) * 0.5), scale], index]);
+  }
+  return entries;
+}
+
+function countDistanceCalls<T>(index: ApproximateSpatialIndex<T>): { calls: number } {
+  const counter = { calls: 0 };
+  const target = index as unknown as { distance(a: Point, b: Point): number };
+  const original = target.distance.bind(index);
+  target.distance = (a: Point, b: Point): number => {
+    counter.calls++;
+    return original(a, b);
+  };
+  return counter;
+}
+
+test("BUG: BBD-tree keeps logarithmic depth and bounded leaves on clustered input", () => {
+  for (const Index of [BBDTree, AnnulusIndex]) {
+    const count = 4000;
+    const tree = new Index<number>({ dimensions: 2, epsilon: 0.1 });
+    tree.build(clusteredPoints(count));
+    assert.equal(tree.validate(), true);
+    const shape = inspectBbd(
+      (tree as unknown as { _root: InspectableNode | null })._root,
+    );
+    assert.ok(
+      shape.largestMixedLeaf <= tree.leafSize,
+      `a non-coincident leaf holds ${shape.largestMixedLeaf} entries`,
+    );
+    assert.ok(
+      shape.depth <= 3 * Math.ceil(Math.log(count) / Math.log(1.5)) + 3,
+      `depth ${shape.depth} is not logarithmic`,
+    );
+    const counter = countDistanceCalls(tree);
+    for (let query = 0; query < 50; query++) {
+      tree.nearest([Math.pow(2, -((query * 17) % 900)), 0]);
+    }
+    assert.ok(
+      counter.calls < 50 * 200,
+      `nearest evaluated ${counter.calls} distances for 50 queries over ${count} points`,
+    );
+  }
+});
+
+test("BUG: BBD-tree nearest over coincident points does not scan the whole bucket", () => {
+  const tree = new BBDTree<number>({ dimensions: 2, epsilon: 0 });
+  const entries: Array<[Point, number]> = [];
+  for (let index = 0; index < 20000; index++) {
+    entries.push([[1, 1], index]);
+  }
+  entries.push([[5, 5], 20000]);
+  tree.build(entries);
+  const counter = countDistanceCalls(tree);
+  const result = tree.nearestK([0, 0], 3);
+  assert.deepEqual(
+    result.map((item) => item.value),
+    [0, 1, 2],
+  );
+  assert.ok(counter.calls < 100, `evaluated ${counter.calls} distances`);
+});
+
+function directionalWidth(points: readonly Point[], direction: readonly number[]): number {
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  for (const point of points) {
+    let projection = 0;
+    for (let axis = 0; axis < direction.length; axis++) {
+      projection += (point[axis] as number) * (direction[axis] as number);
+    }
+    min = Math.min(min, projection);
+    max = Math.max(max, projection);
+  }
+  return max - min;
+}
+
+test("BUG: epsilon kernel keeps (1 - epsilon) width in every direction in three and four dimensions", () => {
+  const random = seeded(0x51ab);
+  for (const dimensions of [3, 4]) {
+    for (const epsilon of [0.05, 0.3, 1]) {
+      // A tilted hyperplane slab with a few bumps: the thin width lies along no coordinate axis.
+      const normal = Array.from({ length: dimensions }, () => random() - 0.5);
+      const length = Math.hypot(...normal);
+      for (let axis = 0; axis < dimensions; axis++) {
+        normal[axis] = (normal[axis] as number) / length;
+      }
+      const points: Point[] = [];
+      for (let index = 0; index < 700; index++) {
+        const point = Array.from({ length: dimensions }, () => (random() * 2 - 1) * 1000);
+        let projection = 0;
+        for (let axis = 0; axis < dimensions; axis++) {
+          projection += (point[axis] as number) * (normal[axis] as number);
+        }
+        const bump = random() < 0.02 ? random() * 5 : 0;
+        points.push(
+          point.map((coordinate, axis) => coordinate + (bump - projection) * (normal[axis] as number)),
+        );
+      }
+      const kernel = new EpsilonKernel({ dimensions, epsilon });
+      kernel.build(points);
+      assert.equal(kernel.validate(), true);
+      const core = kernel.toArray();
+      const directions: number[][] = [normal];
+      for (let axis = 0; axis < dimensions; axis++) {
+        directions.push(Array.from({ length: dimensions }, (_, other) => (other === axis ? 1 : 0)));
+      }
+      for (let index = 0; index < 500; index++) {
+        directions.push(Array.from({ length: dimensions }, () => random() - 0.5));
+      }
+      for (const direction of directions) {
+        const exact = directionalWidth(points, direction);
+        const approximate = directionalWidth(core, direction);
+        assert.ok(
+          approximate >= (1 - epsilon) * exact - 1e-9 * 2000,
+          `d=${dimensions} eps=${epsilon}: kernel width ${approximate} < (1 - eps) * ${exact}`,
+        );
+        assert.ok(Math.abs(kernel.width(direction) - approximate / Math.hypot(...direction)) <= 1e-6);
+      }
+    }
+  }
+});
+
+test("BUG: epsilon kernel width accepts tiny and huge direction vectors", () => {
+  const kernel = new EpsilonKernel({ dimensions: 2, epsilon: 0.1 });
+  kernel.build([[0, 0], [10, 0], [0, 10], [5, 5]]);
+  assert.equal(kernel.width([1e-300, 0]), 10);
+  assert.ok(Math.abs(kernel.width([1e300, 1e300]) - 10 / Math.SQRT2) < 1e-9);
+  assert.throws(() => kernel.width([0, 0]), RangeError);
+});
+
+test("BUG: two-dimensional kernel keeps the exact hull at tiny and huge scales", () => {
+  for (const scale of [1e-300, 1e-200, 1, 1e200, 1e300]) {
+    const points: Point[] = [[0, 0], [scale, 0], [0, scale], [0.3 * scale, 0.3 * scale]];
+    const kernel = new EpsilonKernel({ dimensions: 2, epsilon: 0 });
+    kernel.build(points);
+    assert.deepEqual(kernel.toArray(), [[0, 0], [scale, 0], [0, scale]], `scale ${scale}`);
+    assert.equal(kernel.width([0, 1]), scale);
+  }
+});
+
+test("BUG: minimumEnclosingBall stays finite near the double range limit", () => {
+  const big = 1.5e308;
+  const kernel = new EpsilonKernel({ dimensions: 2, epsilon: 0.1 });
+  kernel.build([[-big, 0], [big, 0], [0, big], [0, -big], [1, 1]]);
+  const ball = kernel.minimumEnclosingBall();
+  assert.ok(ball !== undefined);
+  assert.ok(ball.center.every((coordinate) => Number.isFinite(coordinate)));
+  assert.ok(Number.isFinite(ball.radius));
+  assert.ok(ball.radius >= big && ball.radius <= big * 1.2);
+});
+
+test("BUG: deserialize reports malformed payloads with TypeError", () => {
+  const base = { version: 1, dimensions: 2, epsilon: 0.1, entries: [] };
+  for (const variant of variants) {
+    for (const payload of [
+      { ...base, type: variant.type, epsilon: -1 },
+      { ...base, type: variant.type, leafSize: 0 },
+      { ...base, type: variant.type, entries: [[[1], "a"]] },
+    ]) {
+      assert.throws(() => variant.deserialize(payload), TypeError, JSON.stringify(payload));
+    }
+  }
+  for (const payload of [
+    { type: "BBDTree", version: 1, dimensions: 2, epsilon: 0.1, maxDepth: 0, entries: [] },
+    { type: "AnnulusIndex", version: 1, dimensions: 2, epsilon: 0.1, maxDepth: -3, entries: [] },
+  ]) {
+    assert.throws(
+      () => (payload.type === "BBDTree" ? BBDTree : AnnulusIndex).deserialize(payload),
+      TypeError,
+    );
+  }
+  const kernelBase = { type: "EpsilonKernel", version: 1, dimensions: 2, epsilon: 0.1 };
+  assert.throws(() => EpsilonKernel.deserialize({ ...kernelBase, epsilon: -1, points: [] }), TypeError);
+  assert.throws(() => EpsilonKernel.deserialize({ ...kernelBase, points: [[1]] }), TypeError);
+});
+
+test("BUG: EpsilonKernel.deserialize rejects duplicate kernel points", () => {
+  assert.throws(
+    () =>
+      EpsilonKernel.deserialize({
+        type: "EpsilonKernel",
+        version: 1,
+        dimensions: 2,
+        epsilon: 0.1,
+        points: [[1, 1], [1, 1]],
+      }),
+    TypeError,
+  );
+});
+
+test("BUG: insert/delete churn compacts tombstones", () => {
+  for (const variant of variants) {
+    const index = variant.create(2, 0.1);
+    index.insert([-1, -1], "keep");
+    for (let step = 0; step < 5000; step++) {
+      index.insert([step, step], `v${step}`);
+      assert.equal(index.delete([step, step], `v${step}`), true);
+    }
+    const stored = (index as unknown as { entries: unknown[] }).entries.length;
+    assert.ok(stored <= 64, `${variant.name} keeps ${stored} entries for size ${index.size}`);
+    assert.deepEqual(index.toArray(), ["keep"]);
+    assert.equal(index.nearest([0, 0])?.value, "keep");
+    assert.equal(index.validate(), true);
+  }
+});
+
+test("BUG: validate detects a corrupted delete index", () => {
+  for (const variant of variants) {
+    const index = variant.create(2, 0.1);
+    index.insert([1, 1], "a");
+    index.insert([2, 2], "b");
+    assert.equal(index.validate(), true);
+    (index as unknown as { _byPoint: Map<string, unknown> })._byPoint.clear();
+    assert.equal(typeof index.validate(), "string", variant.name);
+  }
 });

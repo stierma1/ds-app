@@ -132,6 +132,31 @@ export function pruneTolerance(a: number, b = 0, c = 0): number {
 }
 
 /**
+ * O(1): triangle-inequality lower bound `distance - radius` on the distance from a query to any
+ * point inside a ball of `radius` whose center lies `distance` away. An overflowed (Infinity)
+ * center distance stands for a finite real distance just beyond the double range, so it yields no
+ * usable bound: the result is -Infinity and the ball is never pruned. NaN never arises.
+ */
+export function lowerBound(distance: number, radius: number): number {
+  if (distance === Number.POSITIVE_INFINITY || radius === Number.POSITIVE_INFINITY) {
+    return Number.NEGATIVE_INFINITY;
+  }
+  return distance - radius;
+}
+
+/**
+ * O(1): lower bound `radius - distance` on the distance from a query to any point strictly outside
+ * a ball of `radius` whose center lies `distance` away (the vantage-point "outside" shell). Like
+ * `lowerBound`, an overflowed operand yields -Infinity, so the shell is never pruned on a NaN.
+ */
+export function shellLowerBound(distance: number, radius: number): number {
+  if (distance === Number.POSITIVE_INFINITY || radius === Number.POSITIVE_INFINITY) {
+    return Number.NEGATIVE_INFINITY;
+  }
+  return radius - distance;
+}
+
+/**
  * O(1): strict closed-radius predicate used for reported results. Tolerance belongs in pruning
  * comparisons only; applying it here would report points genuinely outside the radius.
  */

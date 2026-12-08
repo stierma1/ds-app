@@ -887,3 +887,32 @@ test("RPlusTree space stays linear at constant density", () => {
     assert.ok(copies / count < 4, `${(copies / count).toFixed(2)} copies per entry at n=${count}`);
   }
 });
+
+test("BUG: RPlusTree validate accepts records out of insertion order", () => {
+  const tree = new RPlusTree<number>({ dimensions: 2, maxEntries: 4 });
+  for (let index = 0; index < 20; index++) {
+    tree.insert(box([index, 0], [index + 1, 1]), index);
+  }
+  const records = (tree as unknown as { entries: Array<{ seq: number }> }).entries;
+  [records[3], records[4]] = [records[4] as { seq: number }, records[3] as { seq: number }];
+  assert.notEqual(tree.validate(), true);
+  [records[3], records[4]] = [records[4] as { seq: number }, records[3] as { seq: number }];
+  assert.equal(tree.validate(), true);
+  (records[4] as { seq: number }).seq = (records[3] as { seq: number }).seq;
+  assert.notEqual(tree.validate(), true);
+});
+
+test("BUG: RPlusTree finds no leaf cut between coordinates whose difference overflows", () => {
+  // The cut sat at `low + (high - low) / 2`; for -1e308 and 1e308 the difference overflows to
+  // Infinity, so the only separating plane was skipped and a leaf whose boxes share no common
+  // point stayed oversized. validate() used the same arithmetic and did not notice.
+  for (const [low, high] of [[-1e308, 1e308], [-Number.MAX_VALUE, Number.MAX_VALUE]] as const) {
+    const tree = new RPlusTree<string>({ dimensions: 1, maxEntries: 2 });
+    tree.insert(box([low], [low]), "a");
+    tree.insert(box([low], [low]), "b");
+    tree.insert(box([high], [high]), "c");
+    assert.equal(tree.validate(), true);
+    assert.equal(tree.height, 2, `${low}..${high}`);
+    assert.deepEqual(tree.search(box([0], [high])), ["c"]);
+  }
+});

@@ -1077,3 +1077,138 @@ test("linear quadtree validate does not refresh its cached code order", () => {
   assert.deepEqual(codes, [...codes].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
   assert.equal(internals.codesDirty, false);
 });
+
+/* ---- Phase 6 Part 18 audit (2026-12-08) ---- */
+
+test("BUG: bucket quadtree midpoint overflows in a huge offset universe, degenerating the tree", () => {
+  const low = 1e308;
+  const step = 0.08e308;
+  for (const make of [
+    () => new PRQuadtree<number>({ dimensions: 2, bounds: { min: [low, low], max: [1.7e308, 1.7e308] }, leafCapacity: 1 }),
+    () => new RegionQuadtree<number>({ dimensions: 2, bounds: { min: [low, low], max: [1.7e308, 1.7e308] }, leafCapacity: 1 }),
+    () => new Octree<number>({ dimensions: 3, bounds: { min: [low, low, low], max: [1.7e308, 1.7e308, 1.7e308] }, leafCapacity: 1 }),
+  ]) {
+    const tree = make();
+    const dims = tree.bounds.min.length;
+    for (let i = 0; i < 64; i++) {
+      const point = [low + (i % 8) * step, low + Math.floor(i / 8) * step];
+      if (dims === 3) point.push(low);
+      tree.insert(point, i);
+    }
+    assert.equal(tree.validate(), true);
+    assert.ok(tree.depth <= 4, `${tree.constructor.name}: 64 grid points need depth 3, got ${tree.depth}`);
+    const finite = (node: { bounds: Bounds; children: unknown[] | null }): boolean =>
+      [...node.bounds.min, ...node.bounds.max].every(Number.isFinite) &&
+      (node.children ?? []).every((child) => finite(child as typeof node));
+    assert.ok(finite((tree as unknown as { root: { bounds: Bounds; children: unknown[] | null } }).root), "cell corners stay finite");
+  }
+});
+
+test("BUG: LinearQuadtree nearest scans every bucket when cells arrive far-to-near (O(c*b), not O(c + b))", () => {
+  const bucket = 64;
+  const tree = new LinearQuadtree<number>({ dimensions: 2, bounds: { min: [0, 0], max: [1024, 1024] }, maxDepth: 6 });
+  const cells: number[][] = [];
+  for (let row = 0; row < 16; row++) for (let col = 0; col < 64; col++) cells.push([col, row]);
+  cells.sort((a, b) => (b[0] as number) ** 2 + (b[1] as number) ** 2 - ((a[0] as number) ** 2 + (a[1] as number) ** 2));
+  let id = 0;
+  for (const [col, row] of cells) {
+    for (let j = 0; j < bucket; j++) tree.insert([(col as number) * 16 + 1 + (j % 8), (row as number) * 16 + 1 + Math.floor(j / 8)], id++);
+  }
+  const internals = tree as unknown as { distance(a: Point, b: Point): number };
+  const original = internals.distance;
+  let evaluations = 0;
+  internals.distance = function (this: unknown, a: Point, b: Point): number {
+    evaluations++;
+    return original.call(this, a, b);
+  };
+  const result = tree.nearest([0, 0], 1);
+  assert.equal(result[0]?.distance, Math.SQRT2);
+  assert.ok(evaluations <= 8 * bucket, `nearest evaluated ${evaluations} points for c=${cells.length}, b=${bucket}`);
+});
+
+test("BUG: validate misses an entry moved into the sibling cell across a split plane", () => {
+  const tree = new PRQuadtree<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] }, leafCapacity: 4 });
+  for (const [point, value] of [[[1, 1], "a"], [[8, 2], "b"], [[12, 12], "c"], [[13, 13], "d"], [[14, 14], "e"]] as const) {
+    tree.insert(point, value);
+  }
+  const root = (tree as unknown as { root: { children: Array<{ entries: unknown[] }> } }).root;
+  const moved = root.children[1]?.entries.pop();
+  root.children[0]?.entries.push(moved);
+  assert.notEqual(tree.validate(), true, "[8, 2] routes to the high-x child, not the low one");
+
+  const point = new PointQuadtree<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] }, maxDepth: 1 });
+  point.insert([8, 8], "root");
+  point.insert([2, 2], "low");
+  point.insert([10, 3], "high");
+  point.insert([8, 3], "plane"); // overflow of the high-x child at maxDepth
+  const children = (point as unknown as { root: { children: Array<{ overflow: unknown[] }> } }).root.children;
+  const entry = children[1]?.overflow.pop();
+  children[0]?.overflow.push(entry);
+  assert.notEqual(point.validate(), true, "[8, 3] routes to the high-x child of the root pivot");
+});
+
+test("BUG: validate misses a corrupted node depth", () => {
+  const tree = new PRQuadtree<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] }, leafCapacity: 1 });
+  tree.insert([1, 1], "a");
+  tree.insert([12, 12], "b");
+  (tree as unknown as { root: { children: Array<{ depth: number }> } }).root.children[0]!.depth = 5;
+  assert.notEqual(tree.validate(), true);
+  const point = new PointQuadtree<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] } });
+  point.insert([8, 8], "a");
+  point.insert([1, 1], "b");
+  (point as unknown as { root: { children: Array<{ depth: number } | null> } }).root.children[0]!.depth = 7;
+  assert.notEqual(point.validate(), true);
+});
+
+test("BUG: validate misses a stored entry replaced by a second copy of another entry", () => {
+  const tree = new PRQuadtree<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] } });
+  tree.insert([1, 1], "a");
+  tree.insert([2, 2], "b");
+  const leaf = (tree as unknown as { root: { entries: unknown[] } }).root;
+  leaf.entries[1] = leaf.entries[0];
+  assert.notEqual(tree.validate(), true, "entry 'b' is no longer reachable");
+  const point = new PointQuadtree<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] } });
+  point.insert([1, 1], "a");
+  point.insert([1, 1], "b");
+  const node = (point as unknown as { root: { entry: unknown; duplicates: unknown[] } }).root;
+  node.duplicates[0] = node.entry;
+  assert.notEqual(point.validate(), true);
+});
+
+test("BUG: validate misses a root cell that differs from the universe and an uncollapsed subdivision", () => {
+  const tree = new RegionQuadtree<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] } });
+  tree.insert([1, 1], "a");
+  const internals = tree as unknown as { root: { bounds: Bounds } };
+  internals.root.bounds = { min: [0, 0], max: [100, 100] };
+  assert.notEqual(tree.validate(), true, "root cell must equal the universe");
+
+  const point = new PointQuadtree<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] } });
+  point.insert([1, 1], "a");
+  (point as unknown as { root: { bounds: Bounds } }).root.bounds = { min: [-5, -5], max: [16, 16] };
+  assert.notEqual(point.validate(), true, "point quadtree root cell must equal the universe");
+
+  // One live point below an internal node: deletions must have merged it back into one leaf.
+  const pr = new PRQuadtree<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] }, leafCapacity: 1 });
+  pr.insert([1, 1], "a");
+  pr.insert([12, 12], "b");
+  type Node = { entries: unknown[]; children: Node[] | null };
+  const prRoot = (pr as unknown as { root: Node }).root;
+  const split = prRoot.children as Node[];
+  assert.equal(pr.delete([12, 12]), true);
+  assert.equal(prRoot.children, null, "a single live point collapses to one leaf");
+  prRoot.children = split; // re-attach the stale subdivision with the live entry inside it
+  split[0]!.entries = prRoot.entries;
+  split[3]!.entries = [];
+  prRoot.entries = [];
+  assert.notEqual(pr.validate(), true, "an internal node holding <= leafCapacity points must have been merged");
+});
+
+test("BUG: LinearQuadtree validate misses a cell entry replaced by a second copy of another entry", () => {
+  const tree = new LinearQuadtree<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] } });
+  tree.insert([1, 1], "a");
+  tree.insert([1, 1], "b");
+  const cells = (tree as unknown as { cells: Map<bigint, { entries: unknown[] }> }).cells;
+  const cell = [...cells.values()][0]!;
+  cell.entries[1] = cell.entries[0];
+  assert.notEqual(tree.validate(), true);
+});

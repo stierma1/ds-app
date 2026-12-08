@@ -53,14 +53,20 @@ function resolveCoordinates(
  * interval must have both endpoints among the coordinates; it is stored at the `O(log n)` canonical
  * nodes covering its elementary cells, and a degenerate `lo === hi` point interval is kept in a
  * per-coordinate bucket. Stabbing walks one root-to-leaf path (plus the adjacent path when the query
- * lands exactly on a coordinate, so intervals ending there are reported) and reports `O(log n + k)`
- * results.
+ * lands exactly on a coordinate, so intervals ending there are reported) and reports `O(log m + k)`
+ * results. Deletion swap-removes the entry from each canonical node through its recorded slots.
  */
 export class IntervalSegmentTree<T> extends IntervalIndexBase<T> {
   private readonly _coordinates: number[];
   private readonly _coordinateIndex: Map<number, number>;
   private _tree: IntervalEntry<T>[][] = [];
   private _points: IntervalEntry<T>[][] = [];
+  /**
+   * Position of every live entry in each list that holds it, keyed by list (`node` for canonical
+   * nodes, `-1 - index` for point buckets). Deletion swaps the last list element into the freed
+   * slot, so removing an interval costs O(1) per canonical node instead of a list scan.
+   */
+  private _slots = new Map<IntervalEntry<T>, Map<number, number>>();
 
   /** O(n log n): sorts and deduplicates `coordinates` and builds empty canonical nodes. */
   constructor(options: IntervalSegmentTreeOptions | Iterable<number>) {
@@ -73,7 +79,11 @@ export class IntervalSegmentTree<T> extends IntervalIndexBase<T> {
     this.resetStructure();
   }
 
-  /** O(n log n): rebuilds from serialized entries and their recorded coordinates. */
+  /**
+   * O(m log m + n log m): rebuilds from serialized entries and their recorded coordinates (or the
+   * coordinates in `options`). A payload whose entries do not lie on the coordinates, or that has no
+   * coordinates, is malformed and throws TypeError.
+   */
   static deserialize<T>(
     json: unknown,
     options?: IntervalSegmentTreeOptions | Iterable<number>,
@@ -83,29 +93,18 @@ export class IntervalSegmentTree<T> extends IntervalIndexBase<T> {
     const coordinates = rawCoordinates.map((value, index) =>
       readNumberValue(value, `coordinates[${index}]`),
     );
-    if (options === undefined) {
-      return IntervalSegmentTree.fromPayload<T>(json, coordinates);
-    }
-    const tree = new IntervalSegmentTree<T>(options);
-    for (const entry of readIntervalEntries<T>(
-      json,
-      "IntervalSegmentTree",
-    )) {
-      tree.insert(entry.interval, entry.value);
-    }
-    return tree;
-  }
-
-  private static fromPayload<T>(
-    json: unknown,
-    coordinates: number[],
-  ): IntervalSegmentTree<T> {
-    const tree = new IntervalSegmentTree<T>(coordinates);
-    for (const entry of readIntervalEntries<T>(
-      json,
-      "IntervalSegmentTree",
-    )) {
-      tree.insert(entry.interval, entry.value);
+    const entries = readIntervalEntries<T>(record, "IntervalSegmentTree");
+    let tree: IntervalSegmentTree<T>;
+    try {
+      tree = new IntervalSegmentTree<T>(options ?? coordinates);
+      for (const entry of entries) {
+        tree.insert(entry.interval, entry.value);
+      }
+    } catch (error) {
+      if (error instanceof RangeError) {
+        throw new TypeError(`malformed IntervalSegmentTree payload: ${error.message}`);
+      }
+      throw error;
     }
     return tree;
   }
@@ -134,8 +133,9 @@ export class IntervalSegmentTree<T> extends IntervalIndexBase<T> {
   protected override onInsert(entry: IntervalEntry<T>): void {
     const loIndex = this._coordinateIndex.get(entry.interval.lo) as number;
     const hiIndex = this._coordinateIndex.get(entry.interval.hi) as number;
+    this._slots.set(entry, new Map());
     if (loIndex === hiIndex) {
-      (this._points[loIndex] as IntervalEntry<T>[]).push(entry);
+      this.place(-1 - loIndex, entry);
       return;
     }
     if (this._tree.length > 0) {
@@ -143,29 +143,45 @@ export class IntervalSegmentTree<T> extends IntervalIndexBase<T> {
     }
   }
 
+  /** O(log m) expected: removes the entry from its canonical nodes (or point bucket) by slot. */
   protected override onDelete(entry: IntervalEntry<T>): void {
-    // Remove the entry from its canonical nodes immediately so stabbing does not slow down as
-    // deleted intervals accumulate.
-    const loIndex = this._coordinateIndex.get(entry.interval.lo);
-    const hiIndex = this._coordinateIndex.get(entry.interval.hi);
-    if (loIndex === undefined || hiIndex === undefined) {
+    const slots = this._slots.get(entry);
+    if (slots === undefined) {
       return;
     }
-    if (loIndex === hiIndex) {
-      const bucket = this._points[loIndex] as IntervalEntry<T>[];
-      const index = bucket.indexOf(entry);
-      if (index >= 0) {
-        bucket.splice(index, 1);
-      }
-      return;
+    for (const list of [...slots.keys()]) {
+      this.displace(list, entry);
     }
-    if (this._tree.length > 0) {
-      this.removeCanonical(1, 0, this.cellCount() - 1, loIndex, hiIndex - 1, entry);
-    }
+    this._slots.delete(entry);
   }
 
   protected override onClear(): void {
     this.resetStructure();
+  }
+
+  /** O(1): the canonical node list (`list > 0`) or point bucket (`list < 0`). */
+  private listAt(list: number): IntervalEntry<T>[] {
+    return (list > 0 ? this._tree[list] : this._points[-1 - list]) as IntervalEntry<T>[];
+  }
+
+  /** O(1) expected: appends `entry` to a list and records its slot. */
+  private place(list: number, entry: IntervalEntry<T>): void {
+    const target = this.listAt(list);
+    (this._slots.get(entry) as Map<number, number>).set(list, target.length);
+    target.push(entry);
+  }
+
+  /** O(1) expected: swap-removes `entry` from a list, updating the moved entry's slot. */
+  private displace(list: number, entry: IntervalEntry<T>): void {
+    const target = this.listAt(list);
+    const slots = this._slots.get(entry) as Map<number, number>;
+    const position = slots.get(list) as number;
+    const last = target.pop() as IntervalEntry<T>;
+    if (last !== entry) {
+      target[position] = last;
+      (this._slots.get(last) as Map<number, number>).set(list, position);
+    }
+    slots.delete(list);
   }
 
   override stab(point: number): T[] {
@@ -272,27 +288,52 @@ export class IntervalSegmentTree<T> extends IntervalIndexBase<T> {
       keys.add(key);
       return true;
     };
+    const slotted = (list: number, position: number, entry: IntervalEntry<T>): boolean =>
+      this._slots.get(entry)?.get(list) === position;
+    let stored = 0;
     for (let node = 1; node < this._tree.length; node++) {
-      for (const entry of this._tree[node] as IntervalEntry<T>[]) {
+      const bucket = this._tree[node] as IntervalEntry<T>[];
+      for (let position = 0; position < bucket.length; position++) {
+        const entry = bucket[position] as IntervalEntry<T>;
         if (!entry.active) {
-          continue;
+          return "a canonical node holds a deleted interval";
+        }
+        if (!slotted(node, position, entry)) {
+          return "a canonical node slot is stale";
         }
         const result = record(entry.seq, `n:${node}`);
         if (result !== true) {
           return result;
         }
+        stored++;
       }
     }
     for (let index = 0; index < this._points.length; index++) {
-      for (const entry of this._points[index] as IntervalEntry<T>[]) {
+      const bucket = this._points[index] as IntervalEntry<T>[];
+      for (let position = 0; position < bucket.length; position++) {
+        const entry = bucket[position] as IntervalEntry<T>;
         if (!entry.active) {
-          continue;
+          return "a point bucket holds a deleted interval";
+        }
+        if (!slotted(-1 - index, position, entry)) {
+          return "a point bucket slot is stale";
         }
         const result = record(entry.seq, `p:${index}`);
         if (result !== true) {
           return result;
         }
+        stored++;
       }
+    }
+    let slotCount = 0;
+    for (const [entry, slots] of this._slots) {
+      if (!entry.active) {
+        return "the slot index holds a deleted interval";
+      }
+      slotCount += slots.size;
+    }
+    if (this._slots.size !== this._size || slotCount !== stored) {
+      return "the slot index does not match the stored intervals";
     }
 
     if (actual.size !== expected.size) {
@@ -317,6 +358,7 @@ export class IntervalSegmentTree<T> extends IntervalIndexBase<T> {
   }
 
   private resetStructure(): void {
+    this._slots = new Map();
     const cells = this.cellCount();
     this._tree = cells > 0 ? Array.from({ length: 4 * cells + 4 }, () => [] as IntervalEntry<T>[]) : [];
     this._points = Array.from(
@@ -339,38 +381,6 @@ export class IntervalSegmentTree<T> extends IntervalIndexBase<T> {
     return lo;
   }
 
-  private removeCanonical(
-    node: number,
-    left: number,
-    right: number,
-    queryLeft: number,
-    queryRight: number,
-    entry: IntervalEntry<T>,
-  ): void {
-    if (queryLeft <= left && right <= queryRight) {
-      const bucket = this._tree[node] as IntervalEntry<T>[];
-      const index = bucket.indexOf(entry);
-      if (index >= 0) {
-        bucket.splice(index, 1);
-      }
-      return;
-    }
-    const mid = (left + right) >> 1;
-    if (queryLeft <= mid) {
-      this.removeCanonical(node * 2, left, mid, queryLeft, queryRight, entry);
-    }
-    if (queryRight > mid) {
-      this.removeCanonical(
-        node * 2 + 1,
-        mid + 1,
-        right,
-        queryLeft,
-        queryRight,
-        entry,
-      );
-    }
-  }
-
   private addCanonical(
     node: number,
     left: number,
@@ -380,7 +390,7 @@ export class IntervalSegmentTree<T> extends IntervalIndexBase<T> {
     entry: IntervalEntry<T>,
   ): void {
     if (queryLeft <= left && right <= queryRight) {
-      (this._tree[node] as IntervalEntry<T>[]).push(entry);
+      this.place(node, entry);
       return;
     }
     const mid = (left + right) >> 1;

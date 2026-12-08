@@ -33,6 +33,81 @@ function pointKey(point: Point): string {
   return point.join(",");
 }
 
+/** An insertion-ordered queue whose inactive entries are skipped lazily from the front. */
+interface EntryQueue<T> {
+  items: SpatialEntry<T>[];
+  head: number;
+}
+
+/** O(1) amortized: advances past inactive entries; each entry is skipped at most once. */
+function firstActive<T>(queue: EntryQueue<T>): SpatialEntry<T> | undefined {
+  const items = queue.items;
+  while (queue.head < items.length && !(items[queue.head] as SpatialEntry<T>).active) {
+    queue.head++;
+  }
+  if (queue.head >= 32 && queue.head * 2 >= items.length) {
+    // Drop the dead prefix once it is at least half the queue: O(1) amortized per skipped entry.
+    queue.items = items.slice(queue.head);
+    queue.head = 0;
+  }
+  return queue.items[queue.head];
+}
+
+/**
+ * Every entry stored at one exact coordinate, in insertion order, plus a per-value queue, so both
+ * `delete(point)` and `delete(point, value)` find their entry in O(1) amortized time however many
+ * duplicates share the coordinate. Values are matched by strict equality (`===`).
+ */
+class PointBucket<T> {
+  readonly all: EntryQueue<T> = { items: [], head: 0 };
+  readonly byValue = new Map<T, EntryQueue<T>>();
+  live = 0;
+
+  /** O(1) amortized. */
+  add(entry: SpatialEntry<T>): void {
+    this.all.items.push(entry);
+    const queue = this.byValue.get(entry.value);
+    if (queue === undefined) {
+      this.byValue.set(entry.value, { items: [entry], head: 0 });
+    } else {
+      queue.items.push(entry);
+    }
+    this.live++;
+  }
+
+  /** O(1) amortized: the oldest live entry, restricted to `value` when it is supplied. */
+  find(value: T | undefined): SpatialEntry<T> | undefined {
+    if (value === undefined) {
+      return firstActive(this.all);
+    }
+    // `delete` matches with ===, under which NaN equals nothing; a Map key would match it.
+    if (value !== value) {
+      return undefined;
+    }
+    const queue = this.byValue.get(value);
+    return queue === undefined ? undefined : firstActive(queue);
+  }
+
+  /**
+   * O(1) amortized: records that `entry` (already marked inactive) left the bucket. Dead entries
+   * can only sit in the middle of `all` (a by-value delete skips older live duplicates), so `all`
+   * is compacted once dead entries outnumber live ones; each value queue only ever loses a prefix.
+   */
+  remove(entry: SpatialEntry<T>): void {
+    this.live--;
+    const queue = this.byValue.get(entry.value);
+    if (queue !== undefined && firstActive(queue) === undefined) {
+      this.byValue.delete(entry.value);
+    }
+    firstActive(this.all);
+    const dead = this.all.items.length - this.all.head - this.live;
+    if (dead >= 32 && dead >= this.live) {
+      this.all.items = this.all.items.filter((item) => item.active);
+      this.all.head = 0;
+    }
+  }
+}
+
 /**
  * Shared container plumbing for the point indexes: dimension and metric resolution, defensive
  * point copies, insertion-order iteration, deterministic result ordering, serialization, argument
@@ -51,7 +126,7 @@ export abstract class PointIndexBase<T>
   protected readonly euclidean: boolean;
   protected entries: SpatialEntry<T>[] = [];
   /** Live entries keyed by exact coordinates, so deletion does not scan every entry. */
-  private _byPoint = new Map<string, SpatialEntry<T>[]>();
+  private _byPoint = new Map<string, PointBucket<T>>();
   protected _nextSeq = 0;
 
   protected constructor(options: PointIndexOptions | undefined) {
@@ -110,22 +185,16 @@ export abstract class PointIndexBase<T>
       active: true,
     };
     this.entries.push(entry);
-    const key = pointKey(copy);
-    const bucket = this._byPoint.get(key);
-    if (bucket === undefined) {
-      this._byPoint.set(key, [entry]);
-    } else {
-      bucket.push(entry);
-    }
+    this.indexPoint(entry);
     this._size++;
     this.onInsert(entry);
     this.touch();
   }
 
   /**
-   * O(d + m): removes the first active entry at `point` and, when supplied, with `value`, where `m`
-   * is the number of entries at those coordinates. A coordinate lookup replaces the former full
-   * scan, so delete no longer costs O(n).
+   * O(d) amortized, plus the structure's own deletion hook: removes the oldest active entry at
+   * `point` and, when supplied, with a strictly equal `value`. An exact-coordinate map with
+   * per-value queues locates the entry without scanning the index or the coordinate's duplicates.
    */
   delete(point: Point, value?: T): boolean {
     const target = validatePoint(point, this.dimensions);
@@ -134,23 +203,20 @@ export abstract class PointIndexBase<T>
     if (bucket === undefined) {
       return false;
     }
-    for (let index = 0; index < bucket.length; index++) {
-      const entry = bucket[index] as SpatialEntry<T>;
-      if (value !== undefined && entry.value !== value) {
-        continue;
-      }
-      entry.active = false;
-      bucket.splice(index, 1);
-      if (bucket.length === 0) {
-        this._byPoint.delete(key);
-      }
-      this._size--;
-      this.onDelete(entry);
-      this.compactEntries();
-      this.touch();
-      return true;
+    const entry = bucket.find(value);
+    if (entry === undefined) {
+      return false;
     }
-    return false;
+    entry.active = false;
+    bucket.remove(entry);
+    if (bucket.live === 0) {
+      this._byPoint.delete(key);
+    }
+    this._size--;
+    this.onDelete(entry);
+    this.compactEntries();
+    this.touch();
+    return true;
   }
 
   /** O(1): discards all entries and resets structure-specific state. */
@@ -288,6 +354,17 @@ export abstract class PointIndexBase<T>
     this.entries = this.entries.filter((entry) => entry.active);
   }
 
+  /** O(d) amortized: files a live entry under its exact coordinates. */
+  private indexPoint(entry: SpatialEntry<T>): void {
+    const key = pointKey(entry.point);
+    let bucket = this._byPoint.get(key);
+    if (bucket === undefined) {
+      bucket = new PointBucket<T>();
+      this._byPoint.set(key, bucket);
+    }
+    bucket.add(entry);
+  }
+
   /** O(n·d): replaces the contents from `[point, value]` pairs without touching the structure. */
   protected load(points: Iterable<readonly [Point, T]>): void {
     const entries: SpatialEntry<T>[] = [];
@@ -308,13 +385,7 @@ export abstract class PointIndexBase<T>
     this.entries = entries;
     this._byPoint = new Map();
     for (const entry of entries) {
-      const key = pointKey(entry.point);
-      const bucket = this._byPoint.get(key);
-      if (bucket === undefined) {
-        this._byPoint.set(key, [entry]);
-      } else {
-        bucket.push(entry);
-      }
+      this.indexPoint(entry);
     }
     this._size = entries.length;
     this._nextSeq = seq;

@@ -832,7 +832,7 @@ test("BUG: clip() and union() recurse once per tree level and overflow the stack
   // In-process overflow depth depends on JIT frame sizes (~3,000-4,000 levels by default), so
   // run a 1,500-deep chain in a child with a 100 KB stack: traverse (explicit stack) is the control.
   const script = `
-import { BSPTree } from ${JSON.stringify(new URL("../../src/index.ts", import.meta.url).pathname)};
+import { BSPTree } from ${JSON.stringify(new URL("../../src/bsp/index.ts", import.meta.url).pathname)};
 const tri = (x) => ({ vertices: [[x, 0, 0], [x, 1, 0], [x, 0, 1]], plane: { normal: [1, 0, 0], offset: -x } });
 const n = 1500;
 const tree = new BSPTree({ splitter: "first" });
@@ -892,4 +892,313 @@ test("BUG: clip() and CSG consume the input tree's random source, changing its l
   untouched.build(entries);
   assert.equal(used.splitCount, untouched.splitCount, "rebuild after clip/union differs from an identical untouched tree");
   assert.deepEqual(used.traverse([3, 4, 5]), untouched.traverse([3, 4, 5]));
+});
+
+/** Signed volume enclosed by a tree's stored fragments, measured relative to `origin`. */
+function signedVolumeAbout(tree: BSPTree<string>, origin: number[]): number {
+  let sum = 0;
+  for (const [polygon] of treePairs(tree)) {
+    const v = polygon.vertices.map((vertex) => vertex.map((c, k) => c - (origin[k] as number)));
+    for (let index = 1; index < v.length - 1; index++) {
+      sum += dot(v[0] as Point, cross([0, 0, 0], v[index] as Point, v[index + 1] as Point)) / 6;
+    }
+  }
+  return sum;
+}
+
+test("BUG: a wall through the origin whose offset is a rounding residue is rejected as non-planar", () => {
+  // planeTolerance scaled by max(|offset|, |vertex|) only, so the origin vertex got a zero
+  // tolerance and its distance (the -1.4e-17 offset residue) failed the planarity test.
+  const angle = 0.0274;
+  const normal = [Math.cos(angle), Math.sin(angle), 0];
+  const along = [-Math.sin(angle) * 3, Math.cos(angle) * 3, 0];
+  const vertices = [[along[0] as number, along[1] as number, 0], [along[0] as number, along[1] as number, 2], [0, 0, 2], [0, 0, 0]];
+  const offset = -((normal[0] as number) * (vertices[0]![0] as number) + (normal[1] as number) * (vertices[0]![1] as number));
+  assert.notEqual(offset, 0);
+  const tree = new BSPTree<string>();
+  tree.insert({ vertices, plane: { normal, offset } }, "wall");
+  assert.equal(tree.validate(), true);
+  const shifted = new BSPTree<string>();
+  shifted.build([[{ vertices, plane: { normal, offset } }, "wall"], [makePolygon([[1, -1, 1], [1, 1, 1], [-1, 1, 1]], [0, 0, 1]), "floor"]]);
+  assert.equal(shifted.validate(), true);
+});
+
+test("BUG: epsilon scales with coordinate magnitude, so unit cubes translated by 1e9 merge into one plane", () => {
+  // A 1e-9 relative tolerance at |x| = 1e9 is 1 unit: every face of a unit cube was "coplanar".
+  const shift = 1e9;
+  const translate = (entries: Array<[Polygon, string]>): Array<[Polygon, string]> =>
+    entries.map(([polygon, value]) => [{
+      vertices: polygon.vertices.map((vertex) => vertex.map((c) => c + shift)),
+      plane: { normal: polygon.plane.normal, offset: polygon.plane.offset - dot(polygon.plane.normal, [shift, shift, shift]) },
+    }, value]);
+  const build = (entries: Array<[Polygon, string]>): BSPTree<string> => {
+    const tree = new BSPTree<string>();
+    tree.build(translate(entries));
+    return tree;
+  };
+  const a = build(makeCube(0, 0, 0, 1, 1, 1));
+  const b = build(makeCube(2, 0, 0, 3, 1, 1));
+  const c = build(makeCube(0.5, 0, 0, 1.5, 1, 1));
+  assert.equal(a.classify([shift + 0.5, shift + 0.5, shift + 0.5]), -1);
+  assert.equal(a.classify([shift + 1.5, shift + 0.5, shift + 0.5]), 1);
+  const origin = [shift, shift, shift];
+  assert.ok(Math.abs(signedVolumeAbout(a.union(b), origin) - 2) < 1e-6);
+  assert.ok(Math.abs(signedVolumeAbout(a.intersect(c), origin) - 0.5) < 1e-6);
+  assert.ok(Math.abs(signedVolumeAbout(a.difference(c), origin) - 0.5) < 1e-6);
+});
+
+test("BUG: a collinear (zero-area) polygon is accepted and vanishes when split, leaving an entry without fragments", () => {
+  const wall = makePolygon([[0, 0, 0], [0, 1, 0], [0, 1, 1]], [1, 0, 0]);
+  const segment: Polygon = { vertices: [[-1, 0.5, 0], [0, 0.5, 0], [1, 0.5, 0]], plane: { normal: [0, 0, 1], offset: 0 } };
+  const point: Polygon = { vertices: [[2, 2, 0], [2, 2, 0], [2, 2, 0]], plane: { normal: [0, 0, 1], offset: 0 } };
+  for (const degenerate of [segment, point]) {
+    const built = new BSPTree<string>();
+    assert.throws(() => built.build([[wall, "w"], [degenerate, "d"]]), TypeError);
+    assert.equal(built.size, 0);
+    const inserted = new BSPTree<string>();
+    inserted.insert(wall, "w");
+    assert.throws(() => inserted.insert(degenerate, "d"), TypeError);
+    assert.equal(inserted.size, 1);
+    assert.equal(inserted.validate(), true);
+  }
+});
+
+test("BUG: build() with a misbehaving random source leaves a half-built tree", () => {
+  const tree = new BSPTree<string>();
+  tree.build(makeCube(0, 0, 0, 1, 1, 1));
+  const before = tree.serialize();
+  let calls = 0;
+  const bad = { next: (): number => (++calls > 2 ? 5 : 0.3) };
+  assert.throws(
+    () => tree.build(makeCube(0, 0, 0, 2, 2, 2), { splitter: "random", rng: bad as unknown as number }),
+    TypeError,
+  );
+  assert.equal(tree.validate(), true);
+  assert.equal(tree.serialize(), before);
+  assert.equal(tree.splitter, "first");
+});
+
+test("BUG: validate() misses a corrupted value index, reordered entries, and a fragment detached from the tree", () => {
+  const index = new BSPTree<string>();
+  index.build(makeCube(0, 0, 0, 1, 1, 1));
+  (index as unknown as { _byValue: Map<string, unknown> })._byValue.delete("x0");
+  assert.equal(typeof index.validate(), "string", "a value missing from the index (delete then fails) was accepted");
+
+  const order = new BSPTree<string>();
+  order.build(makeCube(0, 0, 0, 1, 1, 1));
+  (order as unknown as { _entries: unknown[] })._entries.reverse();
+  assert.equal(typeof order.validate(), "string", "entries out of insertion order were accepted");
+
+  const detached = new BSPTree<string>();
+  detached.build(makeCube(0, 0, 0, 1, 1, 1));
+  type Stored = { node: { entries: unknown[] } | null };
+  const internals = detached as unknown as { _entries: Array<{ fragments: Stored[] }>; _splitCount: number };
+  const first = internals._entries[0]!.fragments[0]!;
+  first.node!.entries.splice(first.node!.entries.indexOf(first), 1);
+  const second = internals._entries[1]!.fragments;
+  second.push({ ...second[0]! });
+  assert.equal(typeof detached.validate(), "string");
+  // Same corruption with the split counter adjusted so only the ownership check can see it.
+  const hidden = new BSPTree<string>();
+  hidden.build(makeCube(0, 0, 0, 1, 1, 1));
+  const hiddenInternals = hidden as unknown as { _entries: Array<{ fragments: Stored[] }> };
+  const extra = hiddenInternals._entries[2]!.fragments;
+  extra.push({ ...extra[0]!, node: null });
+  assert.equal(typeof hidden.validate(), "string", "a fragment that is not stored in the tree was accepted");
+});
+
+test("BUG: delete() is linear in coplanar fragments per node and in duplicate values", () => {
+  // node.entries.indexOf/splice and bucket.splice(0, 1) make each delete O(m) on a floor of m
+  // coplanar tiles or on m entries sharing one value: deleting them all is Θ(m²).
+  const work = (size: number): number => {
+    const tile = (i: number): Polygon => ({ vertices: [[i, 0, 0], [i + 1, 0, 0], [i + 1, 1, 0]], plane: { normal: [0, 0, 1], offset: 0 } });
+    const slab = (i: number): Polygon => ({ vertices: [[0, 0, i], [1, 0, i], [1, 1, i]], plane: { normal: [0, 0, 1], offset: -i } });
+    const floor = new BSPTree<number>();
+    floor.build(Array.from({ length: size }, (_, i) => [tile(i), i] as [Polygon, number]));
+    const same = new BSPTree<string>({ splitter: "random", rng: 3 });
+    same.build(Array.from({ length: size }, (_, i) => [slab(i), "x"] as [Polygon, string]));
+    const proto = Array.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const names = ["indexOf", "splice", "lastIndexOf", "includes", "findIndex", "filter", "slice", "shift", "unshift"];
+    const originals = names.map((name) => proto[name]!);
+    let total = 0;
+    names.forEach((name, i) => {
+      proto[name] = function (this: unknown[], ...args: unknown[]) {
+        total += this.length;
+        return originals[i]!.apply(this, args);
+      };
+    });
+    try {
+      for (let i = size - 1; i >= 0; i--) {
+        floor.delete(i);
+      }
+      for (let i = 0; i < size; i++) {
+        same.delete("x");
+      }
+    } finally {
+      names.forEach((name, i) => {
+        proto[name] = originals[i]!;
+      });
+    }
+    assert.equal(floor.size + same.size, 0);
+    return total;
+  };
+  const small = work(500);
+  const large = work(2000);
+  assert.ok(large <= 8 * Math.max(small, 2000), `array work for 500 / 2000 deletes: ${small} / ${large} (quadratic grows ×16)`);
+});
+
+test("BUG: deserialize() throws RangeError, not TypeError, for a payload vertex or normal of the wrong dimension", () => {
+  const tree = new BSPTree<string>();
+  tree.build(makeCube(0, 0, 0, 1, 1, 1));
+  const payload = JSON.parse(tree.serialize()) as { dimensions: number; entries: Array<[{ vertices: number[][]; plane: { normal: number[] } }, string]> };
+  const vertex = structuredClone(payload);
+  vertex.entries[0]![0].vertices[0] = [0, 0];
+  assert.throws(() => BSPTree.deserialize(vertex), TypeError);
+  const normal = structuredClone(payload);
+  normal.entries[0]![0].plane.normal = [1, 0];
+  assert.throws(() => BSPTree.deserialize(normal), TypeError);
+  const dimensions = structuredClone(payload);
+  dimensions.dimensions = 4;
+  assert.throws(() => BSPTree.deserialize(dimensions), TypeError);
+});
+
+/** Deterministic xorshift32 in [0, 1). */
+function xorshift(seed: number): () => number {
+  let state = seed >>> 0 || 1;
+  return () => {
+    state ^= state << 13;
+    state >>>= 0;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    state >>>= 0;
+    return state / 4294967296;
+  };
+}
+
+test("BSPTree CSG chains on integer boxes match exact volume, closure, and point membership", () => {
+  // Integer boxes produce coplanar, touching, and nested faces. The exact volume is the number of
+  // unit cells inside; closure is a zero area-weighted normal sum; classify is checked against
+  // the composed membership predicate at random interior points.
+  const random = xorshift(19);
+  const int = (n: number): number => Math.floor(random() * n);
+  const splitters: SplitterStrategy[] = ["first", "random", "best", "longest"];
+  for (let trial = 0; trial < 40; trial++) {
+    const splitter = splitters[trial % 4] as SplitterStrategy;
+    const lo = [int(4), int(4), int(4)];
+    const hi = lo.map((v) => v + 1 + int(3));
+    let tree = new BSPTree<string>({ splitter, rng: trial });
+    tree.build(makeCube(lo[0]!, lo[1]!, lo[2]!, hi[0]!, hi[1]!, hi[2]!));
+    let inside = (p: number[]): boolean => p.every((v, k) => v > lo[k]! && v < hi[k]!);
+    for (let step = 0; step < 3; step++) {
+      const a = [int(5), int(5), int(5)];
+      const b = a.map((v) => v + 1 + int(3));
+      const other = new BSPTree<string>({ splitter, rng: trial + 100 });
+      other.build(makeCube(a[0]!, a[1]!, a[2]!, b[0]!, b[1]!, b[2]!));
+      const inOther = (p: number[]): boolean => p.every((v, k) => v > a[k]! && v < b[k]!);
+      const previous = inside;
+      const op = (["union", "intersect", "difference"] as const)[int(3)]!;
+      tree = tree[op](other);
+      inside = op === "union"
+        ? (p) => previous(p) || inOther(p)
+        : op === "intersect"
+          ? (p) => previous(p) && inOther(p)
+          : (p) => previous(p) && !inOther(p);
+      let cells = 0;
+      for (let x = 0; x < 9; x++) for (let y = 0; y < 9; y++) for (let z = 0; z < 9; z++) {
+        if (inside([x + 0.5, y + 0.5, z + 0.5])) cells++;
+      }
+      const label = `trial ${trial} step ${step} ${splitter} ${op}`;
+      assert.equal(tree.validate(), true, label);
+      assert.ok(Math.abs(signedVolumeAbout(tree, [0, 0, 0]) - cells) < 1e-9, label);
+      const closure = [0, 0, 0];
+      for (const [polygon] of treePairs(tree)) {
+        const v = polygon.vertices;
+        for (let i = 1; i < v.length - 1; i++) {
+          const c = cross(v[0] as Point, v[i] as Point, v[i + 1] as Point);
+          for (let k = 0; k < 3; k++) closure[k]! += (c[k] as number) / 2;
+        }
+      }
+      assert.ok(closure.every((value) => Math.abs(value) < 1e-9), `${label}: open surface ${closure.join(", ")}`);
+      if (tree.size > 0) {
+        for (let sample = 0; sample < 60; sample++) {
+          const p = [random() * 9 - 0.5, random() * 9 - 0.5, random() * 9 - 0.5];
+          assert.equal(tree.classify(p), inside(p) ? -1 : 1, `${label} at ${p.join(", ")}`);
+        }
+      }
+    }
+  }
+});
+
+test("BSPTree back-to-front traversal is a valid painter's order along random rays", () => {
+  // For random triangles and viewers, every ray from the viewer must meet fragments in reverse
+  // emission order: a nearer fragment is painted later.
+  const random = xorshift(7);
+  const sub = (a: Point, b: Point): number[] => [a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!];
+  const vcross = (u: Point, v: Point): number[] => cross([0, 0, 0], u, v);
+  const hit = (origin: Point, direction: Point, vertices: Point[]): number => {
+    let best = Number.POSITIVE_INFINITY;
+    for (let i = 1; i < vertices.length - 1; i++) {
+      const e1 = sub(vertices[i]!, vertices[0]!);
+      const e2 = sub(vertices[i + 1]!, vertices[0]!);
+      const p = vcross(direction, e2);
+      const det = dot(e1, p);
+      if (Math.abs(det) < 1e-12) continue;
+      const t0 = sub(origin, vertices[0]!);
+      const u = dot(t0, p) / det;
+      if (u < 1e-6 || u > 1 - 1e-6) continue;
+      const q = vcross(t0, e1);
+      const v = dot(direction, q) / det;
+      if (v < 1e-6 || u + v > 1 - 1e-6) continue;
+      const t = dot(e2, q) / det;
+      if (t > 1e-9) best = Math.min(best, t);
+    }
+    return best;
+  };
+  for (const splitter of ["first", "random", "best", "longest"] as SplitterStrategy[]) {
+    for (let trial = 0; trial < 3; trial++) {
+      const entries: Array<[Polygon, number]> = [];
+      for (let i = 0; i < 25; i++) {
+        const c = [random() * 10, random() * 10, random() * 10];
+        entries.push([exactTriangle(
+          c.map((v) => v + (random() - 0.5) * 6),
+          c.map((v) => v + (random() - 0.5) * 6),
+          c.map((v) => v + (random() - 0.5) * 6),
+        ), i]);
+      }
+      const tree = new BSPTree<number>({ splitter, rng: trial + 1 });
+      tree.build(entries);
+      // Relabel stored fragments with unique ids (test-only) so the order is per fragment.
+      const fragments: Point[][] = [];
+      type Node = { entries: Array<{ value: number; polygon: Polygon }>; front: Node | null; back: Node | null };
+      const stack: Array<Node | null> = [(tree as unknown as { _root: Node })._root];
+      while (stack.length > 0) {
+        const node = stack.pop();
+        if (node === null || node === undefined) continue;
+        for (const stored of node.entries) {
+          stored.value = fragments.length;
+          fragments.push(stored.polygon.vertices);
+        }
+        stack.push(node.front, node.back);
+      }
+      for (let view = 0; view < 6; view++) {
+        const eye = [random() * 30 - 10, random() * 30 - 10, random() * 30 - 10];
+        const order = tree.traverse(eye, "back-to-front");
+        const position = new Map(order.map((id, index) => [id, index]));
+        for (let ray = 0; ray < 60; ray++) {
+          const direction = sub([random() * 10, random() * 10, random() * 10], eye);
+          const hits = fragments
+            .map((vertices, id) => [hit(eye, direction, vertices), id] as [number, number])
+            .filter(([t]) => t < Number.POSITIVE_INFINITY)
+            .sort((x, y) => x[0] - y[0]);
+          for (let i = 1; i < hits.length; i++) {
+            if (hits[i]![0] - hits[i - 1]![0] < 1e-7) continue;
+            assert.ok(
+              position.get(hits[i - 1]![1])! > position.get(hits[i]![1])!,
+              `${splitter}: fragment ${hits[i - 1]![1]} is nearer but painted before ${hits[i]![1]}`,
+            );
+          }
+        }
+      }
+    }
+  }
 });

@@ -142,6 +142,16 @@ function shareCommonPoint(boxes: readonly Bounds[]): boolean {
   return true;
 }
 
+/**
+ * O(1): a value halfway between `low < high`. The plain `low + (high - low) / 2` overflows when the
+ * difference exceeds the largest double (e.g. -1e308 and 1e308), so the halves are summed instead
+ * in that case. The result may equal an endpoint only when no double lies strictly between them.
+ */
+function midpoint(low: number, high: number): number {
+  const difference = high - low;
+  return Number.isFinite(difference) ? low + difference / 2 : low / 2 + high / 2;
+}
+
 /** A candidate cut and its score; smaller scores are better. */
 interface Cut {
   axis: number;
@@ -193,7 +203,7 @@ function chooseLeafCut(
     for (let index = 0; index + 1 < values.length; index++) {
       const low = values[index] as number;
       const high = values[index + 1] as number;
-      const cut = low + (high - low) / 2;
+      const cut = midpoint(low, high);
       if (!(cut > low && cut < high)) {
         continue;
       }
@@ -750,7 +760,16 @@ export class RPlusTree<T>
    */
   override validate(): true | string {
     let active = 0;
+    let previousSeq = -1;
     for (const record of this.entries) {
+      if (
+        !Number.isInteger(record.seq) ||
+        record.seq <= previousSeq ||
+        record.seq >= this._nextSeq
+      ) {
+        return "entries are not in strictly increasing insertion order";
+      }
+      previousSeq = record.seq;
       if (record.value === undefined) {
         return "an entry has an undefined value";
       }

@@ -952,3 +952,139 @@ test("indexed locate matches the linear scan at 1e-10 scale", () => {
     assert.equal(naive[index], rayShootFace(graph, point));
   }
 });
+
+/* ---- Phase 6 Part 16 audit (2026-12-08): failing tests for bugs found in this round ---- */
+
+test("BUG: TrapezoidalMap reports above/below for unit-size features translated by 1e9", () => {
+  const o = 1e9;
+  const map = buildTrapezoidalMap([
+    [[o, o], [o + 10, o]],
+    [[o, o + 5], [o + 10, o + 5]],
+  ]);
+  const location = map.locate([o + 3.3, o + 1]);
+  assert.equal(location.below, 0);
+  assert.equal(location.above, 1);
+  // Slab-boundary scan path.
+  const boundary = map.locate([o, o + 1]);
+  assert.equal(boundary.below, 0);
+  assert.equal(boundary.above, 1);
+});
+
+test("BUG: a long thin triangle accepted by addEdge is a bounded face", () => {
+  const graph = new PlanarGraph();
+  auditPolygon(graph, [[0, 0], [1e6, 0], [5e5, 2e-8]]);
+  assert.equal(graph.faceCount, 2);
+  assert.equal(graph.validate(), true);
+});
+
+test("BUG: a component closer to its enclosing boundary than 1e-9 of its own extent is a hole of that face", () => {
+  const graph = new PlanarGraph();
+  auditPolygon(graph, [[0, 0], [1000, 0], [1000, 1000], [0, 1000]]);
+  const gap = 1e-7;
+  auditPolygon(graph, [[11, gap], [12, gap], [990, 1], [990, 990], [10, 990], [10, 1]]);
+  assert.equal(graph.validate(), true);
+  const inner = graph.locate([500, 500]);
+  const big = graph.locate([500, 999.5]);
+  assert.notEqual(inner, big);
+  let checked = 0;
+  for (const halfEdge of graph.halfEdges()) {
+    if (graph.face(halfEdge) === inner) {
+      checked++;
+      assert.equal(graph.face(graph.twin(halfEdge)), big, `outside of half-edge ${halfEdge}`);
+    }
+  }
+  assert.equal(checked, 6);
+});
+
+test("BUG: overlay and hole assignment keep tiny geometry distinct (no absolute floor)", () => {
+  const s = 1e-15;
+  const first = new PlanarGraph();
+  first.addEdge(first.addVertex(0, 0), first.addVertex(4 * s, 4 * s));
+  const second = new PlanarGraph();
+  second.addEdge(second.addVertex(0, 4 * s), second.addVertex(4 * s, 0));
+  const result = first.overlay(second);
+  assert.equal(result.validate(), true);
+  assert.equal(result.vertexCount, 5);
+  assert.equal(result.halfEdgeCount, 8);
+
+  const t = 1e-20;
+  const graph = new PlanarGraph();
+  auditPolygon(graph, [[0, 0], [10 * t, 0], [10 * t, 10 * t], [0, 10 * t]]);
+  auditPolygon(graph, [[4 * t, 4 * t], [6 * t, 4 * t], [6 * t, 6 * t], [4 * t, 6 * t]]);
+  assert.equal(graph.validate(), true);
+  assert.notEqual(graph.locate([t, t]), graph.locate([5 * t, 5 * t]));
+});
+
+test("BUG: validate detects next links whose origin is not the edge's target", () => {
+  const graph = new PlanarGraph();
+  auditPolygon(graph, [[0, 0], [1, 0], [0, 1]]);
+  auditPolygon(graph, [[5, 0], [6, 0], [5, 1]]);
+  assert.equal(graph.validate(), true);
+  const records = (graph as unknown as {
+    _halfEdges: Array<{ next: number; prev: number; face: number }>;
+  })._halfEdges;
+  // Two outer-face cycles x0 -> x1 -> x2 and y0 -> y1 -> y2; re-splice them into
+  // x0 -> y1 -> x2 and y0 -> x1 -> y2. Every next/prev pair stays consistent, faces and
+  // counts are unchanged, but next(e) no longer starts where e ends.
+  const outerCycles: number[][] = [];
+  const seen = new Set<number>();
+  for (const start of graph.halfEdges()) {
+    if (seen.has(start) || graph.face(start) !== graph.outerFace()) {
+      continue;
+    }
+    const cycle: number[] = [];
+    let current = start;
+    do {
+      seen.add(current);
+      cycle.push(current);
+      current = graph.next(current);
+    } while (current !== start);
+    outerCycles.push(cycle);
+  }
+  assert.equal(outerCycles.length, 2);
+  const [x0, x1, x2] = outerCycles[0] as [number, number, number];
+  const [y0, y1, y2] = outerCycles[1] as [number, number, number];
+  const link = (from: number, to: number): void => {
+    (records[from] as { next: number }).next = to;
+    (records[to] as { prev: number }).prev = from;
+  };
+  link(x0, y1);
+  link(y1, x2);
+  link(y0, x1);
+  link(x1, y2);
+  assert.notEqual(graph.validate(), true);
+});
+
+test("BUG: TrapezoidalMap validate detects a slab that lost a spanning segment", () => {
+  const map = buildTrapezoidalMap([[[0, 0], [4, 0]], [[1, 1], [3, 1]]]);
+  assert.equal(map.validate(), true);
+  const slabs = (map as unknown as { slabs: Array<{ spanning: number[] }> }).slabs;
+  const slab = slabs.find((entry) => entry.spanning.length === 2) as { spanning: number[] };
+  slab.spanning.pop();
+  assert.notEqual(map.validate(), true);
+});
+
+test("BUG: triangulate splits a long thin rectangle accepted by addEdge into triangles", () => {
+  const graph = new PlanarGraph();
+  auditPolygon(graph, [[0, 0], [1e6, 0], [1e6, 2e-8], [0, 2e-8]]);
+  assert.equal(graph.validate(), true);
+  const result = graph.triangulate();
+  assert.equal(result.validate(), true);
+  assert.equal(result.faceCount, 3);
+  assert.ok(auditBoundedCycleLengths(result).every((length) => length === 3));
+});
+
+test("BUG: triangulate accepts a diagonal whose recomputed contact with a neighbouring edge is ulps off the shared vertex", () => {
+  const graph = new PlanarGraph();
+  auditPolygon(graph, [
+    [58007470107.80147, -6201718265.503674],
+    [5786060401.3632345, -75072251674.91656],
+    [19761088498.709972, -56740693211.96772],
+    [45933851255.56156, -23702593768.68297],
+  ]);
+  assert.equal(graph.validate(), true);
+  const result = graph.triangulate();
+  assert.equal(result.validate(), true);
+  assert.equal(result.faceCount, 3);
+  assert.ok(auditBoundedCycleLengths(result).every((length) => length === 3));
+});

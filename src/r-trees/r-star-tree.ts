@@ -754,7 +754,16 @@ export class RStarTree<T>
   /** O(n): checks records, occupancy, subtree containment, node levels, and equal leaf depth. */
   override validate(): true | string {
     let active = 0;
+    let previousSeq = -1;
     for (const record of this.entries) {
+      if (
+        !Number.isInteger(record.seq) ||
+        record.seq <= previousSeq ||
+        record.seq >= this._nextSeq
+      ) {
+        return "entries are not in strictly increasing insertion order";
+      }
+      previousSeq = record.seq;
       if (record.value === undefined) {
         return "an entry has an undefined value";
       }
@@ -959,11 +968,15 @@ export class RStarTree<T>
   }
 
   /**
-   * O(h + orphaned·h): walks from a leaf to the root, removes underfull nodes, and reinserts
-   * their records. Root collapse keeps the height minimal.
+   * O(h·(m·h·B²·d + splits)): walks from a leaf to the root and detaches every underfull node. The
+   * entries of a detached leaf are reinserted as records and the children of a detached internal
+   * node as whole subtrees at their own level (Guttman's CondenseTree, as the R* paper keeps), so
+   * one deletion reinserts fewer than `m` items per level instead of every record below. A unary
+   * root collapses first, keeping the height minimal.
    */
   private condense(leaf: RStarNode<T>): void {
     const orphans: RStarRecord<T>[] = [];
+    const orphanNodes: RStarNode<T>[] = [];
     let node: RStarNode<T> | null = leaf;
     while (node !== null && node.parent !== null) {
       const parent: RStarNode<T> = node.parent;
@@ -973,7 +986,15 @@ export class RStarTree<T>
         if (index >= 0) {
           parent.children.splice(index, 1);
         }
-        collectSubtree(node, orphans);
+        if (node.leaf) {
+          for (const entry of node.entries) {
+            if (entry.active) {
+              orphans.push(entry);
+            }
+          }
+        } else {
+          orphanNodes.push(...node.children);
+        }
         node.parent = null;
       } else {
         const bounds = nodeBounds(node);
@@ -1003,11 +1024,38 @@ export class RStarTree<T>
       }
     }
 
+    // Highest subtrees first, so lower orphans can land beneath them.
+    for (let index = orphanNodes.length - 1; index >= 0; index--) {
+      this.insertSubtree(orphanNodes[index] as RStarNode<T>);
+    }
     for (const record of orphans) {
-      if (record.active) {
+      this.insertRecord(record, new Set());
+    }
+  }
+
+  /**
+   * O(h·B²·d + splits): reinserts a detached subtree under a node one level above it, with R*
+   * overflow treatment. A tree too short to hold it receives the subtree's records instead.
+   */
+  private insertSubtree(subtree: RStarNode<T>): void {
+    subtree.parent = null;
+    if (this.root === null) {
+      this.root = subtree;
+      return;
+    }
+    if (this.root.level <= subtree.level) {
+      const records: RStarRecord<T>[] = [];
+      collectSubtree(subtree, records);
+      for (const record of records) {
         this.insertRecord(record, new Set());
       }
+      return;
     }
+    const target = this.descend(subtree.bounds, subtree.level + 1);
+    target.children.push(subtree);
+    subtree.parent = target;
+    refreshBoundsUp(target);
+    this.fixOverflow(target, new Set());
   }
 
   /** O(n) when it runs, amortized O(1) per delete: drops inactive records once they dominate. */

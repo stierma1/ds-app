@@ -1,4 +1,3 @@
-import { readOptionalInteger } from "../core/index.ts";
 import type { Bounds, Point } from "../core/index.ts";
 import {
   boxDistance,
@@ -21,7 +20,10 @@ import {
   shouldPrune,
   validateEpsilon,
 } from "./geometry.ts";
-import { readApproximateEntries } from "./serialization.ts";
+import {
+  readApproximateEntries,
+  readStructuralOption,
+} from "./serialization.ts";
 import type { ApproximateOptions } from "./types.ts";
 
 /** One kd-tree node: an entry, two subtrees, and the tight bounding box of the subtree. */
@@ -132,7 +134,7 @@ export class ApproximateKdTree<T> extends ApproximateIndexBase<T> {
       throw new TypeError("epsilon does not match the serialized value");
     }
     validateEpsilon(epsilon);
-    const storedLeafSize = readOptionalInteger(payload.record, "leafSize");
+    const storedLeafSize = readStructuralOption(payload.record, "leafSize");
     if (
       options?.leafSize !== undefined &&
       storedLeafSize !== undefined &&
@@ -144,7 +146,7 @@ export class ApproximateKdTree<T> extends ApproximateIndexBase<T> {
       dimensions: payload.dimensions,
       epsilon,
       metric: options?.metric,
-      leafSize: options?.leafSize ?? storedLeafSize ?? 8,
+      leafSize: options?.leafSize ?? storedLeafSize,
     });
     tree.build(payload.entries);
     return tree;
@@ -350,6 +352,7 @@ export class ApproximateKdTree<T> extends ApproximateIndexBase<T> {
   }
 
   private rebuild(): void {
+    this.compact();
     const active = this.activeEntries();
     if (active.length === 0) {
       this._root = null;

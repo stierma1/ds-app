@@ -689,3 +689,49 @@ test("HilbertRTree validate reports deliberate structural corruption", () => {
   detachedRoot.entries.pop();
   assert.equal(typeof detached.validate(), "string");
 });
+
+test("BUG: HilbertRTree delete reinserts every record of a dissolved subtree", () => {
+  // CondenseTree must reinsert the children of an eliminated internal node as subtrees at their
+  // own level. Flattening the subtree to records made one deletion touch tens of thousands of
+  // record boxes (Θ(subtree · log n) work) on a 4000-entry tree.
+  const boxes = Array.from({ length: 4000 }, (_, index) => box([index, 0], [index + 1, 1]));
+  const tree = new HilbertRTree<number>({ dimensions: 2, maxEntries: 8 });
+  boxes.forEach((bounds, index) => tree.insert(bounds, index));
+  let reads = 0;
+  const records = (tree as unknown as { entries: Array<{ bounds: Bounds }> }).entries;
+  for (const record of records) {
+    let bounds = record.bounds;
+    Object.defineProperty(record, "bounds", {
+      get() {
+        reads++;
+        return bounds;
+      },
+      set(next: Bounds) {
+        bounds = next;
+      },
+      configurable: true,
+    });
+  }
+  let worst = 0;
+  for (let index = 0; index < boxes.length / 2; index++) {
+    reads = 0;
+    assert.equal(tree.delete(boxes[index] as Bounds, index), true);
+    worst = Math.max(worst, reads);
+  }
+  assert.equal(tree.validate(), true);
+  assert.ok(worst < 2000, `${worst} record reads in one delete`);
+});
+
+test("BUG: HilbertRTree validate accepts records out of insertion order", () => {
+  const tree = new HilbertRTree<number>({ dimensions: 2, maxEntries: 4 });
+  for (let index = 0; index < 20; index++) {
+    tree.insert(box([index, 0], [index + 1, 1]), index);
+  }
+  const records = (tree as unknown as { entries: Array<{ seq: number }> }).entries;
+  [records[3], records[4]] = [records[4] as { seq: number }, records[3] as { seq: number }];
+  assert.notEqual(tree.validate(), true);
+  [records[3], records[4]] = [records[4] as { seq: number }, records[3] as { seq: number }];
+  assert.equal(tree.validate(), true);
+  (records[4] as { seq: number }).seq = (records[3] as { seq: number }).seq;
+  assert.notEqual(tree.validate(), true);
+});

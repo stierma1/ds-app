@@ -3,6 +3,7 @@ import {
   readArray,
   readInteger,
   readNumber,
+  readOptionalInteger,
   readValue,
   serializeRecord,
 } from "../core/index.ts";
@@ -55,7 +56,7 @@ export function readApproximateEntries<T>(
   if (dimensions < 1) {
     throw new TypeError("dimensions must be a positive integer");
   }
-  const epsilon = validateEpsilon(readNumber(record, "epsilon"), "epsilon");
+  const epsilon = readEpsilon(record);
   const raw = readArray(record, "entries");
   const entries: Array<[Point, T]> = [];
   for (let index = 0; index < raw.length; index++) {
@@ -63,7 +64,7 @@ export function readApproximateEntries<T>(
     if (!Array.isArray(pair) || pair.length !== 2) {
       throw new TypeError(`entries[${index}] must be a [point, value] pair`);
     }
-    const point = validatePoint(pair[0], dimensions, `entries[${index}][0]`);
+    const point = readPoint(pair[0], dimensions, `entries[${index}][0]`);
     const value = readValue<T>(pair[1], `entries[${index}][1]`);
     entries.push([point, value]);
   }
@@ -101,11 +102,52 @@ export function readKernelPoints(json: unknown, type: string): KernelPayload {
   if (dimensions < 1) {
     throw new TypeError("dimensions must be a positive integer");
   }
-  const epsilon = validateEpsilon(readNumber(record, "epsilon"), "epsilon");
+  const epsilon = readEpsilon(record);
   const raw = readArray(record, "points");
   const points: Point[] = [];
+  const seen = new Set<string>();
   for (let index = 0; index < raw.length; index++) {
-    points.push(validatePoint(raw[index], dimensions, `points[${index}]`));
+    const point = readPoint(raw[index], dimensions, `points[${index}]`);
+    const key = point.join(",");
+    if (seen.has(key)) {
+      throw new TypeError(`points[${index}] duplicates an earlier kernel point`);
+    }
+    seen.add(key);
+    points.push(point);
   }
   return { dimensions, epsilon, points, record };
+}
+
+/** O(1): the payload epsilon; a malformed value is reported as `TypeError`. */
+function readEpsilon(record: Record<string, unknown>): number {
+  const epsilon = readNumber(record, "epsilon");
+  try {
+    return validateEpsilon(epsilon);
+  } catch (error) {
+    throw new TypeError(error instanceof Error ? error.message : "invalid epsilon");
+  }
+}
+
+/** O(d): a payload point; a wrong dimension is malformed input and reported as `TypeError`. */
+function readPoint(value: unknown, dimensions: number, name: string): number[] {
+  try {
+    return validatePoint(value, dimensions, name);
+  } catch (error) {
+    throw new TypeError(error instanceof Error ? error.message : `invalid ${name}`);
+  }
+}
+
+/**
+ * O(1): an optional structural size (`leafSize`, `maxDepth`); absent yields `undefined`, and a
+ * non-integer or a value below one is malformed and throws `TypeError`.
+ */
+export function readStructuralOption(
+  record: Record<string, unknown>,
+  key: string,
+): number | undefined {
+  const value = readOptionalInteger(record, key);
+  if (value !== undefined && value < 1) {
+    throw new TypeError(`${key} must be at least 1`);
+  }
+  return value;
 }

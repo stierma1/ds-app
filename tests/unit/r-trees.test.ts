@@ -793,3 +793,61 @@ test("RTree split rstar uses the R* split and matches a linear model", () => {
   assert.equal(copy.split, "rstar");
   assert.deepEqual(copy.toArray(), tree.toArray());
 });
+
+/**
+ * Wraps every stored record's `bounds` in a counting accessor and returns the largest number of
+ * record-box reads one deletion performs while deleting the first half of `boxes` in order.
+ */
+function worstDeleteWork(tree: RTree<number>, boxes: readonly Bounds[]): number {
+  let reads = 0;
+  const records = (tree as unknown as { entries: Array<{ bounds: Bounds }> }).entries;
+  for (const record of records) {
+    let bounds = record.bounds;
+    Object.defineProperty(record, "bounds", {
+      get() {
+        reads++;
+        return bounds;
+      },
+      set(next: Bounds) {
+        bounds = next;
+      },
+      configurable: true,
+    });
+  }
+  let worst = 0;
+  for (let index = 0; index < boxes.length / 2; index++) {
+    reads = 0;
+    assert.equal(tree.delete(boxes[index] as Bounds, index), true);
+    worst = Math.max(worst, reads);
+  }
+  return worst;
+}
+
+test("BUG: RTree delete reinserts every record of a dissolved subtree", () => {
+  // Guttman's CondenseTree reinserts the entries of an eliminated internal node at their own
+  // level. Flattening the subtree to records and reinserting each one costs Θ(subtree · log n):
+  // a single deletion touched tens of thousands of record boxes, and with `split: "rstar"`
+  // (whose splits leave nodes at minimum fill) the average grew linearly with n.
+  const boxes = Array.from({ length: 4000 }, (_, index) => box([index, 0], [index + 1, 1]));
+  for (const split of ["quadratic", "linear", "rstar"] as const) {
+    const tree = new RTree<number>({ dimensions: 2, maxEntries: 8, split });
+    boxes.forEach((bounds, index) => tree.insert(bounds, index));
+    const worst = worstDeleteWork(tree, boxes);
+    assert.equal(tree.validate(), true);
+    assert.ok(worst < 2000, `${split}: ${worst} record reads in one delete`);
+  }
+});
+
+test("BUG: RTree validate accepts records out of insertion order", () => {
+  const tree = new RTree<number>({ dimensions: 2, maxEntries: 4 });
+  for (let index = 0; index < 20; index++) {
+    tree.insert(box([index, 0], [index + 1, 1]), index);
+  }
+  const records = (tree as unknown as { entries: Array<{ seq: number }> }).entries;
+  [records[3], records[4]] = [records[4] as { seq: number }, records[3] as { seq: number }];
+  assert.notEqual(tree.validate(), true);
+  [records[3], records[4]] = [records[4] as { seq: number }, records[3] as { seq: number }];
+  assert.equal(tree.validate(), true);
+  (records[4] as { seq: number }).seq = (records[3] as { seq: number }).seq;
+  assert.notEqual(tree.validate(), true);
+});

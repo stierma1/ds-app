@@ -171,6 +171,66 @@ export abstract class QuadtreeBase<T>
     );
   }
 
+  /**
+   * O(n): the live entries of the shared list, for `validate()`. A structure walk claims each
+   * stored entry against this set (see `claimEntry`), so an entry stored twice, or a stored entry
+   * that is not live in the shared list, is reported instead of hiding behind a matching count.
+   */
+  protected liveEntrySet(): Set<SpatialEntry<T>> {
+    const live = new Set<SpatialEntry<T>>();
+    for (const entry of this.entries) {
+      if (entry.active) {
+        live.add(entry);
+      }
+    }
+    return live;
+  }
+
+  /** O(1): removes `entry` from the unclaimed live set, or describes why it cannot be stored. */
+  protected claimEntry(
+    entry: SpatialEntry<T>,
+    unclaimed: Set<SpatialEntry<T>>,
+  ): true | string {
+    if (!unclaimed.delete(entry)) {
+      return entry.active
+        ? "quadtree stores an entry twice or one missing from the entry list"
+        : "quadtree stores an inactive entry";
+    }
+    return true;
+  }
+
+  /**
+   * O(d): true when `point` routes into the cell `bounds`. Cells are half-open: a coordinate equal
+   * to a split plane routes to the high side, so the cell's max is exclusive on every axis except
+   * those where it is the universe's own closed max (bit set in `closedMax`).
+   */
+  protected routesInto(point: Point, bounds: Bounds, closedMax: number): boolean {
+    for (let axis = 0; axis < point.length; axis++) {
+      const coordinate = point[axis] as number;
+      const max = bounds.max[axis] as number;
+      if (coordinate < (bounds.min[axis] as number) || coordinate > max) {
+        return false;
+      }
+      if ((closedMax & (1 << axis)) === 0 && coordinate === max) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** O(d): true when `cell` is exactly the construction universe. */
+  protected isUniverse(cell: Bounds): boolean {
+    for (let axis = 0; axis < this.dimensions; axis++) {
+      if (
+        cell.min[axis] !== this.bounds.min[axis] ||
+        cell.max[axis] !== this.bounds.max[axis]
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** O(1): true when `entry` is inside the universe. */
   protected entryInsideUniverse(entry: SpatialEntry<T>): boolean {
     return pointInBounds(entry.point, this.bounds);

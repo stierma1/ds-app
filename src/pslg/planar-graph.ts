@@ -2,17 +2,18 @@ import { resolveRandomSource } from "../core/index.ts";
 import type { Point } from "../core/index.ts";
 
 import {
-  cross,
   distanceSquared,
   EPSILON,
   coordinateTolerance,
+  orientation,
   pointInPolygon,
   pointOnSegment,
   pointInTriangle,
   readPoint,
   samePoint,
   segmentIntersection,
-  signedArea,
+  signedAreaWithError,
+  sweepSlabOrders,
   yAtX,
 } from "./geometry.ts";
 import type { XY } from "./geometry.ts";
@@ -100,24 +101,17 @@ function ringBox(ring: readonly XY[]): [number, number, number, number] {
   return [minX, minY, maxX, maxY];
 }
 
-function ringSpan(ring: VertexId[], coords: (id: VertexId) => XY): number {
-  let minX = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  for (const id of ring) {
-    const point = coords(id);
-    minX = Math.min(minX, point[0]);
-    maxX = Math.max(maxX, point[0]);
-    minY = Math.min(minY, point[1]);
-    maxY = Math.max(maxY, point[1]);
-  }
-  return Math.max(maxX - minX, maxY - minY);
-}
-
 /**
- * O(n²): ear-clipping triangulation of a simple counterclockwise ring, including weak rings that
- * contain bridge cuts. Returns the diagonals as vertex-id pairs.
+ * O(n²) for a simple ring: ear-clipping triangulation of a counterclockwise ring, including weak
+ * rings that contain bridge cuts. Returns the diagonals as vertex-id pairs.
+ *
+ * The ring is a doubly linked list with a cached ear flag per vertex. Every flag is computed once
+ * (O(n) each), and clipping an ear re-evaluates only its two neighbours: in a simple polygon a
+ * clipped ear tip is convex, so it is never the only vertex blocking another vertex's triangle
+ * (the deepest vertex of any pocket inside a triangle is reflex), and removing it cannot change a
+ * non-adjacent flag. Restarting the ear search from the first vertex after every clip instead cost
+ * O(n) failed candidates of O(n) each per clip, Θ(n³) on a thin curved band. Weak rings, where
+ * that argument can fail, fall back to a full O(n²) re-evaluation when no flagged ear is left.
  */
 function earClip(
   input: VertexId[],
@@ -128,152 +122,183 @@ function earClip(
     ring.pop();
   }
   const diagonals: Array<[VertexId, VertexId]> = [];
-  const extent = ringSpan(ring, coords);
-  const scale = extent > 0 ? extent : 1;
-  const areaTolerance = 1e-12 * scale * scale;
-  const guardLimit = ring.length * ring.length + 16;
-  let guard = 0;
-  while (ring.length > 3) {
-    if (guard++ > guardLimit) {
-      break;
+  const count = ring.length;
+  if (count <= 3) {
+    return diagonals;
+  }
+  const points = ring.map(coords);
+  const prev = new Int32Array(count);
+  const next = new Int32Array(count);
+  const alive = new Uint8Array(count).fill(1);
+  const ear = new Uint8Array(count);
+  for (let index = 0; index < count; index++) {
+    prev[index] = (index - 1 + count) % count;
+    next[index] = (index + 1) % count;
+  }
+  // Convexity and containment use a rounding-error bound per triple, not a fraction of the
+  // squared ring extent: 1e-12 * extent² rejected every ear of a long thin face (a 1e6 by 2e-8
+  // rectangle has ears of area 0.01 < 1), leaving it untriangulated. An ear whose apex lies within
+  // the edge tolerance of its diagonal is skipped, since `diagonalAllowed` would reject it.
+  const convexAt = (index: number): boolean => {
+    const a = points[prev[index] as number] as XY;
+    const b = points[index] as XY;
+    const c = points[next[index] as number] as XY;
+    return orientation(a, b, c) > 0 && !pointOnSegment(b, a, c);
+  };
+  // The candidate diagonal must not cross or touch any non-adjacent ring edge. A weak ring formed
+  // by hole bridges can otherwise yield a diagonal that cuts across another hole.
+  const diagonalClear = (index: number): boolean => {
+    const p = prev[index] as number;
+    const n = next[index] as number;
+    const a = points[p] as XY;
+    const c = points[n] as XY;
+    for (let j = next[n] as number; j !== p && next[j] !== p; j = next[j] as number) {
+      const k = next[j] as number;
+      if (
+        !bridgeIntersectionAllowed(
+          a,
+          c,
+          points[j] as XY,
+          points[k] as XY,
+          sharesVertex(ring[p] as VertexId, ring[n] as VertexId, ring[j] as VertexId, ring[k] as VertexId),
+        )
+      ) {
+        return false;
+      }
     }
-    const count = ring.length;
-    let clipped = false;
-    for (let index = 0; index < count; index++) {
-      const previousIndex = (index - 1 + count) % count;
-      const nextIndex = (index + 1) % count;
-      const previous = ring[previousIndex] as VertexId;
-      const current = ring[index] as VertexId;
-      const next = ring[nextIndex] as VertexId;
-      const a = coords(previous);
-      const b = coords(current);
-      const c = coords(next);
-      if (cross(a, b, c) <= areaTolerance) {
+    return true;
+  };
+  const isEar = (index: number): boolean => {
+    if (!convexAt(index)) {
+      return false;
+    }
+    const p = prev[index] as number;
+    const n = next[index] as number;
+    const a = points[p] as XY;
+    const b = points[index] as XY;
+    const c = points[n] as XY;
+    for (let j = next[n] as number; j !== p; j = next[j] as number) {
+      const candidate = points[j] as XY;
+      if (
+        samePoint(candidate, a, EPSILON) ||
+        samePoint(candidate, b, EPSILON) ||
+        samePoint(candidate, c, EPSILON)
+      ) {
         continue;
       }
-      let blocked = false;
-      for (let other = 0; other < count; other++) {
-        if (other === index || other === previousIndex || other === nextIndex) {
-          continue;
-        }
-        const candidate = coords(ring[other] as VertexId);
-        if (
-          samePoint(candidate, a, EPSILON) ||
-          samePoint(candidate, b, EPSILON) ||
-          samePoint(candidate, c, EPSILON)
-        ) {
-          continue;
-        }
-        // Use strict interior: vertices lying exactly on the candidate ear's boundary (common in
-        // the weak ring produced by hole bridges) do not block the ear.
-        if (
-          cross(a, b, candidate) > areaTolerance &&
-          cross(b, c, candidate) > areaTolerance &&
-          cross(c, a, candidate) > areaTolerance
-        ) {
-          blocked = true;
-          break;
-        }
+      // Strict interior: vertices exactly on the ear's sides (common in the weak ring produced by
+      // hole bridges) do not block it, but a vertex on the diagonal does.
+      if (
+        (orientation(a, b, candidate) > 0 &&
+          orientation(b, c, candidate) > 0 &&
+          orientation(c, a, candidate) > 0) ||
+        pointOnSegment(candidate, a, c)
+      ) {
+        return false;
       }
-      if (!blocked) {
-        // The candidate diagonal must not cross or touch any non-adjacent ring edge. A weak ring
-        // formed by hole bridges can otherwise yield a diagonal that cuts across another hole.
-        const diagonal = [a, c] as const;
-        for (let other = 0; other < count; other++) {
-          const edgeStart = other;
-          const edgeEnd = (other + 1) % count;
-          if (
-            edgeStart === index ||
-            edgeEnd === index ||
-            edgeStart === previousIndex ||
-            edgeEnd === previousIndex ||
-            edgeStart === nextIndex ||
-            edgeEnd === nextIndex
-          ) {
-            continue;
-          }
-          if (
-            !bridgeIntersectionAllowed(
-              diagonal[0],
-              diagonal[1],
-              coords(ring[edgeStart] as VertexId),
-              coords(ring[edgeEnd] as VertexId),
-            )
-          ) {
-            blocked = true;
-            break;
-          }
-        }
-      }
-      if (blocked) {
-        continue;
-      }
-      diagonals.push([previous, next]);
-      ring.splice(index, 1);
-      clipped = true;
-      break;
     }
-    if (clipped) {
+    return diagonalClear(index);
+  };
+  const stack: number[] = [];
+  const refresh = (index: number): void => {
+    ear[index] = isEar(index) ? 1 : 0;
+    if (ear[index] === 1) {
+      stack.push(index);
+    }
+  };
+  let remaining = count;
+  let head = 0;
+  const refreshAll = (): void => {
+    let index = head;
+    for (let step = 0; step < remaining; step++) {
+      refresh(index);
+      index = next[index] as number;
+    }
+  };
+  const clip = (index: number): void => {
+    const p = prev[index] as number;
+    const n = next[index] as number;
+    diagonals.push([ring[p] as VertexId, ring[n] as VertexId]);
+    alive[index] = 0;
+    next[p] = n;
+    prev[n] = p;
+    remaining--;
+    head = n;
+  };
+  for (let index = count - 1; index >= 0; index--) {
+    refresh(index);
+  }
+  let fullPasses = 0;
+  while (remaining > 3) {
+    let tip = -1;
+    while (stack.length > 0) {
+      const candidate = stack.pop() as number;
+      if (alive[candidate] === 1 && ear[candidate] === 1) {
+        tip = candidate;
+        break;
+      }
+    }
+    if (tip >= 0) {
+      fullPasses = 0;
+      const p = prev[tip] as number;
+      const n = next[tip] as number;
+      clip(tip);
+      if (remaining > 3) {
+        refresh(p);
+        refresh(n);
+      }
       continue;
     }
-    for (let index = 0; index < count; index++) {
-      const previousIndex = (index - 1 + count) % count;
-      const nextIndex = (index + 1) % count;
-      const previous = ring[previousIndex] as VertexId;
-      const current = ring[index] as VertexId;
-      const next = ring[nextIndex] as VertexId;
-      const a = coords(previous);
-      const c = coords(next);
-      if (cross(a, coords(current), c) <= areaTolerance) {
+    if (fullPasses === 0) {
+      // Weak-ring fallback: re-evaluate every flag once before giving up.
+      fullPasses++;
+      refreshAll();
+      if (stack.length > 0) {
         continue;
       }
-      let valid = true;
-      for (let other = 0; other < count; other++) {
-        const edgeStart = other;
-        const edgeEnd = (other + 1) % count;
-        if (
-          edgeStart === index ||
-          edgeEnd === index ||
-          edgeStart === previousIndex ||
-          edgeEnd === previousIndex ||
-          edgeStart === nextIndex ||
-          edgeEnd === nextIndex
-        ) {
-          continue;
-        }
-        if (
-          !bridgeIntersectionAllowed(
-            a,
-            c,
-            coords(ring[edgeStart] as VertexId),
-            coords(ring[edgeEnd] as VertexId),
-          )
-        ) {
-          valid = false;
-          break;
-        }
+    }
+    // Last resort for weak rings: any convex vertex whose diagonal crosses no ring edge.
+    let relaxed = -1;
+    let index = head;
+    for (let step = 0; step < remaining; step++) {
+      if (convexAt(index) && diagonalClear(index)) {
+        relaxed = index;
+        break;
       }
-      if (!valid) {
-        continue;
-      }
-      diagonals.push([previous, next]);
-      ring.splice(index, 1);
-      clipped = true;
+      index = next[index] as number;
+    }
+    if (relaxed < 0) {
       break;
     }
-    if (!clipped) {
-      break;
+    clip(relaxed);
+    fullPasses = 0;
+    stack.length = 0;
+    if (remaining > 3) {
+      refreshAll();
+      fullPasses = 1;
     }
   }
   return diagonals;
 }
 
-/** O(1): true when `a`-`b` only meets `c`-`d` at the allowed bridge endpoints. */
+/** O(1): true when the vertex pairs `u`-`v` and `w`-`x` have a vertex in common. */
+function sharesVertex(u: VertexId, v: VertexId, w: VertexId, x: VertexId): boolean {
+  return u === w || u === x || v === w || v === x;
+}
+
+/**
+ * O(1): true when `a`-`b` only meets `c`-`d` at the allowed bridge endpoints. When the two
+ * segments share a vertex (by handle), any non-overlapping contact is that vertex: two straight
+ * segments with a common endpoint meet elsewhere only if collinear. The coordinate fallback is
+ * unreliable there, because an intersection point recomputed from a parameter just below 1 can be
+ * many ulps away from the shared vertex at large coordinates.
+ */
 function bridgeIntersectionAllowed(
   a: XY,
   b: XY,
   c: XY,
   d: XY,
+  shared = false,
 ): boolean {
   const intersection = segmentIntersection(a, b, c, d);
   if (intersection.kind === "none") {
@@ -281,6 +306,9 @@ function bridgeIntersectionAllowed(
   }
   if (intersection.kind === "overlap") {
     return false;
+  }
+  if (shared) {
+    return true;
   }
   const point = intersection.point;
   const atA = samePoint(point, a, EPSILON) &&
@@ -544,9 +572,9 @@ export class PlanarGraph {
   }
 
   /**
-   * O(n² log n) worst case, O(n²) space: builds the slab search structure (O(n) slabs, each sorting
-   * the segments that span it). The seed is accepted for
-   * reproducibility, matching the randomized trapezoidal-map interface.
+   * O(n²) worst case time and space: builds the slab search structure with one sweep over the
+   * O(n) slabs (see `sweepSlabOrders`). The seed is validated and accepted for interface
+   * compatibility; the construction is deterministic.
    */
   buildLocation(options?: LocationOptions): void {
     if (options !== undefined && options !== null && typeof options !== "object") {
@@ -624,9 +652,38 @@ export class PlanarGraph {
         diagonals.push([from, to]);
       }
     }
-    // Every diagonal is validated against the current embedding and against the diagonals already
-    // accepted in this batch, then all of them are inserted with a single rebuild. A diagonal that
-    // fails validation is skipped; `triangulateFaces` finishes any face it leaves open.
+    this.appendValidDiagonals(result, diagonals);
+  }
+
+  /**
+   * O(r² + r·(V + E)) for a face ring of r vertices: ear-clips one hole-free (possibly weak) ring
+   * and appends every diagonal that passes validation with a single rebuild. Returns false when no
+   * diagonal was added.
+   */
+  private appendEarDiagonals(result: PlanarGraph, ring: VertexId[]): boolean {
+    const points = ring.map((id) => this.vertexPoint(result, id));
+    const diagonals = earClip(ring, (id) => this.vertexPoint(result, id)).filter(
+      ([from, to]) => {
+        // The midpoint must not be outside the face ring (a weak ring's ear test alone does not
+        // rule out a diagonal through another face).
+        const a = this.vertexPoint(result, from);
+        const b = this.vertexPoint(result, to);
+        return pointInPolygon([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], points) !== -1;
+      },
+    );
+    return this.appendValidDiagonals(result, diagonals) > 0;
+  }
+
+  /**
+   * O(k·(V + E + k)): validates each candidate diagonal against the current embedding and against
+   * the diagonals already accepted in this batch, then inserts the accepted ones with a single
+   * rebuild. A diagonal that fails validation is skipped; `triangulateFaces` finishes any face it
+   * leaves open. Returns the number of diagonals added.
+   */
+  private appendValidDiagonals(
+    result: PlanarGraph,
+    diagonals: ReadonlyArray<[VertexId, VertexId]>,
+  ): number {
     const accepted: Array<[VertexId, VertexId]> = [];
     const acceptedKeys = new Set<string>();
     for (const [from, to] of diagonals) {
@@ -647,6 +704,7 @@ export class PlanarGraph {
             b,
             this.vertexPoint(result, otherFrom),
             this.vertexPoint(result, otherTo),
+            sharesVertex(from, to, otherFrom, otherTo),
           )
         ) {
           clear = false;
@@ -660,6 +718,7 @@ export class PlanarGraph {
       acceptedKeys.add(key);
     }
     result.appendEdgesUnchecked(accepted);
+    return accepted.length;
   }
 
   /**
@@ -690,7 +749,8 @@ export class PlanarGraph {
   /**
    * Complex faces add valid bridges and diagonals until triangular; candidates are checked against
    * the live embedding, so holes, isolated vertices, and collinear or duplicate coordinates cannot
-   * introduce a crossing edge. Simple faces take the O(n²) batch ear-clipping path instead.
+   * introduce a crossing edge. Simple faces take the O(n²) batch ear-clipping path instead, and a face
+   * that bridging has reduced to a single weak ring is ear-clipped in one batch as well.
    */
   private triangulateFaces(result: PlanarGraph): void {
     const limit =
@@ -718,6 +778,14 @@ export class PlanarGraph {
           const bridge = this.findInteriorBridge(result, interior, outer, holes);
           if (bridge !== null) {
             result.addEdge(bridge[0], bridge[1]);
+            added = true;
+            break;
+          }
+        }
+        if (outer.length > 3 && interior === null) {
+          // After bridging, the face is a single (weak) ring: ear-clip it in one batch instead of
+          // searching for one diagonal and rebuilding per diagonal.
+          if (this.appendEarDiagonals(result, outer)) {
             added = true;
             break;
           }
@@ -849,7 +917,10 @@ export class PlanarGraph {
           continue;
         }
         const midpoint: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-        if (pointInPolygon(midpoint, rings) !== 1) {
+        // A midpoint on the boundary (within tolerance) is allowed: in a long, thin face every
+        // diagonal's midpoint is that close to an edge. `diagonalAllowed` still rejects overlaps
+        // and diagonals passing through a vertex.
+        if (pointInPolygon(midpoint, rings) === -1) {
           continue;
         }
         if (!this.diagonalAllowed(result, from, to)) {
@@ -911,7 +982,15 @@ export class PlanarGraph {
       const twin = result._halfEdges[halfEdge.twin] as HalfEdgeRecord;
       const c = this.vertexPoint(result, halfEdge.origin);
       const d = this.vertexPoint(result, twin.origin);
-      if (!bridgeIntersectionAllowed(a, b, c, d)) {
+      if (
+        !bridgeIntersectionAllowed(
+          a,
+          b,
+          c,
+          d,
+          sharesVertex(from, to, halfEdge.origin, twin.origin),
+        )
+      ) {
         return false;
       }
     }
@@ -926,7 +1005,8 @@ export class PlanarGraph {
     const points = new Map<string, XY>();
     const pointKeys: string[] = [];
     const pointList: XY[] = [];
-    let sceneMagnitude = 1;
+    // No absolute floor: a floor of 1 merged every vertex of a graph drawn at 1e-15 scale.
+    let sceneMagnitude = 0;
     for (const vertex of this.vertices()) {
       const record = this._vertices[vertex] as VertexRecord;
       sceneMagnitude = Math.max(sceneMagnitude, Math.abs(record.x), Math.abs(record.y));
@@ -940,7 +1020,7 @@ export class PlanarGraph {
       // Intersection points computed from different segments can differ by a few ulps. Merge at a
       // magnitude-scaled tolerance; a purely absolute epsilon is too small at large coordinates and
       // produces near-coincident vertices that later make addEdge reject a valid arrangement.
-      const magnitude = Math.max(Math.abs(point[0]), Math.abs(point[1]), 1);
+      const magnitude = Math.max(Math.abs(point[0]), Math.abs(point[1]));
       const mergeTolerance = Math.max(
         sceneTolerance,
         Number.EPSILON * magnitude * 32,
@@ -1186,6 +1266,9 @@ export class PlanarGraph {
       }
       if (next.prev !== index) {
         return `half-edge ${index} has an inconsistent next/prev link`;
+      }
+      if (next.origin !== twin.origin) {
+        return `half-edge ${index} has a next half-edge that does not start at its target`;
       }
       const prev = this._halfEdges[halfEdge.prev];
       if (prev === undefined || !prev.active || prev.next !== index) {
@@ -1450,16 +1533,17 @@ export class PlanarGraph {
     for (const cycle of cycles) {
       const ring = this.ringOf(cycle);
       const extent = this.ringExtent(ring);
+      const { area, error } = signedAreaWithError(ring);
       classified.push({
         cycle,
         ring,
         extent,
-        area: signedArea(ring),
-        // Tolerance is relative to this boundary cycle's own size, never the whole graph, so a
-        // small component cannot be swallowed by a far-away feature.
-        tolerance: extent > 0
-          ? Number.EPSILON * extent * extent * 64
-          : 0,
+        area,
+        // A cycle is a bounded face only when its area is positive beyond the rounding error of
+        // its own shoelace sum. The bound depends only on this cycle, never on the whole graph,
+        // so a small component cannot be swallowed by a far-away feature, and it does not grow
+        // with the squared extent, so long thin faces are kept.
+        tolerance: error,
       });
     }
     const primaries: FaceRecord[] = [];
@@ -1501,7 +1585,22 @@ export class PlanarGraph {
       if (entry.area > entry.tolerance) {
         continue;
       }
-      const sample = this.sampleLeft(entry.cycle, entry.extent);
+      // The hole is located by one of its own vertices: a vertex of another component never lies
+      // on this component's boundary (addEdge rejects touching), so it is strictly inside exactly
+      // the faces that enclose the component. A point stepped off an edge by a fixed fraction of
+      // the extent could land beyond a nearby enclosing boundary. Only when the vertex is
+      // classified as on a face's boundary (its own component's faces, or a tolerance tie) is the
+      // stepped-off sample consulted.
+      const vertexSample = entry.ring[0] as XY;
+      let offsetSample: XY | undefined;
+      const encloses = (face: FaceRecord): boolean => {
+        const side = pointInPolygon(vertexSample, face.ring);
+        if (side !== 0) {
+          return side === 1;
+        }
+        offsetSample ??= this.sampleLeft(entry.cycle, entry.extent);
+        return pointInPolygon(offsetSample, face.ring) === 1;
+      };
       const holeKey = entry.cycle.join(",");
       const smallestContaining = (
         candidates: readonly FaceRecord[],
@@ -1515,14 +1614,14 @@ export class PlanarGraph {
           }
           const box = primaryBoxes.get(face) as [number, number, number, number];
           if (
-            sample[0] < box[0] ||
-            sample[0] > box[2] ||
-            sample[1] < box[1] ||
-            sample[1] > box[3]
+            vertexSample[0] < box[0] ||
+            vertexSample[0] > box[2] ||
+            vertexSample[1] < box[1] ||
+            vertexSample[1] > box[3]
           ) {
             continue;
           }
-          if (pointInPolygon(sample, face.ring) === 1) {
+          if (encloses(face)) {
             found = face;
             bestArea = face.area;
           }
@@ -1631,7 +1730,6 @@ export class PlanarGraph {
       // sample inside even when the component sits very close to its enclosing boundary, while the
       // coordinate-relative term prevents the offset from vanishing at large magnitudes.
       const magnitude = Math.max(
-        1,
         Math.abs(a.x),
         Math.abs(a.y),
         Math.abs(b.x),
@@ -1728,39 +1826,23 @@ export class PlanarGraph {
     }
     this._locTolerance = Number.EPSILON * magnitude * 64;
     const xs = [...xSet].sort((a, b) => a - b);
-    for (let index = 0; index + 1 < xs.length; index++) {
-      const x0 = xs[index] as number;
-      const x1 = xs[index + 1] as number;
-      const midX = (x0 + x1) / 2;
-      const spanning: number[] = [];
-      for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
-        const segment = segments[segmentIndex] as OverlaySegment;
-        const minX = Math.min(segment.a[0], segment.b[0]);
-        const maxX = Math.max(segment.a[0], segment.b[0]);
-        if (minX === maxX) {
-          continue;
-        }
-        // Slab boundaries are exact endpoint coordinates, so exact comparisons suffice; an
-        // absolute slack would add non-spanning segments to slabs narrower than the slack.
-        if (minX <= x0 && maxX >= x1) {
-          spanning.push(segmentIndex);
-        }
-      }
-      spanning.sort((a, b) => {
-        const first = segments[a] as OverlaySegment;
-        const second = segments[b] as OverlaySegment;
-        return (
-          yAtX(first.a, first.b, midX) - yAtX(second.a, second.b, midX) ||
-          a - b
-        );
-      });
+    // One left-to-right sweep keeps the spanning edges in vertical order (O(n²) worst case
+    // instead of a sort per slab). Slab boundaries are exact endpoint coordinates.
+    const orders = sweepSlabOrders(segments, xs);
+    for (let index = 0; index < orders.length; index++) {
+      const spanning = orders[index] as number[];
       const base = this._locRegionFace.length;
       this._locRegionFace.push(OUTER_FACE);
       for (let gap = 1; gap <= spanning.length; gap++) {
         const segment = segments[spanning[gap - 1] as number] as OverlaySegment;
         this._locRegionFace.push(this.upperFace(segment));
       }
-      this._locSlabs.push({ x0, x1, spanning, base });
+      this._locSlabs.push({
+        x0: xs[index] as number,
+        x1: xs[index + 1] as number,
+        spanning,
+        base,
+      });
     }
     this._locXs = xs;
   }

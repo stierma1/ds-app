@@ -59,7 +59,7 @@ function insertBucket<T>(
   }
 }
 
-/** O(k): turns an overfull leaf into `2^d` children and redistributes its bucket. */
+/** O(b·depth): turns an overfull leaf into `2^d` children and redistributes its bucket, splitting again while a child overflows. */
 function splitBucket<T>(
   node: BucketNode<T>,
   dimensions: number,
@@ -127,7 +127,7 @@ function removeBucket<T>(
   return true;
 }
 
-/** O(k): merges a node whose four/eight children are leaves that fit one bucket. */
+/** O(2^d + leafCapacity): merges a node whose four/eight children are leaves that fit one bucket. */
 function collapseUniform<T>(node: BucketNode<T>, leafCapacity: number): void {
   const children = node.children;
   if (children === null) {
@@ -153,7 +153,7 @@ function collapseUniform<T>(node: BucketNode<T>, leafCapacity: number): void {
   node.children = null;
 }
 
-/** O(k): collects active entries whose points lie inside a closed query box. */
+/** O(visited nodes + scanned entries): collects active entries inside a closed query box. */
 function searchBucket<T>(
   node: BucketNode<T>,
   query: Bounds,
@@ -308,11 +308,21 @@ export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
     if (this.root === null) {
       return "quadtree root is missing";
     }
-    const result = this.validateNode(this.root, null);
+    if (!this.isUniverse(this.root.bounds)) {
+      return "quadtree root cell does not match the universe";
+    }
+    const unclaimed = this.liveEntrySet();
+    const result = this.validateNode(
+      this.root,
+      null,
+      0,
+      (1 << this.dimensions) - 1,
+      unclaimed,
+    );
     if (typeof result === "string") {
       return result;
     }
-    if (result !== this._size) {
+    if (result !== this._size || unclaimed.size !== 0) {
       return `quadtree has ${result} active entries but size is ${this._size}`;
     }
     return true;
@@ -401,12 +411,23 @@ export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
     }
   }
 
+  /**
+   * O(subtree): checks one node and returns its live entry count. `closedMax` marks the axes on
+   * which this cell's max is the universe's closed max rather than an exclusive split plane, so
+   * an entry is checked against the exact half-open routing rule, not just closed containment.
+   */
   private validateNode(
     node: BucketNode<T>,
     expectedParent: BucketNode<T> | null,
+    expectedDepth: number,
+    closedMax: number,
+    unclaimed: Set<SpatialEntry<T>>,
   ): string | number {
     if (node.parent !== expectedParent) {
       return "quadtree node has a broken parent link";
+    }
+    if (node.depth !== expectedDepth) {
+      return "quadtree node records the wrong depth";
     }
     if (node.depth > this.maxDepth) {
       return "quadtree node exceeds maxDepth";
@@ -414,6 +435,9 @@ export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
     if (node.children !== null) {
       if (node.entries.length !== 0) {
         return "quadtree internal node holds entries";
+      }
+      if (node.depth >= this.maxDepth) {
+        return "quadtree node splits at maxDepth";
       }
       const count = childCount(this.dimensions);
       if (node.children.length !== count) {
@@ -431,11 +455,22 @@ export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
         ) {
           return "quadtree child has the wrong cell bounds";
         }
-        const result = this.validateNode(child, node);
+        const result = this.validateNode(
+          child,
+          node,
+          expectedDepth + 1,
+          closedMax & index,
+          unclaimed,
+        );
         if (typeof result === "string") {
           return result;
         }
         active += result;
+      }
+      if (this.collapseOnDelete && active <= this.leafCapacity) {
+        // Splits happen only above capacity and deletions merge back, so every subdivision holds
+        // more than one bucket's worth of entries.
+        return "quadtree internal node holds no more than leafCapacity entries";
       }
       return active;
     }
@@ -450,11 +485,18 @@ export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
       if (!entry.active) {
         return "quadtree leaf contains an inactive entry";
       }
+      if (!this.entryInsideUniverse(entry)) {
+        return "quadtree entry lies outside the universe";
+      }
       if (!pointInBounds(entry.point, node.bounds)) {
         return "quadtree entry lies outside its cell";
       }
-      if (!this.entryInsideUniverse(entry)) {
-        return "quadtree entry lies outside the universe";
+      if (!this.routesInto(entry.point, node.bounds, closedMax)) {
+        return "quadtree entry is stored in a cell it does not route to";
+      }
+      const claimed = this.claimEntry(entry, unclaimed);
+      if (claimed !== true) {
+        return claimed;
       }
     }
     return node.entries.length;

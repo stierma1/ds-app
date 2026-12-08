@@ -178,3 +178,28 @@ test("STRTree validate detects a corrupted node box and a size mismatch", () => 
   (other as unknown as { _size: number })._size = 9;
   assert.equal(typeof other.validate(), "string");
 });
+
+test("BUG: STRTree validate ignores record order and record boxes", () => {
+  const items: Array<[Bounds, number]> = [];
+  for (let index = 0; index < 40; index++) {
+    items.push([box([index % 7, Math.floor(index / 7)], [index % 7 + 0.5, Math.floor(index / 7) + 0.5]), index]);
+  }
+  const fresh = (): STRTree<number> => {
+    const tree = new STRTree<number>({ dimensions: 2, maxEntries: 4 });
+    tree.build(items);
+    assert.equal(tree.validate(), true);
+    return tree;
+  };
+  type Record = { seq: number; bounds: { min: number[]; max: number[] } };
+  const recordsOf = (tree: STRTree<number>): Record[] =>
+    (tree as unknown as { records: Record[] }).records;
+
+  const swapped = fresh();
+  const records = recordsOf(swapped);
+  [records[3], records[4]] = [records[4] as Record, records[3] as Record];
+  assert.notEqual(swapped.validate(), true);
+
+  const broken = fresh();
+  (recordsOf(broken)[5] as Record).bounds.min[0] = Number.NaN;
+  assert.notEqual(broken.validate(), true);
+});

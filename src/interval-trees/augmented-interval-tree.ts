@@ -1,27 +1,30 @@
-import { SeededRandom } from "../core/index.ts";
 import { compareIntervalEntry, readIntervalEntries } from "./validation.ts";
 import { IntervalIndexBase } from "./base.ts";
 import type { Interval, IntervalEntry, IntervalTreeOptions } from "./types.ts";
 import { validateFinite, validateInterval } from "./validation.ts";
 
-/** One treap node keyed by `(lo, seq)` and augmented with the subtree endpoint bounds. */
+/** One AVL node keyed by `(lo, hi, seq)` and augmented with the subtree endpoint bounds. */
 class AugmentedNode<T> {
   readonly entry: IntervalEntry<T>;
-  readonly priority: number;
   left: AugmentedNode<T> | null = null;
   right: AugmentedNode<T> | null = null;
+  height = 1;
   minLo: number;
   maxHi: number;
 
-  constructor(entry: IntervalEntry<T>, priority: number) {
+  constructor(entry: IntervalEntry<T>) {
     this.entry = entry;
-    this.priority = priority;
     this.minLo = entry.interval.lo;
     this.maxHi = entry.interval.hi;
   }
 }
 
-/** O(1): refreshes the subtree `lo`/`hi` bounds. */
+/** O(1): height of a possibly empty subtree. */
+function heightOf<T>(node: AugmentedNode<T> | null): number {
+  return node === null ? 0 : node.height;
+}
+
+/** O(1): refreshes the height and the subtree `lo`/`hi` bounds. */
 function updateAugmented<T>(node: AugmentedNode<T>): void {
   let minLo = node.entry.interval.lo;
   let maxHi = node.entry.interval.hi;
@@ -35,9 +38,10 @@ function updateAugmented<T>(node: AugmentedNode<T>): void {
   }
   node.minLo = minLo;
   node.maxHi = maxHi;
+  node.height = 1 + Math.max(heightOf(node.left), heightOf(node.right));
 }
 
-/** O(1): promotes `node.right`, keeping treap and augmentation invariants. */
+/** O(1): promotes `node.right`, keeping search order and augmentation. */
 function rotateLeft<T>(node: AugmentedNode<T>): AugmentedNode<T> {
   const next = node.right as AugmentedNode<T>;
   node.right = next.left;
@@ -47,7 +51,7 @@ function rotateLeft<T>(node: AugmentedNode<T>): AugmentedNode<T> {
   return next;
 }
 
-/** O(1): promotes `node.left`, keeping treap and augmentation invariants. */
+/** O(1): promotes `node.left`, keeping search order and augmentation. */
 function rotateRight<T>(node: AugmentedNode<T>): AugmentedNode<T> {
   const next = node.left as AugmentedNode<T>;
   node.left = next.right;
@@ -57,52 +61,56 @@ function rotateRight<T>(node: AugmentedNode<T>): AugmentedNode<T> {
   return next;
 }
 
-/** O(log n) expected: treap insertion by `(lo, seq)` with max-heap priorities. */
+/** O(1): restores the AVL balance of `node` after one child changed height by at most one. */
+function rebalance<T>(node: AugmentedNode<T>): AugmentedNode<T> {
+  updateAugmented(node);
+  const balance = heightOf(node.left) - heightOf(node.right);
+  if (balance > 1) {
+    const left = node.left as AugmentedNode<T>;
+    if (heightOf(left.left) < heightOf(left.right)) {
+      node.left = rotateLeft(left);
+    }
+    return rotateRight(node);
+  }
+  if (balance < -1) {
+    const right = node.right as AugmentedNode<T>;
+    if (heightOf(right.right) < heightOf(right.left)) {
+      node.right = rotateRight(right);
+    }
+    return rotateLeft(node);
+  }
+  return node;
+}
+
+/** O(log n) worst case: AVL insertion by `(lo, hi, seq)`. */
 function insertAugmented<T>(
   root: AugmentedNode<T> | null,
   entry: IntervalEntry<T>,
-  priority: number,
 ): AugmentedNode<T> {
   if (root === null) {
-    return new AugmentedNode(entry, priority);
+    return new AugmentedNode(entry);
   }
   if (compareIntervalEntry(entry, root.entry) < 0) {
-    root.left = insertAugmented(root.left, entry, priority);
-    if ((root.left.priority as number) > root.priority) {
-      return rotateRight(root);
-    }
+    root.left = insertAugmented(root.left, entry);
   } else {
-    root.right = insertAugmented(root.right, entry, priority);
-    if ((root.right.priority as number) > root.priority) {
-      return rotateLeft(root);
-    }
+    root.right = insertAugmented(root.right, entry);
   }
-  updateAugmented(root);
-  return root;
+  return rebalance(root);
 }
 
-/** O(log n) expected: merges two treaps where every key in `left` precedes every key in `right`. */
-function mergeAugmented<T>(
-  left: AugmentedNode<T> | null,
-  right: AugmentedNode<T> | null,
-): AugmentedNode<T> | null {
-  if (left === null) {
-    return right;
+/** O(log n) worst case: detaches the leftmost node of a non-empty subtree. */
+function removeMinAugmented<T>(
+  node: AugmentedNode<T>,
+): { rest: AugmentedNode<T> | null; min: AugmentedNode<T> } {
+  if (node.left === null) {
+    return { rest: node.right, min: node };
   }
-  if (right === null) {
-    return left;
-  }
-  if (left.priority >= right.priority) {
-    left.right = mergeAugmented(left.right, right);
-    updateAugmented(left);
-    return left;
-  }
-  right.left = mergeAugmented(left, right.left);
-  updateAugmented(right);
-  return right;
+  const result = removeMinAugmented(node.left);
+  node.left = result.rest;
+  return { rest: rebalance(node), min: result.min };
 }
 
-/** O(log n) expected: removes the node holding `target` by `(lo, seq)` key. */
+/** O(log n) worst case: removes the node holding `target` by its `(lo, hi, seq)` key. */
 function removeAugmented<T>(
   root: AugmentedNode<T> | null,
   target: IntervalEntry<T>,
@@ -112,34 +120,41 @@ function removeAugmented<T>(
   }
   const order = compareIntervalEntry(target, root.entry);
   if (order === 0) {
-    return mergeAugmented(root.left, root.right);
+    if (root.left === null) {
+      return root.right;
+    }
+    if (root.right === null) {
+      return root.left;
+    }
+    const { rest, min } = removeMinAugmented(root.right);
+    min.left = root.left;
+    min.right = rest;
+    return rebalance(min);
   }
   if (order < 0) {
     root.left = removeAugmented(root.left, target);
   } else {
     root.right = removeAugmented(root.right, target);
   }
-  updateAugmented(root);
-  return root;
+  return rebalance(root);
 }
 
 /**
  * Dynamic augmented interval tree keyed by `lo`, with the maximum `hi` and minimum `lo` cached in
- * every subtree. It stores one interval per treap node, so insertion and deletion are `O(log n)`
- * expected and queries prune by the subtree endpoint bounds. `AugmentedIntervalTree` is the simple,
+ * every subtree. It stores one interval per node of an AVL tree, so insertion and deletion are
+ * `O(log n)` worst case (plus the expected-O(1) deletion-index lookup) and queries prune by the
+ * subtree endpoint bounds. `AugmentedIntervalTree` is the simple,
  * fully dynamic reference implementation of Part 17.
  */
 export class AugmentedIntervalTree<T> extends IntervalIndexBase<T> {
   private _root: AugmentedNode<T> | null = null;
-  private readonly _random: SeededRandom;
 
-  /** O(1); `seed` makes the treap layout reproducible. */
-  constructor(options: IntervalTreeOptions = {}) {
+  /** O(1); `seed` is accepted for compatibility and ignored, because the AVL layout is deterministic. */
+  constructor(_options: IntervalTreeOptions = {}) {
     super();
-    this._random = new SeededRandom(options.seed);
   }
 
-  /** O(n log n) expected: validates a serialized treap and rebuilds it. */
+  /** O(n log n): validates a serialized tree and rebuilds it. */
   static deserialize<T>(
     json: unknown,
     options: IntervalTreeOptions = {},
@@ -159,11 +174,7 @@ export class AugmentedIntervalTree<T> extends IntervalIndexBase<T> {
   }
 
   protected override onInsert(entry: IntervalEntry<T>): void {
-    this._root = insertAugmented(
-      this._root,
-      entry,
-      this._random.next(),
-    );
+    this._root = insertAugmented(this._root, entry);
   }
 
   protected override onDelete(entry: IntervalEntry<T>): void {
@@ -289,10 +300,13 @@ export class AugmentedIntervalTree<T> extends IntervalIndexBase<T> {
     let minLo = node.entry.interval.lo;
     let maxHi = node.entry.interval.hi;
 
+    if (
+      node.height !== 1 + Math.max(heightOf(node.left), heightOf(node.right)) ||
+      Math.abs(heightOf(node.left) - heightOf(node.right)) > 1
+    ) {
+      return "augmented tree has a stale height or violates AVL balance";
+    }
     if (node.left !== null) {
-      if (node.left.priority > node.priority) {
-        return "augmented tree violates heap order";
-      }
       const left = this.inspectNode(node.left);
       if (typeof left === "string") {
         return left;
@@ -307,9 +321,6 @@ export class AugmentedIntervalTree<T> extends IntervalIndexBase<T> {
     }
 
     if (node.right !== null) {
-      if (node.right.priority > node.priority) {
-        return "augmented tree violates heap order";
-      }
       const right = this.inspectNode(node.right);
       if (typeof right === "string") {
         return right;

@@ -35,9 +35,16 @@ function pointKey(point: Point): string {
 }
 
 /**
+ * Default BBD-tree depth cap. The balanced decomposition has depth at most
+ * `3 log_{3/2}(n / leafSize) + 3`, which stays below this for every array-sized input, so the cap
+ * only binds when a caller lowers it.
+ */
+export const DEFAULT_MAX_DEPTH = 192;
+
+/**
  * O(1): validates `ApproximateOptions`. `dimensions` is required and must be a positive integer;
  * `epsilon` is required and must be finite and non-negative; `leafSize` defaults to 8 and
- * `maxDepth` to 32.
+ * `maxDepth` to `DEFAULT_MAX_DEPTH`.
  */
 export function resolveApproximateOptions(
   options: ApproximateOptions | undefined,
@@ -65,7 +72,7 @@ export function resolveApproximateOptions(
   if (leafSize < 1) {
     throw new RangeError("leafSize must be at least 1");
   }
-  const maxDepth = options.maxDepth ?? 32;
+  const maxDepth = options.maxDepth ?? DEFAULT_MAX_DEPTH;
   if (typeof maxDepth !== "number" || !Number.isInteger(maxDepth)) {
     throw new TypeError("maxDepth must be an integer");
   }
@@ -199,6 +206,9 @@ export abstract class ApproximateIndexBase<T>
       this._size--;
       this.onDelete(entry);
       this.touch();
+      if (this.entries.length - this._size > Math.max(32, this._size)) {
+        this.compact();
+      }
       return true;
     }
     return false;
@@ -312,10 +322,52 @@ export abstract class ApproximateIndexBase<T>
     if (active !== this._size) {
       return `size is ${this._size} but ${active} entries are active`;
     }
+    const indexed = this.validatePointIndex();
+    if (indexed !== true) {
+      return indexed;
+    }
     if (this.dirty) {
       return true;
     }
     return this.validateStructure();
+  }
+
+  /**
+   * O(n·d): the coordinate-keyed delete index must hold exactly the active entries, each under its
+   * own key and in insertion order, or `delete` would miss or misorder entries.
+   */
+  private validatePointIndex(): true | string {
+    let indexed = 0;
+    let lastSeq = -1;
+    for (const entry of this.entries) {
+      if (entry.seq <= lastSeq) {
+        return "entries are not in insertion order";
+      }
+      lastSeq = entry.seq;
+    }
+    for (const [key, bucket] of this._byPoint) {
+      if (bucket.length === 0) {
+        return "the point index holds an empty bucket";
+      }
+      let previous = -1;
+      for (const entry of bucket) {
+        if (!entry.active) {
+          return "the point index holds a deleted entry";
+        }
+        if (pointKey(entry.point) !== key) {
+          return "the point index files an entry under the wrong point";
+        }
+        if (entry.seq <= previous) {
+          return "the point index bucket is not in insertion order";
+        }
+        previous = entry.seq;
+        indexed++;
+      }
+    }
+    if (indexed !== this._size) {
+      return `the point index holds ${indexed} entries but size is ${this._size}`;
+    }
+    return true;
   }
 
   /** O(n): serializes the active entries in insertion order. */
@@ -352,6 +404,17 @@ export abstract class ApproximateIndexBase<T>
       throw new RangeError("metric must return a non-negative number");
     }
     return value;
+  }
+
+  /**
+   * O(n): drops deleted entries from the insertion-order list. Deletion leaves a tombstone so it
+   * stays O(1); compaction runs once the tombstones outnumber the live entries (and at each
+   * rebuild), so the list holds O(size) entries and compaction is amortized O(1) per deletion.
+   */
+  protected compact(): void {
+    if (this.entries.length !== this._size) {
+      this.entries = this.entries.filter((entry) => entry.active);
+    }
   }
 
   /** O(n): the live entries in insertion order. */

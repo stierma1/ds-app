@@ -24,6 +24,11 @@ function numericMin<T>(a: T, b: T): T {
     : b) as T;
 }
 
+/** O(1): levels a sparse table over `length` values stores (window widths 1, 2, 4, ... <= length). */
+export function levelCount(length: number): number {
+  return length === 0 ? 1 : 32 - Math.clz32(length);
+}
+
 /**
  * Sparse table over an idempotent aggregate. Every power-of-two window aggregate is stored, so a
  * range query combines two overlapping windows in `O(1)` after `O(n log n)` construction. The default
@@ -75,22 +80,27 @@ export class SparseTable<T>
     }
   }
 
-  /** O(n log n): builds every power-of-two window aggregate. */
+  /**
+   * O(n log n): builds every power-of-two window aggregate. The default numeric minimum accepts only
+   * numbers other than `NaN` (TypeError). A failed build leaves the previous contents untouched.
+   */
   build(values: Iterable<T>): void {
     const collected: T[] = [];
     for (const value of values) {
       assertDefined(value, "value");
-      if (this._numeric && typeof value === "number" && Number.isNaN(value)) {
-        throw new TypeError("numeric SparseTable values must not be NaN");
+      if (
+        this._numeric &&
+        (typeof value !== "number" || Number.isNaN(value))
+      ) {
+        throw new TypeError("numeric SparseTable values must be numbers, not NaN");
       }
       collected.push(value);
     }
-    this._values = collected;
-    this._size = collected.length;
-    this._levels = [collected.slice()];
+    // Build into locals so a throwing `combine` leaves the previous table untouched.
+    const levels: T[][] = [collected.slice()];
     let width = 1;
     while (width * 2 <= collected.length) {
-      const previous = this._levels[this._levels.length - 1] as T[];
+      const previous = levels[levels.length - 1] as T[];
       const next = new Array<T>(previous.length - width);
       for (let index = 0; index < next.length; index++) {
         next[index] = this._combine(
@@ -98,9 +108,12 @@ export class SparseTable<T>
           previous[index + width] as T,
         );
       }
-      this._levels.push(next);
+      levels.push(next);
       width *= 2;
     }
+    this._values = collected;
+    this._size = collected.length;
+    this._levels = levels;
     this.touch();
   }
 
@@ -150,6 +163,9 @@ export class SparseTable<T>
     }
     if (this._levels.length === 0) {
       return this._values.length === 0 ? true : "sparse table has no base level";
+    }
+    if (this._levels.length !== levelCount(this._values.length)) {
+      return "sparse table has the wrong number of levels";
     }
     const base = this._levels[0] as T[];
     if (base.length !== this._values.length) {

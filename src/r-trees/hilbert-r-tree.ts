@@ -839,7 +839,16 @@ export class HilbertRTree<T>
   /** O(n): checks records, occupancy, subtree containment, node levels, and exact LHV values. */
   override validate(): true | string {
     let active = 0;
+    let previousSeq = -1;
     for (const record of this.entries) {
+      if (
+        !Number.isInteger(record.seq) ||
+        record.seq <= previousSeq ||
+        record.seq >= this._nextSeq
+      ) {
+        return "entries are not in strictly increasing insertion order";
+      }
+      previousSeq = record.seq;
       if (record.value === undefined) {
         return "an entry has an undefined value";
       }
@@ -890,15 +899,26 @@ export class HilbertRTree<T>
       return;
     }
 
-    let node = this.root;
-    while (!node.leaf) {
+    const node = this.descendByKey(record.hilbert, 0);
+    node.entries.push(record);
+    refreshUp(node);
+    this.fixOverflow(node, record);
+  }
+
+  /**
+   * O(h·B): descends from the root to the node at `level` through the child with the smallest LHV
+   * at least as large as `key`, or the largest LHV when no child qualifies.
+   */
+  private descendByKey(key: bigint, level: number): HilbertNode<T> {
+    let node = this.root as HilbertNode<T>;
+    while (node.level > level) {
       let chosen = -1;
       let chosenLhv: bigint | null = null;
       let largestIndex = 0;
       let largestLhv = (node.children[0] as HilbertNode<T>).lhv;
       for (let index = 0; index < node.children.length; index++) {
         const child = node.children[index] as HilbertNode<T>;
-        if (child.lhv >= record.hilbert) {
+        if (child.lhv >= key) {
           if (chosen < 0 || child.lhv < (chosenLhv as bigint)) {
             chosen = index;
             chosenLhv = child.lhv;
@@ -911,10 +931,7 @@ export class HilbertRTree<T>
       }
       node = node.children[chosen < 0 ? largestIndex : chosen] as HilbertNode<T>;
     }
-
-    node.entries.push(record);
-    refreshUp(node);
-    this.fixOverflow(node, record);
+    return node;
   }
 
   /** O(h·B + splits): repairs an overfull node by Hilbert splitting and propagation. */
@@ -991,11 +1008,14 @@ export class HilbertRTree<T>
   }
 
   /**
-   * O(h + orphaned·h): walks from a leaf to the root, removes underfull nodes, and reinserts
-   * their records. Root collapse keeps the height minimal.
+   * O(h·(m·h·B + splits)): walks from a leaf to the root and detaches every underfull node. The
+   * entries of a detached leaf are reinserted as records and the children of a detached internal
+   * node as whole subtrees at their own level, so one deletion reinserts fewer than `m` items per
+   * level instead of every record below. A unary root collapses first, keeping the height minimal.
    */
   private condense(leaf: HilbertNode<T>): void {
     const orphans: HilbertRecord<T>[] = [];
+    const orphanNodes: HilbertNode<T>[] = [];
     let node: HilbertNode<T> | null = leaf;
     while (node !== null && node.parent !== null) {
       const parent: HilbertNode<T> = node.parent;
@@ -1005,7 +1025,15 @@ export class HilbertRTree<T>
         if (index >= 0) {
           parent.children.splice(index, 1);
         }
-        collectSubtree(node, orphans);
+        if (node.leaf) {
+          for (const entry of node.entries) {
+            if (entry.active) {
+              orphans.push(entry);
+            }
+          }
+        } else {
+          orphanNodes.push(...node.children);
+        }
         node.parent = null;
       } else {
         const bounds = nodeBounds(node);
@@ -1043,11 +1071,39 @@ export class HilbertRTree<T>
       }
     }
 
+    // Highest subtrees first, so lower orphans can land beneath them.
+    for (let index = orphanNodes.length - 1; index >= 0; index--) {
+      this.insertSubtree(orphanNodes[index] as HilbertNode<T>);
+    }
     for (const record of orphans) {
-      if (record.active) {
+      this.insertRecord(record);
+    }
+  }
+
+  /**
+   * O(h·B + splits): reinserts a detached subtree under a node one level above it, descending by
+   * LHV exactly like a record with the subtree's LHV as its key. A tree too short to hold it
+   * receives the subtree's records instead.
+   */
+  private insertSubtree(subtree: HilbertNode<T>): void {
+    subtree.parent = null;
+    if (this.root === null) {
+      this.root = subtree;
+      return;
+    }
+    if (this.root.level <= subtree.level) {
+      const records: HilbertRecord<T>[] = [];
+      collectSubtree(subtree, records);
+      for (const record of records) {
         this.insertRecord(record);
       }
+      return;
     }
+    const target = this.descendByKey(subtree.lhv, subtree.level + 1);
+    target.children.push(subtree);
+    subtree.parent = target;
+    refreshUp(target);
+    this.fixOverflow(target, subtree);
   }
 
   /** O(n) when it runs, amortized O(1) per delete: drops inactive records once they dominate. */

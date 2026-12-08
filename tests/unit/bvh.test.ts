@@ -868,3 +868,15 @@ test("BVH: validate detects corruption", () => {
   node.entries.push(node.entries[0]!);
   assert.equal(typeof corruptLeaf.validate(), "string");
 });
+
+test("BUG: BVH validate accepts records out of insertion order", () => {
+  const tree = new BVH<number>({ dimensions: 2, leafSize: 2 });
+  tree.build(Array.from({ length: 20 }, (_, index) => [box([index, 0], [index + 1, 1]), index] as [Bounds, number]));
+  const records = (tree as unknown as { entries: Array<{ seq: number }> }).entries;
+  [records[3], records[4]] = [records[4] as { seq: number }, records[3] as { seq: number }];
+  assert.notEqual(tree.validate(), true);
+  [records[3], records[4]] = [records[4] as { seq: number }, records[3] as { seq: number }];
+  assert.equal(tree.validate(), true);
+  (records[4] as { seq: number }).seq = (records[3] as { seq: number }).seq;
+  assert.notEqual(tree.validate(), true);
+});

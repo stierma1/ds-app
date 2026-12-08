@@ -85,7 +85,8 @@ export interface RangeMinimumQuery<T> {
 - `FenwickTree` requires an invertible aggregate (a group, default addition);
   `prefix(end)` folds `[0, end)`, `query` folds `[lo, hi)`, and `lowerBound`
   returns the smallest index whose prefix reaches `target`, which requires
-  non-negative values.
+  non-negative values. The default numeric group accepts only finite numbers
+  (`NaN` and infinities have no inverse) and throws `TypeError` otherwise.
 - `RangeMinimumQuery.query(lo, hi)` returns the index of the leftmost minimum
   in `[lo, hi)` under the comparator supplied at construction; `SparseTable`
   generalizes it to any idempotent aggregate.

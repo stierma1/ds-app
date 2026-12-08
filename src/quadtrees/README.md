@@ -65,7 +65,8 @@ new Octree<string>({ dimensions: 3, bounds3d });
 - `toArray()` and iteration yield active values in insertion order. Mutating a
   tree invalidates a live snapshot iterator with `ConcurrentModificationError`.
 - The deepest occupied cell depth is exposed as `depth`; an empty tree reports
-  `0`.
+  `0`. It is computed by a walk over the nodes (O(nodes)); the linear quadtree
+  answers in O(1) because every cell sits at `maxDepth`.
 - The `LinearQuadtree` resolves the universe at `maxDepth` bits per axis and
   ignores `leafCapacity`. Its cells live in a code-to-bucket map;
   `codesInOrder()` returns them in ascending Morton-code order (re-sorted in
@@ -92,8 +93,13 @@ metric. The box distance is computed in a scaled, allocation-free form, and the
 pruning slack is purely relative (about 2^-40 of the compared distances, plus a
 few subnormal ulps), so pruning works identically in universes from subnormal
 size to 1e308; reported results always use the exact closed predicate. The
-linear quadtree's queries visit every occupied cell because Morton cells are not
-range-separable by ordinary coordinate order.
+linear quadtree's queries measure every occupied cell because Morton cells are not
+range-separable by ordinary coordinate order; `nearest` then visits cells in
+increasing box distance through an O(c)-heapified queue and stops at the first
+prunable cell, so it scans O(c) cell boxes plus the buckets that can still hold a
+result, independent of the order in which cells were created. Bucket-tree cell
+midpoints are computed as `min + (max - min) / 2` (or `min / 2 + max / 2` when the
+span overflows), so a universe such as `[1e308, 1.7e308]` still splits evenly.
 
 ## Invariants
 
@@ -105,7 +111,8 @@ range-separable by ordinary coordinate order.
    point and keeps coincident points in a duplicate bucket.
 4. The active entry count equals `size`, and the shared entry list is compacted
    once tombstones reach the live count. Region/PR/octree leaves hold only live
-   entries and merge back after deletions. A deleted point-quadtree pivot is
+   entries and merge back after deletions, so every internal node holds more than
+   `leafCapacity` live entries. A deleted point-quadtree pivot is
    replaced by a coincident duplicate or, at `maxDepth`, an overflow entry;
    otherwise it stays as an unreported "ghost" pivot that only routes its live
    children, is revived by an equal insert, and is dropped when its subtree
@@ -117,7 +124,11 @@ range-separable by ordinary coordinate order.
    radius queries and by insertion sequence for region queries.
 
 `validate()` checks the size counter, stored points, universe containment, cell
-bounds, depth limits, child counts, parent/child consistency, leaf occupancy,
+bounds (the root cell must equal the universe), recorded node depths, depth limits,
+child counts, parent/child consistency, leaf occupancy, merged subdivisions (no
+internal node with `leafCapacity` or fewer entries), exact routing (cells are
+half-open: a point on a split plane must sit in the high-side cell), entry identity
+(each live entry stored exactly once and nothing else stored),
 ghost pivots (each must still have children and hold no entries, and their count
 must match), and the linear code index (a stale cached order is checked against
 a fresh sort rather than refreshed). It returns the first failure as a string and never mutates

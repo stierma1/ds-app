@@ -30,6 +30,67 @@ export class LinearCell<T> {
 }
 
 /**
+ * Binary min-heap of cell indexes keyed by a fixed distance array (ties by index). Built in O(c) by
+ * bottom-up heapify; `pop` is O(log c).
+ */
+class CellHeap {
+  private readonly keys: readonly number[];
+  private readonly heap: number[];
+
+  constructor(keys: readonly number[]) {
+    this.keys = keys;
+    this.heap = keys.map((_key, index) => index);
+    for (let index = (this.heap.length >> 1) - 1; index >= 0; index--) {
+      this.siftDown(index);
+    }
+  }
+
+  get size(): number {
+    return this.heap.length;
+  }
+
+  pop(): number {
+    const heap = this.heap;
+    const top = heap[0] as number;
+    const last = heap.pop() as number;
+    if (heap.length > 0) {
+      heap[0] = last;
+      this.siftDown(0);
+    }
+    return top;
+  }
+
+  private less(a: number, b: number): boolean {
+    const ka = this.keys[a] as number;
+    const kb = this.keys[b] as number;
+    return ka < kb || (ka === kb && a < b);
+  }
+
+  private siftDown(start: number): void {
+    const heap = this.heap;
+    let index = start;
+    while (true) {
+      const left = index * 2 + 1;
+      if (left >= heap.length) {
+        return;
+      }
+      const right = left + 1;
+      let smallest = left;
+      if (right < heap.length && this.less(heap[right] as number, heap[left] as number)) {
+        smallest = right;
+      }
+      if (!this.less(heap[smallest] as number, heap[index] as number)) {
+        return;
+      }
+      const swap = heap[index] as number;
+      heap[index] = heap[smallest] as number;
+      heap[smallest] = swap;
+      index = smallest;
+    }
+  }
+}
+
+/**
  * Linear quadtree: occupied leaves are Morton-coded cells at the fixed `maxDepth` resolution, held
  * in a code-to-bucket map. The ascending code order is materialized lazily (only when
  * `codesInOrder()` asks for it after the cell set changed), so insert and delete stay O(1) average
@@ -134,18 +195,27 @@ export class LinearQuadtree<T> extends QuadtreeBase<T> {
     if (!this.euclidean || this.cells.size === 0) {
       return this.scanNearest(point, k);
     }
-    const collector = new NearestCollector<T>(k);
+    // Visit cells nearest-first: O(c) to measure every cell and heapify, then one O(log c) pop per
+    // visited cell. Map order is insertion order, so a far-to-near insertion history would
+    // otherwise defeat pruning and scan every bucket (O(n) instead of O(c + b)). Once the nearest
+    // remaining cell can be pruned, so can every later one.
+    const cells: LinearCell<T>[] = [];
+    const distances: number[] = [];
     for (const cell of this.cells.values()) {
+      cells.push(cell);
+      distances.push(boundsDistance(point, cell.bounds));
+    }
+    const heap = new CellHeap(distances);
+    const collector = new NearestCollector<T>(k);
+    while (heap.size > 0) {
+      const index = heap.pop();
       if (
         collector.full &&
-        exceedsPruneBound(
-          boundsDistance(point, cell.bounds),
-          collector.threshold,
-        )
+        exceedsPruneBound(distances[index] as number, collector.threshold)
       ) {
-        continue;
+        break;
       }
-      for (const entry of cell.entries) {
+      for (const entry of (cells[index] as LinearCell<T>).entries) {
         if (entry.active) {
           collector.add(
             entry.value,
@@ -200,6 +270,7 @@ export class LinearQuadtree<T> extends QuadtreeBase<T> {
     }
     let previous: bigint | null = null;
     let active = 0;
+    const unclaimed = this.liveEntrySet();
     for (const code of codes) {
       if (previous !== null && previous >= code) {
         return "linear quadtree codes are not strictly increasing";
@@ -232,10 +303,14 @@ export class LinearQuadtree<T> extends QuadtreeBase<T> {
         ) {
           return "linear quadtree entry is stored in the wrong cell";
         }
+        const claimed = this.claimEntry(entry, unclaimed);
+        if (claimed !== true) {
+          return claimed;
+        }
         active++;
       }
     }
-    if (active !== this._size) {
+    if (active !== this._size || unclaimed.size !== 0) {
       return `linear quadtree has ${active} active entries but size is ${this._size}`;
     }
     return true;

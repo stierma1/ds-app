@@ -6,6 +6,7 @@ import {
   NearestCollector,
   pointInBounds,
   pointsEqual,
+  lowerBound,
   pruneTolerance,
   sortCandidates,
   validatePoint,
@@ -29,11 +30,6 @@ class CoverNode<T> {
   }
 }
 
-/** O(1): relative comparison tolerance for conservative radius checks in `validate()`. */
-function tolerance(radius: number): number {
-  return pruneTolerance(radius);
-}
-
 /** O(1): the cover distance at a level. Levels below the double exponent floor cover nothing. */
 function coverDistance(level: number): number {
   if (level < -1074) {
@@ -42,21 +38,22 @@ function coverDistance(level: number): number {
   return 2 ** level;
 }
 
-/** O(h): recomputes conservative cover radii from the insertion path upward. */
-function refreshRadii<T>(
+/**
+ * O(h): grows the radius of every node on the insertion path to cover the new point. The path is
+ * exactly the new point's ancestors, so each radius stays the exact maximum distance from its center
+ * to any descendant (an ancestor-sum bound such as `d(node, child) + child.radius` would widen with
+ * every level and weaken pruning as the tree grows).
+ */
+function growRadii<T>(
   path: readonly CoverNode<T>[],
-  distance: Metric,
+  reaches: readonly number[],
 ): void {
-  for (let index = path.length - 1; index >= 0; index--) {
+  for (let index = 0; index < path.length; index++) {
     const node = path[index] as CoverNode<T>;
-    let radius = 0;
-    for (const child of node.children) {
-      const bound = distance(node.entry.point, child.entry.point) + child.radius;
-      if (bound > radius) {
-        radius = bound;
-      }
+    const reach = reaches[index] as number;
+    if (reach > node.radius) {
+      node.radius = reach;
     }
-    node.radius = radius;
   }
 }
 
@@ -89,6 +86,7 @@ function insertCover<T>(
   }
 
   const path: CoverNode<T>[] = [root];
+  const reaches: number[] = [rootDistance];
   let node = root;
   while (true) {
     let chosen: CoverNode<T> | null = null;
@@ -96,7 +94,7 @@ function insertCover<T>(
     for (const child of node.children) {
       if (pointsEqual(child.entry.point, entry.point)) {
         child.bucket.push(entry);
-        refreshRadii(path, distance);
+        growRadii(path, reaches);
         return root;
       }
       const childDistance = distance(child.entry.point, entry.point);
@@ -111,14 +109,14 @@ function insertCover<T>(
     if (chosen !== null) {
       node = chosen;
       path.push(node);
+      reaches.push(chosenDistance);
       continue;
     }
     const child = new CoverNode(entry, node.level - 1);
     node.children.push(child);
-    path.push(child);
     break;
   }
-  refreshRadii(path, distance);
+  growRadii(path, reaches);
   return root;
 }
 
@@ -214,7 +212,14 @@ export class CoverTree<T> extends PointIndexBase<T> {
     k: number,
   ): DistanceCandidate<T>[] {
     const collector = new NearestCollector<T>(k);
-    this.nearestNode(this._root, point, collector);
+    if (this._root !== null) {
+      this.nearestNode(
+        this._root,
+        point,
+        this.distance(point, this._root.entry.point),
+        collector,
+      );
+    }
     return collector.results();
   }
 
@@ -223,7 +228,15 @@ export class CoverTree<T> extends PointIndexBase<T> {
     radius: number,
   ): DistanceCandidate<T>[] {
     const candidates: DistanceCandidate<T>[] = [];
-    this.rangeNode(this._root, point, radius, candidates);
+    if (this._root !== null) {
+      this.rangeNode(
+        this._root,
+        point,
+        this.distance(point, this._root.entry.point),
+        radius,
+        candidates,
+      );
+    }
     return sortCandidates(candidates);
   }
 
@@ -234,7 +247,7 @@ export class CoverTree<T> extends PointIndexBase<T> {
     if (this._root === null) {
       return "cover-tree root is missing";
     }
-    const inspection = this.inspectNode(this._root);
+    const inspection = this.inspectNode(this._root, []);
     if (typeof inspection === "string") {
       return inspection;
     }
@@ -282,23 +295,18 @@ export class CoverTree<T> extends PointIndexBase<T> {
     }
   }
 
+  /**
+   * Best-first branch and bound. `centerDistance` is the caller's distance from the query to this
+   * node's center. A child is skipped only when its lower bound `d(query, center) - radius` exceeds
+   * the current k-th distance by more than the operands' rounding slack, so exact ties survive. An
+   * overflowed (Infinity) center distance gives no usable bound and never prunes.
+   */
   private nearestNode(
-    node: CoverNode<T> | null,
+    node: CoverNode<T>,
     point: Point,
+    centerDistance: number,
     collector: NearestCollector<T>,
   ): void {
-    if (node === null) {
-      return;
-    }
-    const centerDistance = this.distance(point, node.entry.point);
-    if (
-      collector.full &&
-      centerDistance - node.radius >
-        collector.threshold +
-          pruneTolerance(centerDistance, node.radius, collector.threshold)
-    ) {
-      return;
-    }
     if (node.entry.active) {
       collector.add(node.entry.value, centerDistance, node.entry.seq);
     }
@@ -307,50 +315,44 @@ export class CoverTree<T> extends PointIndexBase<T> {
         collector.add(entry.value, centerDistance, entry.seq);
       }
     }
+    if (node.children.length === 0) {
+      return;
+    }
     const children = node.children
-      .map((child) => ({
-        child,
-        bound:
-          this.distance(point, child.entry.point) - child.radius,
-      }))
+      .map((child) => {
+        const distance = this.distance(point, child.entry.point);
+        return { child, distance, bound: lowerBound(distance, child.radius) };
+      })
       .sort((a, b) => a.bound - b.bound);
     for (const item of children) {
       if (
         collector.full &&
         item.bound >
           collector.threshold +
-            pruneTolerance(item.bound, collector.threshold)
+            pruneTolerance(item.distance, item.child.radius, collector.threshold)
       ) {
+        // Children are sorted by lower bound, so every later child is pruned as well.
         break;
       }
-      this.nearestNode(item.child, point, collector);
+      this.nearestNode(item.child, point, item.distance, collector);
     }
   }
 
   private rangeNode(
-    node: CoverNode<T> | null,
+    node: CoverNode<T>,
     point: Point,
+    centerDistance: number,
     radius: number,
     found: DistanceCandidate<T>[],
   ): void {
-    if (node === null) {
-      return;
-    }
-    const centerDistance = this.distance(point, node.entry.point);
-    if (
-      centerDistance - node.radius >
-      radius + pruneTolerance(centerDistance, node.radius, radius)
-    ) {
-      return;
-    }
-    if (node.entry.active && withinRadius(centerDistance, radius)) {
-      found.push({
-        value: node.entry.value,
-        distance: centerDistance,
-        seq: node.entry.seq,
-      });
-    }
     if (withinRadius(centerDistance, radius)) {
+      if (node.entry.active) {
+        found.push({
+          value: node.entry.value,
+          distance: centerDistance,
+          seq: node.entry.seq,
+        });
+      }
       for (const entry of node.bucket) {
         if (entry.active) {
           found.push({
@@ -364,56 +366,66 @@ export class CoverTree<T> extends PointIndexBase<T> {
     for (const child of node.children) {
       const childDistance = this.distance(point, child.entry.point);
       if (
-        childDistance - child.radius <=
+        lowerBound(childDistance, child.radius) <=
         radius + pruneTolerance(childDistance, child.radius, radius)
       ) {
-        this.rangeNode(child, point, radius, found);
+        this.rangeNode(child, point, childDistance, radius, found);
       }
     }
   }
 
-  private inspectNode(node: CoverNode<T>): { active: number } | string {
+  /**
+   * O(n·h): checks levels, buckets, and that every descendant lies inside the ball of each
+   * ancestor. Radii are exact maxima of the same distance calls, so the check needs no slack.
+   */
+  private inspectNode(
+    node: CoverNode<T>,
+    ancestors: CoverNode<T>[],
+  ): { active: number } | string {
     if (!Number.isInteger(node.level)) {
       return "cover-tree level is not an integer";
     }
-    if (!Number.isFinite(node.radius) || node.radius < 0) {
-      return "cover-tree radius is not a finite non-negative number";
+    if (Number.isNaN(node.radius) || node.radius < 0) {
+      return "cover-tree radius is not a non-negative number";
     }
     try {
       validatePoint(node.entry.point, this.dimensions, "cover-tree center");
     } catch (error) {
       return error instanceof Error ? error.message : "invalid cover-tree center";
     }
+    for (const ancestor of ancestors) {
+      if (this.distance(ancestor.entry.point, node.entry.point) > ancestor.radius) {
+        return "cover-tree radius does not cover a descendant";
+      }
+    }
 
     let active = node.entry.active ? 1 : 0;
     for (const entry of node.bucket) {
-      if (!entry.active) {
-        continue;
-      }
       if (!pointsEqual(entry.point, node.entry.point)) {
         return "cover-tree bucket entry is not coincident with its center";
       }
-      active++;
+      if (entry.active) {
+        active++;
+      }
     }
 
-    for (const child of node.children) {
-      if (child.level >= node.level) {
-        return "cover-tree child level is not below its parent";
-      }
-      const inspection = this.inspectNode(child);
-      if (typeof inspection === "string") {
-        return inspection;
-      }
-      const bound =
-        this.distance(node.entry.point, child.entry.point) + child.radius;
-      if (bound > node.radius + tolerance(node.radius)) {
-        return "cover-tree radius does not cover a child";
-      }
-      active += inspection.active;
-    }
-
-    if (node.children.length === 0 && node.radius > tolerance(node.radius)) {
+    if (node.children.length === 0 && node.radius !== 0) {
       return "cover-tree leaf has a positive radius";
+    }
+    ancestors.push(node);
+    try {
+      for (const child of node.children) {
+        if (child.level >= node.level) {
+          return "cover-tree child level is not below its parent";
+        }
+        const inspection = this.inspectNode(child, ancestors);
+        if (typeof inspection === "string") {
+          return inspection;
+        }
+        active += inspection.active;
+      }
+    } finally {
+      ancestors.pop();
     }
     return { active };
   }

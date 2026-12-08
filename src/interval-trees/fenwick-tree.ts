@@ -46,6 +46,8 @@ export class FenwickTree<T>
   private readonly _add: (a: T, b: T) => T;
   private readonly _subtract: (a: T, b: T) => T;
   private readonly _identity: T;
+  /** True for the default numeric group, whose elements must be finite numbers. */
+  private readonly _numeric: boolean;
   private _values: T[] = [];
   private _tree: T[] = [];
   /** Number of stored values that are not finite non-negative numbers; drives `lowerBound`. */
@@ -72,19 +74,37 @@ export class FenwickTree<T>
     this._identity = resolved.identity !== undefined
       ? resolved.identity
       : (0 as unknown as T);
+    this._numeric = resolved.add === undefined && resolved.subtract === undefined;
     if (iterable) {
       this.build(options as Iterable<T>);
     }
   }
 
-  /** O(n): builds the tree from `values`. */
+  /**
+   * O(n): builds the tree from `values`. The default numeric group accepts only finite numbers
+   * (TypeError otherwise): `NaN` and infinities have no inverse, so a range answer computed as a
+   * prefix difference would be `NaN`. A failed build leaves the previous contents untouched.
+   */
   build(values: Iterable<T>): void {
     const collected: T[] = [];
     for (const value of values) {
       assertDefined(value, "value");
+      this.assertElement(value, "value");
       collected.push(value);
     }
+    const tree = new Array<T>(collected.length + 1);
+    tree[0] = this._identity;
+    for (let index = 1; index <= collected.length; index++) {
+      tree[index] = collected[index - 1] as T;
+    }
+    for (let index = 1; index <= collected.length; index++) {
+      const parent = index + (index & -index);
+      if (parent <= collected.length) {
+        tree[parent] = this._add(tree[parent] as T, tree[index] as T);
+      }
+    }
     this._values = collected;
+    this._tree = tree;
     this._size = collected.length;
     this._budget.reset();
     for (const value of collected) {
@@ -94,30 +114,34 @@ export class FenwickTree<T>
       (value) =>
         typeof value !== "number" || !Number.isFinite(value) || value < 0,
     ).length;
-    this._tree = new Array<T>(collected.length + 1);
-    this._tree[0] = this._identity;
-    for (let index = 1; index <= collected.length; index++) {
-      this._tree[index] = collected[index - 1] as T;
-    }
-    for (let index = 1; index <= collected.length; index++) {
-      const parent = index + (index & -index);
-      if (parent <= collected.length) {
-        this._tree[parent] = this._add(
-          this._tree[parent] as T,
-          this._tree[index] as T,
-        );
-      }
-    }
     this.touch();
   }
 
-  /** O(log n): adds `delta` to the element at `index`. */
+  /** O(1): the default numeric group admits only finite numbers. */
+  private assertElement(value: T, name: string): void {
+    if (
+      this._numeric &&
+      (typeof value !== "number" || !Number.isFinite(value))
+    ) {
+      throw new TypeError(`${name} must be a finite number`);
+    }
+  }
+
+  /**
+   * O(log n): adds `delta` to the element at `index`. With the default numeric group, `delta` must be
+   * a finite number (TypeError) and the new element must stay finite (RangeError, nothing changes).
+   */
   update(index: number, delta: T): void {
     assertDefined(delta, "delta");
+    this.assertElement(delta, "delta");
     assertInteger(index);
     assertInRange(index, 0, this._values.length - 1);
     const previous = this._values[index];
-    this._values[index] = this._add(previous as T, delta);
+    const next = this._add(previous as T, delta);
+    if (this._numeric && !Number.isFinite(next as unknown as number)) {
+      throw new RangeError("update would make the element overflow to a non-finite value");
+    }
+    this._values[index] = next;
     this._budget.record(delta);
     this._budget.countOperation();
     const current = this._values[index];

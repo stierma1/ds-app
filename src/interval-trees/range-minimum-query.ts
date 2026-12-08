@@ -8,6 +8,7 @@ import {
   serializeRecord,
 } from "../core/index.ts";
 import type { Comparator } from "../core/index.ts";
+import { levelCount } from "./sparse-table.ts";
 import type { RangeMinimumQueryOptions } from "./types.ts";
 
 function isIterable<T>(value: unknown): value is Iterable<T> {
@@ -64,7 +65,10 @@ export class RangeMinimumQuery<T> {
     return this._values.length;
   }
 
-  /** O(n log n): builds the index of the leftmost minimum of every power-of-two window. */
+  /**
+   * O(n log n): builds the index of the leftmost minimum of every power-of-two window. A failed build
+   * (for example a comparator TypeError) leaves the previous contents untouched.
+   */
   build(values: Iterable<T>): void {
     const collected: T[] = [];
     for (const value of values) {
@@ -74,21 +78,24 @@ export class RangeMinimumQuery<T> {
       }
       collected.push(value);
     }
-    this._values = collected;
-    this._levels = [collected.map((_value, index) => index)];
+    // Build into locals so a throwing comparator leaves the previous index untouched.
+    const levels: number[][] = [collected.map((_value, index) => index)];
     let width = 1;
     while (width * 2 <= collected.length) {
-      const previous = this._levels[this._levels.length - 1] as number[];
+      const previous = levels[levels.length - 1] as number[];
       const next = new Array<number>(previous.length - width);
       for (let index = 0; index < next.length; index++) {
         next[index] = this.choose(
+          collected,
           previous[index] as number,
           previous[index + width] as number,
         );
       }
-      this._levels.push(next);
+      levels.push(next);
       width *= 2;
     }
+    this._values = collected;
+    this._levels = levels;
   }
 
   /**
@@ -109,7 +116,7 @@ export class RangeMinimumQuery<T> {
     const level = 31 - Math.clz32(length);
     const span = 1 << level;
     const table = this._levels[level] as number[];
-    return this.choose(table[lo] as number, table[hi - span] as number);
+    return this.choose(this._values, table[lo] as number, table[hi - span] as number);
   }
 
   /** O(1): the leftmost minimum value in `[lo, hi)`. */
@@ -126,6 +133,9 @@ export class RangeMinimumQuery<T> {
   validate(): true | string {
     if (this._levels.length === 0) {
       return this._values.length === 0 ? true : "RMQ has no base level";
+    }
+    if (this._levels.length !== levelCount(this._values.length)) {
+      return "RMQ has the wrong number of levels";
     }
     const base = this._levels[0] as number[];
     if (base.length !== this._values.length) {
@@ -145,6 +155,7 @@ export class RangeMinimumQuery<T> {
       }
       for (let index = 0; index < current.length; index++) {
         const expected = this.choose(
+          this._values,
           previous[index] as number,
           previous[index + width] as number,
         );
@@ -180,11 +191,8 @@ export class RangeMinimumQuery<T> {
     return query;
   }
 
-  private choose(left: number, right: number): number {
-    const order = this._compare(
-      this._values[left] as T,
-      this._values[right] as T,
-    );
+  private choose(values: readonly T[], left: number, right: number): number {
+    const order = this._compare(values[left] as T, values[right] as T);
     return order <= 0 ? left : right;
   }
 }

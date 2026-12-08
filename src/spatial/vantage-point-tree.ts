@@ -3,7 +3,9 @@ import type { Bounds, Point } from "../core/index.ts";
 import { PointIndexBase } from "./base.ts";
 import {
   NearestCollector,
+  lowerBound,
   pruneTolerance,
+  shellLowerBound,
   sortCandidates,
   withinRadius,
 } from "./geometry.ts";
@@ -223,19 +225,20 @@ export class VantagePointTree<T> extends PointIndexBase<T> {
       }
     }
     // Visit the side that contains the query first: it usually tightens the threshold enough to
-    // prune the other side.
+    // prune the other side. A side is skipped only when its triangle-inequality lower bound exceeds
+    // the k-th distance by more than the rounding slack; overflowed distances never prune.
     if (distance <= node.radius) {
       this.nearestNode(node.left, point, collector);
       const threshold = collector.threshold;
       const slack = pruneTolerance(distance, node.radius, threshold);
-      if (distance + threshold >= node.radius - slack) {
+      if (!(shellLowerBound(distance, node.radius) > threshold + slack)) {
         this.nearestNode(node.right, point, collector);
       }
     } else {
       this.nearestNode(node.right, point, collector);
       const threshold = collector.threshold;
       const slack = pruneTolerance(distance, node.radius, threshold);
-      if (distance - threshold <= node.radius + slack) {
+      if (!(lowerBound(distance, node.radius) > threshold + slack)) {
         this.nearestNode(node.left, point, collector);
       }
     }
@@ -272,17 +275,17 @@ export class VantagePointTree<T> extends PointIndexBase<T> {
       }
     }
     const slack = pruneTolerance(distance, node.radius, radius);
-    if (distance - radius <= node.radius + slack) {
+    if (lowerBound(distance, node.radius) <= radius + slack) {
       this.rangeNode(node.left, point, radius, found);
     }
-    if (distance + radius >= node.radius - slack) {
+    if (shellLowerBound(distance, node.radius) <= radius + slack) {
       this.rangeNode(node.right, point, radius, found);
     }
   }
 
   private inspectNode(node: VpNode<T>): { count: number } | string {
-    if (!Number.isFinite(node.radius) || node.radius < 0) {
-      return "vantage-point radius is not a finite non-negative number";
+    if (Number.isNaN(node.radius) || node.radius < 0) {
+      return "vantage-point radius is not a non-negative number";
     }
     if (!node.entry.active) {
       return "vantage-point tree contains an inactive entry";

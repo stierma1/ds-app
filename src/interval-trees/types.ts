@@ -29,7 +29,10 @@ export interface IntervalIndex<T> extends Container<[Interval, T]> {
   enclosing(point: number): T[];
 }
 
-/** Options shared by the dynamic interval trees; `seed` makes the treap layout reproducible. */
+/**
+ * Options shared by the interval trees. `seed` is accepted for compatibility and ignored: the
+ * augmented tree is a deterministic AVL tree.
+ */
 export interface IntervalTreeOptions {
   seed?: number;
 }

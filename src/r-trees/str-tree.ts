@@ -302,13 +302,27 @@ export class STRTree<T>
   }
 
   /**
-   * O(n): checks the packing invariants: equal leaf depth, every node non-empty and at most `B`
-   * items, every non-root node at least `ceil(B / 2)` items, exact MBRs, and that each record is
-   * stored exactly once.
+   * O(n): checks the records (insertion order, defined values, valid boxes) and the packing
+   * invariants: equal leaf depth, every node non-empty and at most `B` items, every non-root node
+   * at least `ceil(B / 2)` items, exact MBRs, and that each record is stored exactly once.
    */
   override validate(): true | string {
     if (this.records.length !== this._size) {
       return `size is ${this._size} but ${this.records.length} entries are stored`;
+    }
+    for (let index = 0; index < this.records.length; index++) {
+      const record = this.records[index] as STRRecord<T>;
+      if (record.seq !== index) {
+        return "entries are not in insertion order";
+      }
+      if (record.value === undefined) {
+        return "an entry has an undefined value";
+      }
+      try {
+        validateBounds(record.bounds, this.dimensions);
+      } catch (error) {
+        return error instanceof Error ? error.message : "an entry has invalid bounds";
+      }
     }
     if (this._size === 0) {
       return this.root === null ? true : "str-tree root is not empty";
