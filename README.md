@@ -201,7 +201,10 @@ pairwise overlap). Part 21 `approximate` is complete with `BBDTree`,
 epsilon-bounded range and nearest-neighbour queries, annulus queries, and
 core-set width, diameter, extent, and minimum-enclosing-ball constructions.
 Phase 5 is complete except for the FM-index, which is deferred to Phase 7
-because it depends on Part 26. All Phase 4 modules pass
+because it depends on Part 26. Phase 7 has started: Part 25 `dynamic-trees` is
+complete with `LinkCutTree`, `EulerTourTree`, and `TopTree`, covering path and
+subtree aggregates, evert/reroot, LCA, lazy path updates, validation, and
+serialization. All Phase 4 modules pass
 one shared ordered-map conformance suite and the Phase 4 exit criteria are
 covered by automated tests and benchmarks.
 `balanced-trees` ships the AVL, red-black, and weight-balanced trees,
@@ -567,6 +570,13 @@ static Part 3 and Part 25 algorithms after every update; succinct structures
 meet their bit budgets; I/O-model structures meet their transfer bounds under
 the simulated block store; kinetic structures match from-scratch recomputation
 at every event.
+
+**Status:** Part 25 `dynamic-trees` is done. `tests/unit/dynamic-trees.test.ts`
+differential-tests link/cut/connectivity, parent/root, LCA, path aggregates,
+subtree and tree aggregates, and rerooting against a naive rebuilt forest after
+every random operation, and covers lazy path updates, corruption detection,
+serialization, and a 100,000-node path. Run
+`npm run benchmark:phase7-dynamic-trees` for construction and query timings.
 
 ---
 

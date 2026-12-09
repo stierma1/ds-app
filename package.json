@@ -13,6 +13,7 @@
     "./bsp": "./src/bsp/index.ts",
     "./core": "./src/core/index.ts",
     "./depq": "./src/depq/index.ts",
+    "./dynamic-trees": "./src/dynamic-trees/index.ts",
     "./finger-search-trees": "./src/finger-search-trees/index.ts",
     "./graphs": "./src/graphs/index.ts",
     "./hash-tables": "./src/hash-tables/index.ts",
@@ -63,7 +64,8 @@
     "benchmark:phase6-r-plus-trees": "node benchmarks/phase6-r-plus-trees.ts",
     "benchmark:phase6-r-trees": "node benchmarks/phase6-r-trees.ts",
     "benchmark:phase6-r-star-trees": "node benchmarks/phase6-r-star-trees.ts",
-    "benchmark:phase6-spatial": "node benchmarks/phase6-spatial.ts"
+    "benchmark:phase6-spatial": "node benchmarks/phase6-spatial.ts",
+    "benchmark:phase7-dynamic-trees": "node benchmarks/phase7-dynamic-trees.ts"
   },
   "engines": {
     "node": ">=22.18"

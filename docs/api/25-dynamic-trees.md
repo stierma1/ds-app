@@ -1,6 +1,6 @@
 # Part 25 — Dynamic Trees
 
-**Module:** `ds-app/dynamic-trees` · **Source:** `src/dynamic-trees/` · **Status:** planned
+**Module:** `ds-app/dynamic-trees` · **Source:** `src/dynamic-trees/` · **Status:** done
 
 ## Scope
 
