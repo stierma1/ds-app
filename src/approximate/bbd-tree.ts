@@ -618,7 +618,11 @@ export class BBDTree<T> extends ApproximateIndexBase<T> {
     const stack: BbdNode<T>[] = [this._root];
     while (stack.length > 0) {
       const node = stack.pop() as BbdNode<T>;
-      if (!boundsIntersect(node.inner, target)) {
+      // Arya-Mount approximate range search: prune on the EXACT box, report on the widened one.
+      // A cell that misses the exact box holds nothing that must be reported; a cell inside the
+      // widened box is reported whole. Only cells that meet the exact box and cross the widened
+      // boundary are opened, which is what bounds the cost by O(log n + ε^{-(d-1)} + k).
+      if (!boundsIntersect(node.inner, bounds)) {
         continue;
       }
       if (boundsContains(target, node.inner)) {

@@ -5,9 +5,11 @@
 ## Scope
 
 Space-decomposition trees that split a region into quadrants (2D) or octants
-(3D): region quadtrees, point quadtrees, PR quadtrees, linear quadtrees, and
-octrees. They support point insertion, region queries, and nearest-neighbor
-search.
+(3D): point quadtrees, PR (point-region) bucket quadtrees, linear quadtrees,
+and octrees. They support point insertion, region queries, and nearest-neighbor
+search. All of them index points; raster (image) region quadtrees, which
+decompose a pixel grid into uniform-colour blocks, are not provided by this
+library — see the PR quadtree and linear quadtree notes below.
 
 ## Common API
 
@@ -55,26 +57,36 @@ ties.
 
 | Structure | `insert` | `delete` | Region query | `nearest` | Space |
 |-----------|----------|----------|--------------|-----------|-------|
-| `RegionQuadtree` | O(depth), worst O(n) | O(depth), worst O(n) | O(√n + k) avg, O(n) worst | O(n) worst | O(n + cells) |
-| `PointQuadtree` | O(depth) avg, O(n) worst | O(depth) avg, O(n) worst | O(depth + k) avg, O(n) worst | O(n) worst | O(n) |
-| `PRQuadtree` | O(depth), worst O(n) | O(depth), worst O(n) | O(depth + k) avg, O(n) worst | O(n) worst | O(n) |
+| `PointQuadtree` | O(depth) avg, O(n) worst | O(depth) avg, O(n) worst | O(depth + n^0.56 + k) avg, O(n) worst | O(n) worst | O(n) |
+| `PRQuadtree` | O(depth), worst O(n) | O(depth), worst O(n) | O(depth + √n + k) avg, O(n) worst | O(n) worst | O(n) |
 | `LinearQuadtree` | O(1) average | O(b) | O(c + k) | O(c + b) | O(n + c) |
-| `Octree` | O(depth), worst O(n) | O(depth), worst O(n) | O(depth + k) avg, O(n) worst | O(n) worst | O(n) |
+| `Octree` | O(depth), worst O(n) | O(depth), worst O(n) | O(depth + n^(2/3) + k) avg, O(n) worst | O(n) worst | O(n) |
 
 Definitions: `n` points, `k` reported results, `c` occupied cells, `b` a bucket's size, `depth` = subdivision depth
-(≤ `maxDepth`), which is `O(log(coordinate range / cell size))`. Region
-quadtrees can use space proportional to the occupied boundary rather than `n`;
-the table lists the point-set case.
+(≤ `maxDepth`), which is `O(log(coordinate range / cell size))`.
+
+Region-query bounds are averages for uniformly distributed points (random
+insertion order for the point quadtree) and arbitrary query boxes. The middle
+term counts the cells a box boundary crosses without containing any reported
+point: `n^(1-1/d)` for the bucket trees (√n in 2D, n^(2/3) in the octree) and
+the partial-match exponent `(√17 − 3)/2 ≈ 0.56` for the point quadtree. It is
+reached by long thin boxes (a slab one cell thick across the universe reports
+almost nothing but crosses that many cells). For boxes of bounded aspect ratio
+the boundary cells are O(k), so such queries cost O(depth + k). Skewed or
+clustered data can reach the O(n) worst case.
 
 ### Notes
 
-- **Region quadtree:** decomposes the universe into uniform regions; leaves are
-  empty or hold points. Point operations follow the root-to-leaf path. It is a
-  point index here, not a raster/image API.
 - **Point quadtree:** each node stores a point and splits the plane into four
   quadrants at that point; shape depends on insertion order.
 - **PR quadtree:** splits the region into four equal quadrants; points live in
-  leaves, which split on capacity overflow.
+  leaves, which split when they exceed `leafCapacity` (so `leafCapacity: 1` is
+  the classic PR quadtree and larger values give a bucket PR quadtree), and
+  siblings merge back into one leaf after deletions. It is the library's only
+  pointer-based 2D bucket quadtree: an earlier `RegionQuadtree` class ran the
+  identical algorithm and has been removed. `PRQuadtree.deserialize` still
+  accepts a legacy payload tagged `"RegionQuadtree"` and rebuilds it as a PR
+  quadtree, which re-serializes with the `"PRQuadtree"` tag.
 - **Linear quadtree:** stores leaf cells as Morton codes in a sorted array or
   B-tree; no pointers, compact encoding, good for disk storage.
 - **Octree:** the 3D analogue with eight children; used for point clouds,
@@ -103,5 +115,7 @@ tree.validate();                           // true
 - Points outside the universe throw `RangeError`; boundary points are included.
 - Duplicate and collinear points respect `maxDepth` without infinite splitting.
 - Linear quadtree and pointer-based PR quadtree return the same results.
+- `PRQuadtree.deserialize` accepts the legacy `"RegionQuadtree"` tag; other
+  classes reject it.
 - Octree behavior mirrors the quadtree suite in 3D.
 - `validate()` detects a point outside its cell and a broken parent link.

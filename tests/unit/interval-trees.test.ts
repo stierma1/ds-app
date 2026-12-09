@@ -992,3 +992,99 @@ test("BUG: AugmentedIntervalTree is a treap, so its O(log n) height is only expe
     assert.equal(tree.validate(), true);
   }
 });
+
+test("BUG: RangeTree delete matches values with SameValueZero, so a stored NaN can be deleted", () => {
+  const tree = new RangeTree<number>();
+  tree.insert(1, Number.NaN);
+  tree.insert(1, 7);
+  tree.insert(1, Number.NaN);
+  assert.equal(tree.delete(1, Number.NaN), true);
+  assert.equal(tree.validate(), true);
+  assert.equal(tree.size, 2);
+  assert.ok(Number.isNaN(tree.toArray()[1] as number), "the later NaN stays");
+  assert.equal(tree.delete(1, Number.NaN), true);
+  assert.equal(tree.delete(1, Number.NaN), false);
+  assert.deepEqual(tree.toArray(), [7]);
+  const zero = new RangeTree<number>([[0, -0]]);
+  assert.equal(zero.delete(-0, 0), true);
+  assert.equal(zero.size, 0);
+});
+
+test("BUG: RangeTree delete does not scan the entries sharing its key", () => {
+  const count = 10_000;
+  const tree = new RangeTree<number>();
+  for (let value = 0; value < count; value++) {
+    tree.insert(5, value);
+  }
+  const target = tree as unknown as { sorted: unknown[] };
+  let reads = 0;
+  target.sorted = new Proxy(target.sorted, {
+    get(array, property, receiver) {
+      if (typeof property === "string" && /^\d+$/.test(property)) {
+        reads++;
+      }
+      return Reflect.get(array, property, receiver);
+    },
+  });
+  // The last-inserted duplicate sits at the end of the key group: the old delete walked all of it.
+  assert.equal(tree.delete(5, count - 1), true);
+  assert.ok(reads < 100, `delete read ${reads} sorted slots among ${count} duplicates of its key`);
+  assert.equal(tree.delete(5, -1), false);
+  assert.ok(reads < 100, `a missing value read ${reads} sorted slots`);
+  assert.equal(tree.size, count - 1);
+  assert.equal(tree.validate(), true);
+});
+
+test("RangeTree deletion index keeps earliest-first semantics against a model", () => {
+  const random = seeded(0x5a3e);
+  const tree = new RangeTree<string>();
+  const model: Array<{ key: number; value: string; seq: number }> = [];
+  let seq = 0;
+  for (let step = 0; step < 3000; step++) {
+    const key = randomInt(random, 0, 5) - (random() < 0.1 ? 0.5 : 0);
+    const value = `v${randomInt(random, 0, 4)}`;
+    if (random() < 0.55) {
+      tree.insert(key, value);
+      model.push({ key, value, seq: seq++ });
+    } else {
+      const byValue = random() < 0.5;
+      const index = model.findIndex(
+        (item) => item.key === key && (!byValue || item.value === value),
+      );
+      assert.equal(tree.delete(key, byValue ? value : undefined), index >= 0);
+      if (index >= 0) {
+        model.splice(index, 1);
+      }
+    }
+    if (step % 250 === 0) {
+      assert.equal(tree.validate(), true);
+    }
+  }
+  const expected = [...model]
+    .sort((a, b) => a.key - b.key || a.seq - b.seq)
+    .map((item) => item.value);
+  assert.deepEqual(tree.toArray(), expected);
+  assert.equal(tree.validate(), true);
+  const restored = RangeTree.deserialize<string>(tree.serialize());
+  assert.deepEqual(restored.toArray(), expected);
+  assert.equal(restored.validate(), true);
+});
+
+test("RangeTree validate detects a corrupted deletion index", () => {
+  const tree = new RangeTree<string>([[1, "a"], [1, "b"], [2, "c"]]);
+  assert.equal(tree.validate(), true);
+  (tree as unknown as { byKey: Map<number, unknown> }).byKey.delete(2);
+  assert.equal(typeof tree.validate(), "string");
+
+  const order = new RangeTree<string>([[1, "a"], [1, "b"]]);
+  const bucket = (order as unknown as {
+    byKey: Map<number, { head: { entry: unknown }; tail: { entry: unknown } }>;
+  }).byKey.get(1);
+  assert.ok(bucket !== undefined);
+  if (bucket !== undefined) {
+    const first = bucket.head.entry;
+    bucket.head.entry = bucket.tail.entry;
+    bucket.tail.entry = first;
+  }
+  assert.equal(typeof order.validate(), "string");
+});

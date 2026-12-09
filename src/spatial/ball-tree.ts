@@ -253,8 +253,9 @@ function insertBall<T>(
 
 /**
  * Metric ball tree. Leaves hold up to `leafSize` entries inside one enclosing ball; internal
- * nodes store a center point and a conservative radius that covers every descendant. Splits use
- * the farthest pair from the first entry, which works in any metric space.
+ * nodes store a central entry and the exact maximum distance from it to every descendant. Splits
+ * use two far-apart poles found by farthest-point passes, which works in any metric space; the
+ * whole tree is rebuilt each time its size doubles so early centers keep describing the data.
  *
  * Nearest-neighbour and metric-radius queries use the triangle-inequality lower bound
  * `d(query, center) - radius`. Orthogonal box queries use the Euclidean ball-box lower bound, or an
@@ -396,7 +397,18 @@ export class BallTree<T> extends PointIndexBase<T> {
     if (inspection.active !== this._size) {
       return `ball-tree has ${inspection.active} active entries but size is ${this._size}`;
     }
-    return true;
+    const stored: SpatialEntry<T>[] = [];
+    const stack: BallNode<T>[] = [this._root];
+    while (stack.length > 0) {
+      const node = stack.pop() as BallNode<T>;
+      if (node.entries !== null) {
+        stored.push(...node.entries);
+      }
+      for (const child of node.children ?? []) {
+        stack.push(child);
+      }
+    }
+    return this.checkStoredEntries(stored, "ball-tree");
   }
 
   private rebuildTree(): void {

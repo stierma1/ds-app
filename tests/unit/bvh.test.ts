@@ -880,3 +880,71 @@ test("BUG: BVH validate accepts records out of insertion order", () => {
   (records[4] as { seq: number }).seq = (records[3] as { seq: number }).seq;
   assert.notEqual(tree.validate(), true);
 });
+
+test("BUG: BVH median build re-sorts both halves at every node (O(n log² n) build)", () => {
+  const random = seeded(2024);
+  const n = 4096;
+  const entries = Array.from({ length: n }, (_, index) => {
+    const x = random() * 1000;
+    const y = random() * 1000;
+    return [box([x, y], [x + random(), y + random()]), index] as [Bounds, number];
+  });
+  const original = Array.prototype.sort;
+  let sortedElements = 0;
+  const counting = function <U>(this: U[], compare?: (a: U, b: U) => number): U[] {
+    sortedElements += this.length;
+    return original.call(this, compare) as U[];
+  };
+  for (const leafSize of [1, 4]) {
+    const tree = new BVH<number>({ dimensions: 2, build: "median", leafSize });
+    sortedElements = 0;
+    Array.prototype.sort = counting as typeof Array.prototype.sort;
+    try {
+      tree.build(entries);
+    } finally {
+      Array.prototype.sort = original;
+    }
+    assert.equal(tree.validate(), true);
+    // Only leaves sort their (at most leafSize) entries: n elements in total. The old build sorted
+    // every half at every level, about n·log2(n / leafSize) elements.
+    assert.ok(sortedElements <= n, `leafSize=${leafSize}: sorted ${sortedElements} elements`);
+    assert.deepEqual(
+      tree.search(box([0, 0], [100, 100])),
+      entries.filter(([bounds]) => intersects(bounds, box([0, 0], [100, 100]))).map(([, value]) => value),
+    );
+  }
+});
+
+test("BUG: BVH SAH build reaches linear depth (quadratic build) on geometrically spaced centroids", () => {
+  const n = 7000;
+  const entries = Array.from(
+    { length: n },
+    (_, index) => [box([1.1 ** index, index % 7], [1.1 ** index, index % 7]), index] as [Bounds, number],
+  );
+  for (const leafSize of [1, 4]) {
+    const tree = new BVH<number>({ dimensions: 2, build: "sah", leafSize });
+    tree.build(entries);
+    assert.equal(tree.validate(), true);
+    // The old binned SAH peeled a few items off per split: height ≈ n / 30 (241 here).
+    assert.ok(tree.height <= 6 * Math.log2(n), `leafSize=${leafSize}: height ${tree.height}`);
+    assert.deepEqual(tree.search(box([1.1 ** 100, 0], [1.1 ** 102, 7])), [100, 101, 102]);
+  }
+});
+
+test("BVH: every build keeps O(log n) height on skewed and duplicate-heavy centroids", () => {
+  const n = 5000;
+  const datasets: Array<Array<[Bounds, number]>> = [
+    Array.from({ length: n }, (_, i) => [box([1.05 ** (i % 6000), 2 ** -(i % 900)], [1.05 ** (i % 6000) + 1, 1]), i]),
+    Array.from({ length: n }, (_, i) => [box([i % 3, 0], [(i % 3) + 1, 1]), i]),
+  ];
+  for (const entries of datasets) {
+    for (const build of BUILDS) {
+      const tree = new BVH<number>({ dimensions: 2, build, leafSize: 2 });
+      tree.build(entries);
+      assert.equal(tree.validate(), true);
+      // LBVH depth is bounded by the 64 Morton bits plus halving runs of identical codes.
+      const bound = build === "lbvh" ? 64 + 2 * Math.log2(n) : 6 * Math.log2(n);
+      assert.ok(tree.height <= bound, `${build}: height ${tree.height}`);
+    }
+  }
+});

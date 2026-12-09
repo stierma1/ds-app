@@ -4,8 +4,6 @@ import { spawnSync } from "node:child_process";
 
 import {
   BallTree,
-  BKTree,
-  BurkhardKellerTree,
   CoverTree,
   KdTree,
   MetricTree,
@@ -14,6 +12,9 @@ import {
   VantagePointTree,
   euclideanDistance,
 } from "../../src/index.ts";
+import * as library from "../../src/index.ts";
+import * as spatialModule from "../../src/spatial/index.ts";
+import { quickselect } from "../../src/spatial/geometry.ts";
 import type { Point, PointIndex, PointIndexOptions } from "../../src/index.ts";
 
 interface SpatialVariant {
@@ -328,7 +329,7 @@ test("spatial indexes validate dimensions, arguments, and malformed input", () =
             entries: [[[1], "a"]],
           }),
         ),
-      RangeError,
+      TypeError, // malformed payloads are TypeError (common contract), not RangeError
     );
   }
 });
@@ -578,17 +579,21 @@ test("spatial hash indexes cells, boundaries, and serializes its cell size", () 
   );
 });
 
-test("metric-tree aliases share the implementation", () => {
-  const a = new BKTree<string>({ dimensions: 2 });
-  const b = new BurkhardKellerTree<string>({ dimensions: 2 });
-  a.insert([0, 0], "a");
-  b.insert([0, 0], "b");
-  assert.deepEqual(a.nearest([0, 0], 1), [
-    { value: "a", distance: 0 },
-  ]);
-  assert.deepEqual(b.nearest([0, 0], 1), [
-    { value: "b", distance: 0 },
-  ]);
+test("BUG: MetricTree is exported as BKTree/BurkhardKellerTree though it is not a Burkhard-Keller tree", () => {
+  // A BK-tree keys children by exact integer distance to the pivot; MetricTree splits at the
+  // median distance into two children, so the misleading alias names are no longer exported.
+  for (const name of ["BKTree", "BurkhardKellerTree"]) {
+    assert.equal(name in spatialModule, false, `spatial exports ${name}`);
+    assert.equal(name in library, false, `index exports ${name}`);
+  }
+  // Payloads written under the former alias names were always tagged "MetricTree" and still load.
+  const source = new MetricTree<string>({ dimensions: 2 });
+  source.build([[[0, 0], "a"], [[3, 4], "b"]]);
+  const payload = source.serialize();
+  assert.equal(JSON.parse(payload).type, "MetricTree");
+  const tree = MetricTree.deserialize<string>(payload);
+  assert.deepEqual(tree.nearest([3, 3], 1), [{ value: "b", distance: 1 }]);
+  assert.equal(tree.validate(), true);
 });
 
 test("validate detects deliberate structural corruption without mutating", () => {
@@ -1077,4 +1082,418 @@ test("RangeTreeD stores no per-node arrays in one dimension (O(n) space)", () =>
   }
   assert.equal(stored, 0);
   assert.equal(tree.validate(), true);
+});
+
+/* ---- Phase 6 Part 15 audit (2026-12-08): confirmed bugs ---- */
+
+const metricFactories1D: Array<() => PointIndex<string>> = [
+  () => new VantagePointTree<string>({ dimensions: 1 }),
+  () => new MetricTree<string>({ dimensions: 1 }),
+  () => new BallTree<string>({ dimensions: 1 }),
+  () => new CoverTree<string>({ dimensions: 1 }),
+];
+
+test("BUG: VantagePointTree and MetricTree nearest() drops results whose distance overflows to Infinity", () => {
+  // |-1.4e308 - 1.5e308| and |-1.4e308 - 1e308| exceed the double range, so both distances are
+  // Infinity. The old prune computed Infinity - Infinity = NaN and skipped the inside subtree.
+  for (const create of metricFactories1D) {
+    const index = create();
+    index.insert([1.5e308], "a");
+    index.insert([-1.5e308], "b");
+    index.insert([-1e308], "c");
+    index.insert([1e308], "d");
+    assert.deepEqual(
+      index.nearest([-1.4e308], 4).map((result) => result.value),
+      ["b", "c", "a", "d"],
+      index.constructor.name,
+    );
+  }
+});
+
+test("BUG: validate() rejects valid metric trees whose radii overflow to Infinity", () => {
+  for (const create of metricFactories1D) {
+    const index = create();
+    index.insert([1.5e308], "a");
+    index.insert([-1.5e308], "b");
+    index.insert([0], "c");
+    index.nearest([0], 1); // build lazily rebuilt trees
+    assert.equal(index.validate(), true, index.constructor.name);
+  }
+});
+
+test("BUG: deleting one of m duplicate points costs Θ(m), so removing a run of duplicates is quadratic", () => {
+  // Contract: Ball/Cover/VP/Metric/RangeTreeD delete is O(1) recorded. White-box: count reads of
+  // entry.value (the old delete scanned the coordinate's whole bucket) and elements shifted by
+  // Array#splice (the old delete spliced the bucket's front).
+  const m = 3000;
+  for (const index of [
+    new BallTree<number>({ dimensions: 2 }),
+    new MetricTree<number>({ dimensions: 2 }),
+    new KdTree<number>({ dimensions: 2 }),
+  ]) {
+    index.build(Array.from({ length: m }, (_, i) => [[1, 1], i] as const));
+    let reads = 0;
+    for (const entry of (index as unknown as { entries: Array<{ value: number }> }).entries) {
+      const value = entry.value;
+      Object.defineProperty(entry, "value", { get: () => { reads++; return value; }, configurable: true });
+    }
+    const splice = Array.prototype.splice;
+    let shifted = 0;
+    Array.prototype.splice = function (this: unknown[], start: number, ...rest: unknown[]) {
+      shifted += Math.max(0, this.length - start);
+      return splice.call(this, start, ...(rest as [number, ...unknown[]]));
+    } as typeof splice;
+    try {
+      for (let i = m - 1; i >= m - 500; i--) {
+        assert.equal(index.delete([1, 1], i), true);
+      }
+      for (let i = 0; i < 1000; i++) {
+        assert.equal(index.delete([1, 1]), true);
+      }
+    } finally {
+      Array.prototype.splice = splice;
+    }
+    assert.equal(index.size, m - 1500);
+    assert.ok(reads <= 50 * 1500, `${index.constructor.name}: ${reads} value reads for 1500 deletes`);
+    assert.ok(shifted <= 50 * 1500, `${index.constructor.name}: ${shifted} elements shifted for 1500 deletes`);
+    assert.equal(index.validate(), true);
+    assert.deepEqual(index.toArray().slice(0, 2), [1000, 1001]);
+  }
+});
+
+test("BUG: SpatialHash answers a 9-cell query next to one dense cell with a full linear scan", () => {
+  // Contract: box search O(cells + k). The old fallback compared the 9 enumerated cells with the 2
+  // occupied cells and scanned all 20,001 entries instead.
+  const hash = new SpatialHash<number>({ dimensions: 2 });
+  for (let i = 0; i < 20_000; i++) hash.insert([(i % 100) / 100, Math.floor(i / 100) / 200], i);
+  hash.insert([5.5, 5.5], -1);
+  const view = hash as unknown as { scanBounds: unknown; scanRange: unknown };
+  view.scanBounds = () => assert.fail("search fell back to a linear scan");
+  view.scanRange = () => assert.fail("range fell back to a linear scan");
+  assert.deepEqual(hash.search({ min: [5, 5], max: [7.5, 7.5] }), [-1]);
+  assert.deepEqual(hash.range([6, 6], 1).map((result) => result.value), [-1]);
+});
+
+test("BUG: BallTree nearest-neighbour cost grows polynomially with n", () => {
+  // Contract: nearest O(log n) average. The old tree centered each ball on an arbitrary first entry
+  // and widened radii by d(center, child) + child.radius per level, so distance evaluations per
+  // query grew ~n^0.3 (about 3.8x for 64x more points); a logarithmic cost grows ~1.6x.
+  let calls = 0;
+  const metric = (a: Point, b: Point): number => { calls++; return euclideanDistance(a, b); };
+  for (const mode of ["build", "insert"] as const) {
+    const costs: number[] = [];
+    for (const n of [1000, 64_000]) {
+      const random = seeded(11);
+      const points = Array.from({ length: n }, () => [random() * 1000, random() * 1000]);
+      const tree = new BallTree<number>({ dimensions: 2, metric });
+      if (mode === "build") tree.build(points.map((p, i) => [p, i] as const));
+      else points.forEach((p, i) => tree.insert(p, i));
+      calls = 0;
+      for (let q = 0; q < 200; q++) tree.nearest([random() * 1000, random() * 1000], 1);
+      costs.push(calls / 200);
+    }
+    assert.ok((costs[1] as number) / (costs[0] as number) < 2.4, `${mode}: distance calls ${costs.join(" -> ")}`);
+  }
+});
+
+test("BUG: validate() misses a tree that stores one live entry twice and drops another", () => {
+  // Contract: validate() checks point membership. The old checks only counted active entries.
+  const corrupt: Array<[PointIndex<number>, (index: PointIndex<number>) => void]> = [
+    [new KdTree<number>({ dimensions: 2 }), (index) => {
+      const root = (index as unknown as { _root: { entry: unknown; left: { entry: unknown } | null; right: { entry: unknown } | null } })._root;
+      (root.left ?? root.right as { entry: unknown }).entry = root.entry;
+    }],
+    [new RangeTreeD<number>({ dimensions: 2 }), (index) => {
+      const root = (index as unknown as { _root: { entry: unknown; left: { entry: unknown } | null; right: { entry: unknown } | null } })._root;
+      const child = (root.left ?? root.right) as { entry: unknown };
+      Object.defineProperty(child, "entry", { value: root.entry });
+    }],
+    [new VantagePointTree<number>({ dimensions: 2 }), (index) => {
+      const root = (index as unknown as { _root: { entry: unknown; left: { entry: unknown } | null; right: { entry: unknown } | null } })._root;
+      Object.defineProperty(root.left ?? root.right, "entry", { value: root.entry });
+    }],
+    [new MetricTree<number>({ dimensions: 2 }), (index) => {
+      const root = (index as unknown as { _root: { entry: unknown; children: Map<number, { entry: unknown }> } })._root;
+      Object.defineProperty([...root.children.values()][0], "entry", { value: root.entry });
+    }],
+    [new BallTree<number>({ dimensions: 2 }), (index) => {
+      type Ball = { entries: unknown[] | null; children: Ball[] | null };
+      const leaves: Ball[] = [];
+      const stack = [(index as unknown as { _root: Ball })._root];
+      while (stack.length > 0) {
+        const node = stack.pop() as Ball;
+        if (node.entries !== null) leaves.push(node); else stack.push(...(node.children as Ball[]));
+      }
+      (leaves[1] as Ball).entries = [...((leaves[0] as Ball).entries as unknown[])];
+    }],
+    [new CoverTree<number>({ dimensions: 2 }), (index) => {
+      const root = (index as unknown as { _root: { entry: unknown; children: Array<{ entry: unknown }> } })._root;
+      (root.children[0] as { entry: unknown }).entry = root.entry;
+    }],
+  ];
+  for (const [index, damage] of corrupt) {
+    // Duplicate coordinates keep the damage invisible to split, radius, and cover checks.
+    const pairs: Array<readonly [number[], number]> = Array.from({ length: 8 }, (_, i) => [[3, 3], i] as const);
+    pairs.push([[0, 0], 8], [[9, 9], 9]);
+    index.build(pairs);
+    index.nearest([0, 0], 1);
+    assert.equal(index.validate(), true, index.constructor.name);
+    damage(index);
+    assert.notEqual(index.validate(), true, `${index.constructor.name} after corruption`);
+  }
+});
+
+test("BUG: RangeTreeD validate() misses a secondary sorted array that holds a foreign entry", () => {
+  const tree = new RangeTreeD<number>({ dimensions: 2 });
+  tree.build(Array.from({ length: 16 }, (_, i) => [[i, i % 4], i] as const));
+  assert.equal(tree.validate(), true);
+  type Entry = { point: number[]; seq: number };
+  type Node = { sorted: Entry[] | null; left: Node | null };
+  const root = (tree as unknown as { _root: Node })._root;
+  const leftSorted = (root.left as Node).sorted as Entry[];
+  const rootSorted = root.sorted as Entry[];
+  // Swap in an entry from outside the left subtree with the same last coordinate and a later
+  // sequence, so the array keeps its length and its (coordinate, sequence) order.
+  const victim = leftSorted[1] as Entry;
+  const outsider = rootSorted.find(
+    (entry) => !leftSorted.includes(entry) && entry.point[1] === victim.point[1] && entry.seq > victim.seq,
+  );
+  assert.ok(outsider !== undefined);
+  leftSorted[1] = outsider;
+  assert.notEqual(tree.validate(), true);
+});
+
+test("BUG: validate() misses a corrupted exact-coordinate delete index", () => {
+  for (const variant of variants) {
+    const index = variant.create();
+    index.insert([1, 2], "a");
+    index.insert([3, 4], "b");
+    (index as unknown as { _byPoint: Map<string, unknown> })._byPoint.delete("1,2");
+    assert.notEqual(index.validate(), true, variant.name);
+  }
+});
+
+test("BUG: quickselect is quadratic on adversarial input, so median-split builds are O(n²) worst case", () => {
+  // McIlroy's adversary fixes element values lazily so median-of-three pivots always land near an
+  // end; replaying its input must still take O(n) comparisons.
+  for (const n of [4000, 16000]) {
+    const gas = n;
+    const values = new Array<number>(n).fill(gas);
+    let solid = 0;
+    let candidate = -1;
+    quickselect(Array.from({ length: n }, (_, i) => i), n >> 1, (x: number, y: number) => {
+      if (values[x] === gas && values[y] === gas) {
+        if (x === candidate) values[x] = solid++; else values[y] = solid++;
+      }
+      if (values[x] === gas) candidate = x; else if (values[y] === gas) candidate = y;
+      return (values[x] as number) - (values[y] as number);
+    });
+    for (let i = 0; i < n; i++) if (values[i] === gas) values[i] = solid++;
+    let comparisons = 0;
+    const input = values.slice();
+    quickselect(input, n >> 1, (a, b) => { comparisons++; return a - b; });
+    assert.equal(input[n >> 1], [...values].sort((a, b) => a - b)[n >> 1]);
+    assert.ok(comparisons <= 40 * n, `n = ${n}: ${comparisons} comparisons`);
+  }
+});
+
+test("BUG: deserialize throws RangeError instead of TypeError for a wrong-dimension payload point", () => {
+  for (const variant of variants) {
+    const json = JSON.stringify({ type: variant.type, version: 1, dimensions: 2, ...(variant.type === "SpatialHash" ? { cellSize: 1 } : {}), entries: [[[1, 2, 3], "x"]] });
+    assert.throws(() => variant.deserialize(json), TypeError, variant.name);
+  }
+});
+
+/** Test-side view of a cover-tree node; the checks below do not trust the library's validate(). */
+interface CoverView {
+  entry: { point: number[]; value: unknown; active: boolean };
+  level: number;
+  radius: number;
+  parentDistance: number;
+  parent: CoverView | null;
+  children: CoverView[];
+  bucket: Array<{ point: number[]; value: unknown; active: boolean }>;
+}
+
+function coverNodes(tree: CoverTree<unknown>): CoverView[] {
+  const root = (tree as unknown as { _root: CoverView | null })._root;
+  const nodes: CoverView[] = [];
+  const stack = root === null ? [] : [root];
+  while (stack.length > 0) {
+    const node = stack.pop() as CoverView;
+    nodes.push(node);
+    stack.push(...node.children);
+  }
+  return nodes;
+}
+
+/** Brute-force check of the base-2 cover-tree invariants over every node pair. */
+function coverInvariantViolation(
+  tree: CoverTree<unknown>,
+  distance: (a: Point, b: Point) => number,
+): string | null {
+  const nodes = coverNodes(tree);
+  for (const node of nodes) {
+    for (const child of node.children) {
+      if (!(child.level < node.level)) return `nesting: child level ${child.level} under ${node.level}`;
+      if (!(distance(node.entry.point, child.entry.point) <= 2 ** (child.level + 1))) {
+        return `covering: child on level ${child.level}`;
+      }
+    }
+  }
+  for (let i = 0; i < nodes.length; i++) {
+    for (let j = i + 1; j < nodes.length; j++) {
+      const a = nodes[i] as CoverView;
+      const b = nodes[j] as CoverView;
+      if (!(distance(a.entry.point, b.entry.point) > 2 ** Math.min(a.level, b.level))) {
+        return `separation: levels ${a.level} and ${b.level}`;
+      }
+    }
+  }
+  return null;
+}
+
+test("BUG: CoverTree does not enforce the cover-tree separation invariant", () => {
+  // Base 2: two distinct nodes whose lower level is L must be more than 2^L apart. The simplified
+  // tree attached 1 and 2 as nodes on levels 1 and 0 at distance 1 from each other.
+  const tree = new CoverTree<string>({ dimensions: 1 });
+  for (const x of [0, 4, 1, 2, 3, 5, 6, 7]) tree.insert([x], `p${x}`);
+  assert.equal(coverInvariantViolation(tree, euclideanDistance), null);
+  assert.equal(tree.validate(), true);
+});
+
+test("CoverTree keeps nesting, covering, and separation through inserts, deletes, and rebuilds", () => {
+  const manhattanMetric = (a: Point, b: Point): number =>
+    a.reduce((sum, x, i) => sum + Math.abs(x - (b[i] as number)), 0);
+  const generators: Array<[string, (random: () => number, d: number) => number[]]> = [
+    ["grid", (random, d) => Array.from({ length: d }, () => Math.floor(random() * 6))],
+    ["continuous", (random, d) => Array.from({ length: d }, () => random() * 10)],
+    ["tiny", (random, d) => Array.from({ length: d }, () => random() * 1e-300)],
+    ["huge", (random, d) => Array.from({ length: d }, () => (2 * random() - 1) * 1.7e308)],
+    ["mixed", (random, d) => Array.from({ length: d }, () => (random() < 0.5 ? 1e-300 : 1e300) * random())],
+    ["geometric", (random, d) => Array.from({ length: d }, () => 2 ** -Math.floor(random() * 1074))],
+  ];
+  for (const [name, generate] of generators) {
+    for (const custom of name === "huge" || name === "mixed" ? [false] : [false, true]) {
+      for (const d of [1, 2, 3]) {
+        const random = seeded(name.length * 131 + d * 7 + (custom ? 1 : 0));
+        const tree = new CoverTree<number>(custom ? { dimensions: d, metric: manhattanMetric } : { dimensions: d });
+        const metric = custom ? manhattanMetric : euclideanDistance;
+        const live: Array<{ point: number[]; value: number }> = [];
+        for (let op = 0; op < 220; op++) {
+          if (live.length === 0 || random() < 0.7) {
+            const point = generate(random, d);
+            tree.insert(point, op);
+            live.push({ point, value: op });
+          } else {
+            const index = Math.floor(random() * live.length);
+            const victim = live[index] as { point: number[]; value: number };
+            assert.equal(tree.delete(victim.point, victim.value), true);
+            live.splice(index, 1);
+          }
+          if (op % 20 !== 19) continue;
+          const label = `${name} d=${d}${custom ? " custom" : ""} op=${op}`;
+          assert.equal(tree.validate(), true, label);
+          assert.equal(coverInvariantViolation(tree as CoverTree<unknown>, metric), null, label);
+          const query = generate(random, d);
+          const expected = live
+            .map((entry) => ({ value: entry.value, distance: metric(query, entry.point) }))
+            .sort((a, b) => a.distance - b.distance || a.value - b.value);
+          assert.deepEqual(tree.nearest(query, 5), expected.slice(0, 5), label);
+          const radius = Math.min(expected[Math.floor(expected.length / 2)]?.distance ?? 0, Number.MAX_VALUE);
+          assert.deepEqual(tree.range(query, radius), expected.filter((entry) => entry.distance <= radius), label);
+        }
+      }
+    }
+  }
+});
+
+test("CoverTree validate() detects nesting, covering, separation, and parent-distance corruption", () => {
+  const build = (): CoverTree<number> => {
+    const tree = new CoverTree<number>({ dimensions: 2 });
+    const random = seeded(99);
+    for (let i = 0; i < 200; i++) tree.insert([random() * 100, random() * 100], i);
+    assert.equal(tree.validate(), true);
+    return tree;
+  };
+  const withChild = (tree: CoverTree<number>): { parent: CoverView; child: CoverView } => {
+    const parent = coverNodes(tree as CoverTree<unknown>).find((node) => node.children.length > 0 && node.parent !== null) as CoverView;
+    return { parent, child: parent.children[0] as CoverView };
+  };
+
+  // Nesting: a child raised to its parent's level.
+  let tree = build();
+  let { parent, child } = withChild(tree);
+  child.level = parent.level;
+  assert.match(String(tree.validate()), /nesting/);
+
+  // Covering: a child lowered until its parent is farther than 2^(level+1).
+  tree = build();
+  ({ child } = withChild(tree));
+  child.level = Math.floor(Math.log2(child.parentDistance)) - 2;
+  for (const grandchild of child.children) grandchild.level = Math.min(grandchild.level, child.level - 1);
+  assert.match(String(tree.validate()), /covering/);
+
+  // Separation: a leaf raised just below its parent, which keeps nesting and covering intact but
+  // puts it on a level where another node is within the separation distance.
+  tree = build();
+  const leaves = coverNodes(tree as CoverTree<unknown>).filter((node) => node.children.length === 0 && node.parent !== null);
+  let separated = false;
+  for (const leaf of leaves) {
+    const original = leaf.level;
+    leaf.level = (leaf.parent as CoverView).level - 1;
+    const result = tree.validate();
+    if (result !== true) {
+      assert.match(String(result), /separation/);
+      separated = true;
+      break;
+    }
+    leaf.level = original;
+  }
+  assert.ok(separated, "some leaf raise must break separation");
+
+  // Cached parent distance drifting from the metric.
+  tree = build();
+  ({ child } = withChild(tree));
+  child.parentDistance *= 2;
+  assert.match(String(tree.validate()), /parent distance/);
+});
+
+test("CoverTree buckets coincident points and survives deleting bucket owners", () => {
+  const tree = new CoverTree<string>({ dimensions: 2 });
+  tree.insert([1, 1], "a");
+  tree.insert([5, 5], "b");
+  tree.insert([1, 1], "c");
+  tree.insert([1, 1], "d");
+  const nodes = coverNodes(tree as CoverTree<unknown>);
+  assert.equal(nodes.length, 2);
+  const home = nodes.find((node) => node.entry.point[0] === 1) as CoverView;
+  assert.deepEqual(home.bucket.map((entry) => entry.value), ["c", "d"]);
+  assert.equal(tree.delete([1, 1], "a"), true);
+  assert.equal(tree.validate(), true);
+  assert.deepEqual(tree.nearest([1, 1], 3), [
+    { value: "c", distance: 0 },
+    { value: "d", distance: 0 },
+    { value: "b", distance: Math.hypot(4, 4) },
+  ]);
+  assert.deepEqual(tree.search({ min: [0, 0], max: [2, 2] }), ["c", "d"]);
+});
+
+test("CoverTree tombstone rebuild re-establishes the invariants over live centers", () => {
+  const tree = new CoverTree<number>({ dimensions: 2 });
+  const random = seeded(7);
+  const points = Array.from({ length: 300 }, () => [Math.floor(random() * 40), Math.floor(random() * 40)]);
+  points.forEach((point, i) => tree.insert(point, i));
+  for (let i = 0; i < 200; i++) {
+    assert.equal(tree.delete(points[i] as number[], i), true);
+    if (i % 25 === 0) assert.equal(tree.validate(), true);
+  }
+  // Rebuilds ran whenever tombstones reached 64 and half the live count, so fewer dead centers remain.
+  const dead = coverNodes(tree as CoverTree<unknown>).filter((node) => !node.entry.active).length;
+  assert.ok(dead < 64, `${dead} dead centers`);
+  assert.equal(tree.validate(), true);
+  assert.equal(coverInvariantViolation(tree as CoverTree<unknown>, euclideanDistance), null);
+  const live = points.slice(200).map((point, i) => ({ value: i + 200, distance: euclideanDistance([20, 20], point) }));
+  live.sort((a, b) => a.distance - b.distance || a.value - b.value);
+  assert.deepEqual(tree.nearest([20, 20], 7), live.slice(0, 7));
 });

@@ -29,7 +29,7 @@ export interface QuadtreePayload<T> {
  */
 export function readQuadtreePayload<T>(
   json: unknown,
-  type: string,
+  type: string | readonly string[],
 ): QuadtreePayload<T> {
   const record = parseSerialized(json, type);
   const dimensions = readInteger(record, "dimensions");

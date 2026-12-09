@@ -1,7 +1,7 @@
 # ds-app visualizer
 
 An interactive playground for the [`ds-app`](../README.md) data-structure library: browse every
-structure in phases 1–5, run its public methods against a live instance, and watch an SVG/DOM
+structure in phases 1–6, run its public methods against a live instance, and watch an SVG/DOM
 visualization update after each operation.
 
 - **Separate package.** `demo/` has its own `package.json` and `node_modules`; the library's
@@ -39,6 +39,20 @@ table.
 **HuffmanCode** — prefix-code tree with the per-symbol code table and the built-in code trace.
 <img src="docs/screenshots/huffman.png" alt="HuffmanCode page with a prefix-code tree drawing" width="720">
 
+Phase 6 (geometry and multi-dimensional indexes):
+
+**BSPTree** — recursive subdivision with the front/back shading of each split plane.
+<img src="docs/screenshots/bsp-tree.png" alt="BSPTree page showing a recursive 2-D subdivision with front/back shaded cells" width="720">
+
+**RTree** — the MBR hierarchy with a query box and the highlighted hits.
+<img src="docs/screenshots/r-tree.png" alt="RTree page after a box query: minimum bounding rectangles and highlighted hits" width="720">
+
+**AugmentedIntervalTree** — after a stabbing query, the matching intervals are highlighted.
+<img src="docs/screenshots/interval-tree.png" alt="AugmentedIntervalTree page after a stabbing query with matching intervals highlighted" width="720">
+
+**PointQuadtree** — the recursive quadrant splits of the point set.
+<img src="docs/screenshots/quadtree.png" alt="PointQuadtree page showing recursive quadrant subdivision" width="720">
+
 ## Scripts
 
 | Command | What it does |
@@ -54,9 +68,10 @@ table.
 
 ## What is implemented
 
-Phases 1–5 are complete: **100 / 100 structures registered across 17 modules**. Every module in
-the sidebar is fully populated with adapters, covering each public structure plus the algorithm
-functions (for example, the 27 graph algorithms).
+All six phases are complete: **134 / 134 structures registered across 24 modules**, every module
+at its target, so the sidebar shows `n/n` for each one. The counts below are the ones
+`registryStats()` reports at runtime; the demo derives its coverage badges from that function
+rather than from hand-maintained numbers.
 
 | Module | Structures |
 | --- | ---: |
@@ -77,9 +92,23 @@ functions (for example, the 27 graph algorithms).
 | b-trees | 4 |
 | tries | 6 |
 | suffix | 3 |
-| **total** | **100** |
+| spatial | 7 |
+| pslg | 2 |
+| interval-trees | 10 |
+| quadtrees | 4 |
+| bsp | 1 |
+| r-trees | 6 |
+| approximate | 4 |
+| **total** | **134 registered / 134 expected** |
 
-Phase 6 (`spatial`: R-trees, k-d trees, …) is intentionally out of scope for this demo.
+Every module in the sidebar is fully populated with adapters, covering each public structure plus
+the algorithm functions (for example, the 27 graph algorithms). Phase 6 adds the geometry and
+multi-dimensional indexes: `spatial` point indexes (kd-tree, range tree, vantage-point, metric,
+ball, cover, spatial hash) drawn as 2-D SVG with scatter, partition planes, query box or radius
+circle and the returned points; `pslg` planar subdivisions and the trapezoidal map; the 1-D
+`interval-trees`; `quadtrees` (point, PR/bucket, linear/Morton-coded, octree); `bsp` with
+front/back shading; `r-trees` with their MBR hierarchy; and the `approximate` ANN indexes
+(kd/ball/BBd/annulus trees and the ε-kernel).
 
 Verified: `npx tsc --noEmit` is clean, `npm run build` succeeds, and `npm run smoke` passes its
 21 checks. The demo is a **separate package**: it consumes the library source read-only

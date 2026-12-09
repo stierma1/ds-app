@@ -6,7 +6,6 @@ import {
   Octree,
   PointQuadtree,
   PRQuadtree,
-  RegionQuadtree,
   euclideanDistance,
 } from "../../src/index.ts";
 import type {
@@ -36,19 +35,6 @@ const threeDimensionalBounds: Bounds = {
 };
 
 const variants: QuadtreeVariant[] = [
-  {
-    name: "RegionQuadtree",
-    type: "RegionQuadtree",
-    dimensions: 2,
-    bounds: twoDimensionalBounds,
-    create: (options) =>
-      new RegionQuadtree<string>({
-        dimensions: 2,
-        bounds: twoDimensionalBounds,
-        ...options,
-      }),
-    deserialize: (json) => RegionQuadtree.deserialize<string>(json),
-  },
   {
     name: "PointQuadtree",
     type: "PointQuadtree",
@@ -608,7 +594,7 @@ test("quadtrees match a linear model over randomized operations", () => {
 });
 
 test("degenerate quadtree distributions respect maxDepth", () => {
-  for (const variant of variants.slice(0, 4)) {
+  for (const variant of variants.filter((v) => v.dimensions === 2)) {
     const index = variant.create({ maxDepth: 4, leafCapacity: 1 });
     const base: Point = variant.dimensions === 2 ? [5, 5] : [5, 5, 5];
     for (let indexValue = 0; indexValue < 60; indexValue++) {
@@ -786,7 +772,7 @@ test("quadtrees accept a custom metric for nearest and range queries", () => {
 /* ---- Phase 6 mid-point audit (2026-12-01): failing tests that pin confirmed bugs ---- */
 
 test("BUG: nearest/range prune a cell whose boundary point is exactly at the threshold", () => {
-  for (const Ctor of [PRQuadtree, RegionQuadtree]) {
+  for (const Ctor of [PRQuadtree]) {
     const tree = new Ctor<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] }, leafCapacity: 1 });
     tree.insert([8, 8], "first"); // distance sqrt(13) from [6, 5]
     tree.insert([4, 8], "second"); // also distance sqrt(13)
@@ -829,7 +815,7 @@ test("BUG: PRQuadtree keeps empty subdivisions after deletes (space not O(n))", 
 });
 
 test("BUG: deleted quadtree entries are retained as tombstones forever (space and delete cost grow with history)", () => {
-  for (const Ctor of [PRQuadtree, RegionQuadtree, PointQuadtree, LinearQuadtree]) {
+  for (const Ctor of [PRQuadtree, PointQuadtree, LinearQuadtree]) {
     const tree = new Ctor<number>({ dimensions: 2, bounds: { min: [0, 0], max: [100, 100] } });
     for (let step = 0; step < 5_000; step++) {
       tree.insert([step % 100, (step * 7) % 100], step);
@@ -843,7 +829,7 @@ test("BUG: deleted quadtree entries are retained as tombstones forever (space an
 
 /* ---- Phase 6 re-audit (2026-12-01): failing tests for regressions introduced by the first fix round ---- */
 
-const auditCtors2d = [RegionQuadtree, PointQuadtree, PRQuadtree, LinearQuadtree];
+const auditCtors2d = [PointQuadtree, PRQuadtree, LinearQuadtree];
 
 test("BUG: quadtree range uses an absolute 1e-9 slack, returning points outside the closed ball", () => {
   for (const Ctor of auditCtors2d) {
@@ -877,7 +863,7 @@ test("BUG: Math.hypot breaks quadtree insertion-order ties between equal integer
 /* ---- Phase 6 re-audit round 3 (2026-12-01): failing tests for bugs found after the second fix round ---- */
 
 test("BUG: pruning squares box distances that overflow for huge finite coordinates", () => {
-  for (const Ctor of [RegionQuadtree, PRQuadtree, LinearQuadtree]) {
+  for (const Ctor of [PRQuadtree, LinearQuadtree]) {
     const tree = new Ctor<string>({ dimensions: 2, bounds: { min: [0, 0], max: [1e300, 1e300] }, leafCapacity: 1 });
     tree.insert([9e299, 1e299], "far"); // ~1.204e300 from the query
     tree.insert([1e299, 1e299], "near"); // ~8.062e299 from the query
@@ -926,7 +912,7 @@ test("BUG: compactEntries runs an O(n) filter every 32 deletes, so delete is amo
 test("BUG: pruneTolerance's absolute 1e-9 floor disables pruning in small universes", () => {
   // Same point set scaled by 1 and by 1e-12: a scale-invariant index evaluates the same
   // number of point distances. White-box spy on the protected `distance` hook.
-  for (const Ctor of [RegionQuadtree, PRQuadtree, PointQuadtree, LinearQuadtree, Octree]) {
+  for (const Ctor of [PRQuadtree, PointQuadtree, LinearQuadtree, Octree]) {
     const dimensions = Ctor === Octree ? 3 : 2;
     const calls: number[] = [];
     for (const scale of [1, 1e-12]) {
@@ -1085,7 +1071,6 @@ test("BUG: bucket quadtree midpoint overflows in a huge offset universe, degener
   const step = 0.08e308;
   for (const make of [
     () => new PRQuadtree<number>({ dimensions: 2, bounds: { min: [low, low], max: [1.7e308, 1.7e308] }, leafCapacity: 1 }),
-    () => new RegionQuadtree<number>({ dimensions: 2, bounds: { min: [low, low], max: [1.7e308, 1.7e308] }, leafCapacity: 1 }),
     () => new Octree<number>({ dimensions: 3, bounds: { min: [low, low, low], max: [1.7e308, 1.7e308, 1.7e308] }, leafCapacity: 1 }),
   ]) {
     const tree = make();
@@ -1176,7 +1161,7 @@ test("BUG: validate misses a stored entry replaced by a second copy of another e
 });
 
 test("BUG: validate misses a root cell that differs from the universe and an uncollapsed subdivision", () => {
-  const tree = new RegionQuadtree<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] } });
+  const tree = new PRQuadtree<string>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] } });
   tree.insert([1, 1], "a");
   const internals = tree as unknown as { root: { bounds: Bounds } };
   internals.root.bounds = { min: [0, 0], max: [100, 100] };
@@ -1211,4 +1196,50 @@ test("BUG: LinearQuadtree validate misses a cell entry replaced by a second copy
   const cell = [...cells.values()][0]!;
   cell.entries[1] = cell.entries[0];
   assert.notEqual(tree.validate(), true);
+});
+
+/* ---- Phase 6 fix (2026-12-09): RegionQuadtree removed as a duplicate of PRQuadtree ---- */
+
+test("RegionQuadtree is no longer exported; PRQuadtree is the single bucket quadtree", async () => {
+  const library = (await import("../../src/index.ts")) as Record<string, unknown>;
+  const quadtrees = (await import("../../src/quadtrees/index.ts")) as Record<string, unknown>;
+  assert.equal(library["RegionQuadtree"], undefined);
+  assert.equal(quadtrees["RegionQuadtree"], undefined);
+  assert.equal(typeof quadtrees["PRQuadtree"], "function");
+});
+
+test("PRQuadtree.deserialize accepts a legacy RegionQuadtree payload and re-serializes as PRQuadtree", () => {
+  const legacy = {
+    type: "RegionQuadtree",
+    version: 1,
+    dimensions: 2,
+    bounds: { min: [0, 0], max: [16, 16] },
+    maxDepth: 16,
+    leafCapacity: 4,
+    entries: [[[2, 3], "a"], [[10, 10], "b"], [[2, 3], "c"]],
+  };
+  for (const input of [legacy, JSON.stringify(legacy)]) {
+    const tree = PRQuadtree.deserialize<string>(input);
+    assert.ok(tree instanceof PRQuadtree);
+    assert.equal(tree.validate(), true);
+    assert.deepEqual(tree.toArray(), ["a", "b", "c"]);
+    assert.equal(tree.leafCapacity, 4);
+    assert.deepEqual(tree.search({ min: [0, 0], max: [4, 4] }), ["a", "c"]);
+    const record = JSON.parse(tree.serialize()) as { type: string };
+    assert.equal(record.type, "PRQuadtree");
+  }
+  // Other quadtree tags are still rejected, and the legacy tag is only accepted by PRQuadtree.
+  assert.throws(() => PRQuadtree.deserialize({ ...legacy, type: "PointQuadtree" }), TypeError);
+  assert.throws(() => PointQuadtree.deserialize(legacy), TypeError);
+  assert.throws(() => LinearQuadtree.deserialize(legacy), TypeError);
+});
+
+test("PRQuadtree with the former RegionQuadtree configuration (default leafCapacity 4) merges after deletes", () => {
+  const tree = new PRQuadtree<number>({ dimensions: 2, bounds: { min: [0, 0], max: [16, 16] } });
+  assert.equal(tree.leafCapacity, 4);
+  for (let index = 0; index < 40; index++) tree.insert([(index * 5) % 16, (index * 3) % 16], index);
+  assert.ok(tree.depth > 0);
+  for (let index = 0; index < 37; index++) assert.equal(tree.delete([(index * 5) % 16, (index * 3) % 16], index), true);
+  assert.equal(tree.validate(), true);
+  assert.equal(tree.depth, 0, "three live points under capacity 4 must collapse to one leaf");
 });

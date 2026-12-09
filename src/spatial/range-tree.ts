@@ -172,6 +172,13 @@ function pushSortedRange<T>(
   }
 }
 
+/** O(m): the entries of one tree level's subtree (its primary nodes only). */
+function primaryEntries<T>(root: RangeNode<T>): SpatialEntry<T>[] {
+  const out: SpatialEntry<T>[] = [];
+  reportSubtree(root, out);
+  return out;
+}
+
 /** O(k): reports every entry of a fully covered 1-D subtree. */
 function reportSubtree<T>(node: RangeNode<T>, out: SpatialEntry<T>[]): void {
   const stack: RangeNode<T>[] = [node];
@@ -382,7 +389,19 @@ export class RangeTreeD<T> extends PointIndexBase<T> {
     if (inspection.active !== this._size) {
       return `range-tree has ${inspection.active} active nodes but size is ${this._size}`;
     }
-    return true;
+    const stored: SpatialEntry<T>[] = [];
+    const stack: RangeNode<T>[] = [this._root];
+    while (stack.length > 0) {
+      const node = stack.pop() as RangeNode<T>;
+      stored.push(node.entry);
+      if (node.left !== null) {
+        stack.push(node.left);
+      }
+      if (node.right !== null) {
+        stack.push(node.right);
+      }
+    }
+    return this.checkStoredEntries(stored, "range-tree");
   }
 
   private ensureBuilt(): void {
@@ -465,29 +484,36 @@ export class RangeTreeD<T> extends PointIndexBase<T> {
       if (secondary.count !== count) {
         return "range-tree secondary structure has the wrong size";
       }
+      // The secondary tree must index exactly this subtree's entries.
+      const own = new Set(primaryEntries(node));
+      for (const entry of primaryEntries(node.secondary)) {
+        if (!own.delete(entry)) {
+          return "range-tree secondary structure holds a foreign entry";
+        }
+      }
     } else if (dim === this.dimensions - 1) {
       // Only the 1-D index has last-coordinate tree nodes; they carry no auxiliary structure.
       if (node.sorted !== null || node.secondary !== null) {
         return "range-tree 1-D node carries an auxiliary structure";
       }
     } else {
-      // Nodes on the second-to-last coordinate store their subtree sorted by the last coordinate.
-      const sortedAxis = dim + 1;
+      // Nodes on the second-to-last coordinate store their subtree sorted by the last coordinate,
+      // which must be exactly the merge of the children's arrays and the node's own entry.
       if (node.sorted === null) {
         return "range-tree node is missing its sorted array";
       }
       if (node.sorted.length !== count) {
         return "range-tree sorted array has the wrong length";
       }
-      for (let index = 1; index < node.sorted.length; index++) {
-        if (
-          compareAxis(
-            node.sorted[index - 1] as SpatialEntry<T>,
-            node.sorted[index] as SpatialEntry<T>,
-            sortedAxis,
-          ) >= 0
-        ) {
-          return "range-tree sorted array is out of order";
+      const expected = mergeSorted(
+        node.left?.sorted ?? [],
+        node.entry,
+        node.right?.sorted ?? [],
+        dim + 1,
+      );
+      for (let index = 0; index < expected.length; index++) {
+        if (node.sorted[index] !== expected[index]) {
+          return "range-tree sorted array does not match its subtree";
         }
       }
     }

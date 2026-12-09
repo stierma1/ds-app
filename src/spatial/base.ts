@@ -300,7 +300,116 @@ export abstract class PointIndexBase<T>
     if (active !== this._size) {
       return `size is ${this._size} but ${active} entries are active`;
     }
+    const order = this.validateEntryOrder();
+    if (order !== true) {
+      return order;
+    }
+    const index = this.validatePointIndex();
+    if (index !== true) {
+      return index;
+    }
     return this.validateStructure();
+  }
+
+  /** O(n): entries are in strictly increasing insertion sequence, below the next sequence. */
+  private validateEntryOrder(): true | string {
+    let previous = -1;
+    for (const entry of this.entries) {
+      if (!Number.isInteger(entry.seq) || entry.seq <= previous) {
+        return "entries are not in increasing insertion order";
+      }
+      previous = entry.seq;
+    }
+    if (previous >= this._nextSeq) {
+      return "an entry sequence is not below the next insertion sequence";
+    }
+    return true;
+  }
+
+  /** O(n): the exact-coordinate index holds every live entry exactly once, under its own key. */
+  private validatePointIndex(): true | string {
+    const live = new Set<SpatialEntry<T>>();
+    for (const entry of this.entries) {
+      if (entry.active) {
+        live.add(entry);
+      }
+    }
+    const seen = new Set<SpatialEntry<T>>();
+    for (const [key, bucket] of this._byPoint) {
+      let count = 0;
+      const items = bucket.all.items;
+      for (let index = bucket.all.head; index < items.length; index++) {
+        const entry = items[index] as SpatialEntry<T>;
+        if (!entry.active) {
+          continue;
+        }
+        if (!live.has(entry) || seen.has(entry)) {
+          return "coordinate index holds an unknown or repeated entry";
+        }
+        if (pointKey(entry.point) !== key) {
+          return "coordinate index files an entry under the wrong point";
+        }
+        seen.add(entry);
+        count++;
+      }
+      if (count === 0 || count !== bucket.live) {
+        return "coordinate index bucket count is stale";
+      }
+      let queued = 0;
+      for (const [value, queue] of bucket.byValue) {
+        for (let index = queue.head; index < queue.items.length; index++) {
+          const entry = queue.items[index] as SpatialEntry<T>;
+          if (!entry.active) {
+            continue;
+          }
+          if (!Object.is(entry.value, value) && entry.value !== value) {
+            return "coordinate index files an entry under the wrong value";
+          }
+          if (!seen.has(entry) || pointKey(entry.point) !== key) {
+            return "coordinate index value queue holds a foreign entry";
+          }
+          queued++;
+        }
+      }
+      if (queued !== count) {
+        return "coordinate index value queues do not match the bucket";
+      }
+    }
+    if (seen.size !== this._size) {
+      return `coordinate index holds ${seen.size} entries but size is ${this._size}`;
+    }
+    return true;
+  }
+
+  /**
+   * O(m): checks that the entries a structure stores are exactly the live entries: every active
+   * stored entry is a live entry of this index, none is stored twice, and none is missing.
+   * Tombstoned entries a structure still references are ignored.
+   */
+  protected checkStoredEntries(stored: Iterable<SpatialEntry<T>>, label: string): true | string {
+    const live = new Set<SpatialEntry<T>>();
+    for (const entry of this.entries) {
+      if (entry.active) {
+        live.add(entry);
+      }
+    }
+    const seen = new Set<SpatialEntry<T>>();
+    for (const entry of stored) {
+      if (!entry.active) {
+        continue;
+      }
+      if (!live.has(entry)) {
+        return `${label} stores an entry that is not in the index`;
+      }
+      if (seen.has(entry)) {
+        return `${label} stores an entry more than once`;
+      }
+      seen.add(entry);
+    }
+    if (seen.size !== this._size) {
+      return `${label} stores ${seen.size} live entries but size is ${this._size}`;
+    }
+    return true;
   }
 
   /** O(n): serializes the active entries in insertion order. */

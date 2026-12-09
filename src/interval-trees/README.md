@@ -120,7 +120,7 @@ interface RangeMinimumQuery<T> {
 | `AugmentedIntervalTree` | O(n log n) | O(log n) | O(log n) | O(min(n, k log n)) stab/overlap | O(n) |
 | `IntervalSegmentTree` | O(m) over `m` coordinates | O(log m) | O(log m) | O(log m + k) `stab`; O(n) `overlap`/`enclosing` | O(m + n log m) |
 | `SegmentTree` | O(n) | O(log n) point and range | — | O(log n) range | O(n) |
-| `RangeTree` (1D) | O(n log n) | O(n) sorted insert | O(log n + m) lookup plus O(n) splice | O(log n + k) | O(n) |
+| `RangeTree` (1D) | O(n log n) | O(n) sorted insert | O(log n) lookup plus O(n) splice | O(log n + k) | O(n) |
 | `PrioritySearchTree` | O(n log n) expected | O(log n) expected | O(log n) expected plus O(m) for `m` identical `(x, y)` points | O(log n + k) typical, O(k log n) worst | O(n) |
 | `FenwickTree` | O(n) | O(log n) | — | O(log n) prefix, range, `lowerBound` | O(n) |
 | `SparseTable` | O(n log n) | — | — | O(1) idempotent | O(n log n) |
@@ -160,8 +160,13 @@ Implementation notes:
   that the recorded magnitudes and operation count can explain. `FenwickTree`
   uses the same rule.
 - `RangeTree` keeps the sorted view current: an insertion splices into its key
-  order and a deletion binary-searches the key and removes the earliest matching
-  entry, so queries never re-sort.
+  order, and a deletion removes the earliest live entry with that key (and, when
+  given, that value, compared like a `Map` key so `NaN` matches `NaN`), so
+  queries never re-sort. Like the interval indexes it keeps a deletion index —
+  per key, a linked list of live entries in insertion order plus one such list
+  per value — so `delete` never scans duplicates of its key; it then finds the
+  entry in the sorted view by binary search on `(key, insertion order)`.
+  `validate()` checks that index.
 - The interval indexes keep a deletion index: per endpoint pair, a linked list
   of live entries in insertion order plus one such list per value, so `delete`
   never scans duplicates.

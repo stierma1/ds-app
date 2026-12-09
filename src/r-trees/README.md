@@ -147,7 +147,9 @@ const tree = new HilbertRTree<string>({
   1 + 2, so its height is not logarithmic in the worst case.
 - `delete(bounds, value?)` removes the earliest inserted entry with exactly
   equal bounds and, when supplied, the same value. Underfull nodes are
-  dissolved and their entries reinserted, so the occupancy invariant survives
+  dissolved; a dissolved leaf's entries are reinserted as records and a dissolved
+  internal node's children as whole subtrees at their own level (Guttman's
+  CondenseTree), so the occupancy invariant survives
   arbitrary deletion patterns.
 - `search(query)` returns every value whose box intersects the closed query box,
   in insertion order.
@@ -212,9 +214,14 @@ const tree = new HilbertRTree<string>({
   all leaves sit at one depth. `insert` and `delete` throw `UnsupportedError`.
 - `BVH` is a binary, unbalanced hierarchy. Leaves hold 1..`leafSize` entries
   (default 4). `build` uses the configured strategy:
-  - `sah`: binned surface-area heuristic over 16 bins per axis.
-  - `median`: median centroid on the widest axis.
+  - `sah`: binned surface-area heuristic over 16 bins per axis. Above
+    `leafSize` a plane must leave at least `floor(m/32)` of a node's `m` items
+    on each side; when none does (sharply skewed centroids) the node takes the
+    median split, so the depth stays O(log n).
+  - `median`: median centroid on the widest axis, found by linear-time
+    selection and applied as a stable partition (no per-node re-sort).
   - `lbvh`: sorted Morton codes, split at the highest differing bit.
+  - Every strategy builds in O(n log n) worst case.
 - `refit` recomputes every box bottom-up for the same values, keeping the
   topology. `insert`/`delete` work but degrade quality until the next `build`.
 - `raycast(origin, direction, maxDistance?)` returns `{ value, tMin, tMax }`
@@ -250,9 +257,21 @@ const tree = new HilbertRTree<string>({
 - `HilbertRTree` stores each logical entry once and exposes the same insertion,
   deletion, query, bulk-load, iteration, and serialization semantics as
   `RTree`.
-- Every entry receives a Hilbert key from the center of its box. Keys use 32
-  bits per dimension and exact `BigInt` arithmetic, so the ordering is
-  deterministic, independent of insertion order, and exact in any dimension.
+- Every entry receives a Hilbert key from the center of its box, quantized to a
+  grid of `2^32` cells per axis laid over the tree's *key frame*, with exact
+  `BigInt` arithmetic in any dimension. Each axis is normalized separately, so
+  data at `1e9 + x` or at a `1e-6` scale packs exactly like data in `[0, 1]`.
+  The quantization is monotone per axis; centers outside the frame clamp to
+  its boundary cells and a zero-width axis maps every center to cell 0.
+- The key frame is the tight extent of the box centers after `bulkLoad`,
+  `build`, and `deserialize` (payloads carry no frame; it is derived on load,
+  so older payloads load unchanged). The first insert into an empty tree
+  frames its own center. An insert outside the frame is keyed with clamping;
+  once such inserts since the last rekey reach `size / 8`, the frame is reset
+  to the extent of every live center widened by half its width on each side,
+  every key is recomputed, and the tree is repacked in O(n log n). Each rekey
+  is paid for by Θ(n) inserts, so `insert` stays O(log n) amortized. Deleting
+  the last entry or `clear()` drops the frame.
 - Every node stores its largest Hilbert value (LHV). Insertion descends through
   the child with the smallest LHV at least as large as the new key; when no
   child qualifies it follows the largest LHV. This keeps consecutive Hilbert
@@ -264,12 +283,13 @@ const tree = new HilbertRTree<string>({
   smallest, and finally takes the later boundary. Isolating the hot edge keeps
   monotonic insertion patterns balanced. Both groups respect `minEntries`, and
   hold at least two items when `B >= 3`.
-- `bulkLoad` sorts the whole input by Hilbert key, packs balanced leaves, and
+- `bulkLoad` frames the input's centers, sorts it by Hilbert key, packs balanced leaves, and
   builds balanced parent levels in `O(n log n)`. Iteration and serialization
   still follow the caller's insertion order, and the tree remains fully dynamic
   afterward.
-- `validate()` checks the exact LHV of every subtree and recomputes every entry
-  key, in addition to the usual occupancy, MBR, depth, placement, and
+- `validate()` checks the key frame (finite, `lo <= hi` per axis, absent
+  exactly when empty), recomputes every entry key from it, and checks the
+  exact LHV of every subtree, in addition to the usual occupancy, MBR, depth, placement, and
   reachability checks.
 
 ## Complexity
@@ -280,9 +300,9 @@ height.
 | Operation | Average | Worst | Notes |
 |-----------|---------|-------|-------|
 | `insert` | O(h·B + split) | O(n) | Split work is O(B²·d) quadratic, O(B·d) seeds for linear. |
-| `delete` | O(h·B + reinserted·h) | O(n) | Underfull paths are dissolved and their entries reinserted. |
+| `delete` | O(h·B + reinserted·h) | O(n) | Underfull path nodes are dissolved; fewer than `m` items per level are reinserted, subtrees at their own level. |
 | Window `search` | O(h + k) | O(n) | Every MBR may overlap the query. |
-| `nearest` | O(h log B + k log k) | O(n log k) | Best-first child order, branch-and-bound by box distance. |
+| `nearest` | O(h log B + k log k) | O(n log k) | Depth-first, children in increasing box distance, branch-and-bound. |
 | `range` | O(h + k) | O(n) | Pruned by box distance. |
 | `bulkLoad` | O(n log n) | O(n log n) | Sort-Tile-Recursive packing. |
 | Space | O(n) | O(n) | One logical entry per value plus node MBRs. |
@@ -301,7 +321,7 @@ regions its box meets).
 | Space | O(n) to O(n log n) | O(n²) | Linear at constant density; oversized leaves cap the copies of heavily overlapping data. |
 
 `STRTree` builds in O(n log n), answers window queries in O(log n + k) average,
-and uses O(n) space. `BVH` `build` is O(n log n), `refit` O(n), `raycast`
+and uses O(n) space. `BVH` `build` is O(n log n) worst case for every strategy, `refit` O(n), `raycast`
 O(log n + hits) average, and `insert`/`delete` O(log n) average on a built tree.
 
 The R\*-tree performs more insertion work per node but keeps one copy per entry.
@@ -312,20 +332,21 @@ The R\*-tree performs more insertion work per node but keeps one copy per entry.
 | `insert` | O(h·B²·d + p·h·B) | O(n) | Overlap-aware descent, forced reinsertion, then R* split. |
 | `delete` | O(h·B + reinserted·h) | O(n) | Same condensation and orphan reinsertion as `RTree`. |
 | Window `search` | O(h + k) | O(n) | Every MBR may overlap the query. |
-| `nearest` | O(h log B + k log k) | O(n log k) | Best-first child order, branch-and-bound by box distance. |
+| `nearest` | O(h log B + k log k) | O(n log k) | Depth-first, children in increasing box distance, branch-and-bound. |
 | `range` | O(h + k) | O(n) | Pruned by box distance. |
 | `bulkLoad` | O(n log n) | O(n log n) | Sort-Tile-Recursive packing. |
 | Space | O(n) | O(n) | One logical entry per value plus node MBRs. |
 
 The Hilbert R-tree computes one `O(d)` key per insertion and sorts only an
-overfull node, so its per-operation cost matches the generic tree:
+overfull node, so its per-operation cost matches the generic tree, plus an
+amortized O(log n) share of the occasional O(n log n) rekey:
 
 | Operation | Average | Worst | Notes |
 |-----------|---------|-------|-------|
-| `insert` | O(h·B + B log B + B·d) | O(n) | LHV descent, then a Hilbert-order split. |
+| `insert` | O(h·B + B log B + B·d) amortized | O(n log n) | LHV descent, then a Hilbert-order split; a rekey costs O(n log n). |
 | `delete` | O(h·B + reinserted·h) | O(n) | Same condensation and orphan reinsertion as `RTree`. |
 | Window `search` | O(h + k) | O(n) | Every MBR may overlap the query. |
-| `nearest` | O(h log B + k log k) | O(n log k) | Best-first child order, branch-and-bound by box distance. |
+| `nearest` | O(h log B + k log k) | O(n log k) | Depth-first, children in increasing box distance, branch-and-bound. |
 | `range` | O(h + k) | O(n) | Pruned by box distance. |
 | `bulkLoad` | O(n log n) | O(n log n) | Hilbert-sorted packing. |
 | Space | O(n) | O(n) | One logical entry per value plus node MBRs and LHVs. |
@@ -545,13 +566,17 @@ hilbert.validate();                           // true
   argument validation, Hilbert-order splits across capacities 2 through 8,
   randomized differential insert/delete/search/nearest/range checks in 2D and
   3D, bulk-load parity and post-load updates, serialization, exact LHV and key
-  validation, and structural corruption.
+  validation, structural corruption, packing quality at large offsets and tiny
+  scales, the key frame and its amortized rekeying, and degenerate, huge,
+  subnormal, and NaN coordinates.
 - `tests/unit/str-trees.test.ts` covers the packed tree's fill, depth,
   disjoint packing, query parity, static-mutation errors, and serialization;
   `tests/unit/bvh.test.ts` checks every BVH build against brute force for
   search, nearest, range, raycast, overlaps, and selfOverlaps, refit after
-  motion, randomized insert/delete, serialization, and that SAH visits fewer
-  nodes than the median build on a benchmark mesh.
+  motion, randomized insert/delete, serialization, that SAH visits fewer
+  nodes than the median build on a benchmark mesh, that the median build sorts
+  no more than `n` elements in total, and that every build keeps O(log n)
+  height on geometrically spaced centroids.
 - `npm run benchmark:phase6-r-trees` compares incremental and bulk-loaded
   R-trees with both split heuristics against a linear scan for window search and
   nearest-neighbour queries in 2D and 3D. `npm run benchmark:phase6-r-plus-trees`

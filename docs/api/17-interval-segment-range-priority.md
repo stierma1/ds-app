@@ -105,6 +105,7 @@ export interface RangeMinimumQuery<T> {
 | `AugmentedIntervalTree` | O(n log n) | O(log n) | O(log n) | O(min(n, k log n)) stab/overlap | O(n) |
 | `IntervalSegmentTree` | O(m) over `m` coordinates | O(log m) | O(log m) | O(log m + k) `stab`; O(n) `overlap`/`enclosing` | O(m + n log m) |
 | `SegmentTree` (aggregate) | O(n) | O(log n) point and range | — | O(log n) range aggregate | O(n) |
+| `RangeTree` (1D, sorted array) | O(n log n) | O(n) sorted splice | O(log n) lookup plus O(n) splice | O(log n + k) `range` | O(n) |
 | `RangeTreeD` (d-dim) | O(n log^{d-1} n) | O(1) recorded, O(n log^{d-1} n) rebuild | O(1) recorded, rebuild | O(log^d n + k) | O(n log^{d-1} n) |
 | `PrioritySearchTree` | O(n log n) expected | O(log n) expected | O(log n) expected plus O(m) for same-`x` points | O(log n + k) typical three-sided | O(n) |
 | `FenwickTree` | O(n) | O(log n) | — | O(log n) prefix, range, and `lowerBound` | O(n) |
@@ -136,7 +137,13 @@ cascading answers `O(log^{d-1} n + k)`.
   `build` is linear; point updates and range queries are logarithmic. Lazy
   propagation defers range assignments/additions to children.
 - **Range tree:** a balanced tree on the primary coordinate; each node stores a
-  sorted secondary structure. Fractional cascading is optional.
+  sorted secondary structure. Fractional cascading is optional. The 1D
+  `RangeTree` degenerates to a sorted array of `(key, insertion order)` kept
+  current on every update: `insert` splices into place (O(n) element moves),
+  `delete(key, value?)` removes the earliest live insertion with that key and,
+  when given, that value (compared like a `Map` key, so `NaN` matches `NaN`),
+  found in O(1) expected time through a per-key, per-value deletion index and
+  located in the array by binary search, then spliced out (O(n) moves).
 - **Priority search tree:** a treap on `x` whose nodes satisfy heap order on
   `y` and whose subtrees cache their minimum `y`. A three-sided query prunes
   subtrees outside `[xMin, xMax]` or entirely above `yMax`.

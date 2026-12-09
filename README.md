@@ -428,9 +428,9 @@ points, collinear segments, empty input) is covered.
 **Status:** Phase 6 is complete. `spatial` provides `KdTree` (median-split
 dynamic kd-tree), `RangeTreeD`
 (d-dimensional range tree), `VantagePointTree`, `MetricTree` (a
-balanced metric tree; the legacy `BKTree` alias is retained), `BallTree` (bucket
-leaves and metric ball pruning), `CoverTree` (leveled covers with duplicate
-buckets), and `SpatialHash` (fixed cell hashing with exact fallbacks). All seven
+balanced median-split metric tree, not a BK-tree), `BallTree` (bucket
+leaves and metric ball pruning), `CoverTree` (cover tree with nesting, covering,
+and separation invariants and duplicate buckets), and `SpatialHash` (fixed cell hashing with exact fallbacks). All seven
 implement the shared `PointIndex<T>` contract with insertion-order iteration,
 exact box queries, deterministic k-NN and radius results, duplicate points,
 defensive point copies, serialization, and `validate()`. `pslg` provides the
@@ -456,11 +456,11 @@ range/priority/Fenwick/sparse-table/RMQ structures are checked against
 brute-force folds and scans. `tests/unit/interval-trees.test.ts` covers the Part
 17 conformance checklist, and `npm run benchmark:phase6-interval` compares
 stabbing, range aggregates, closed key ranges, and three-sided queries against
-linear scans. `quadtrees` provides `RegionQuadtree` (bucket leaves with
-uniform-cell compression), `PointQuadtree` (pivot-point subdivision with
-duplicate and depth-limited overflow buckets), `PRQuadtree` (equal-quadrant
-split on leaf overflow), `LinearQuadtree` (occupied leaves addressed by sorted
-Morton codes), and `Octree` (the three-dimensional eight-way analogue). All five
+linear scans. `quadtrees` provides `PointQuadtree` (pivot-point subdivision with
+duplicate and depth-limited overflow buckets), `PRQuadtree` (bucket PR
+quadtree: equal-quadrant split on leaf overflow, sibling merge after deletes),
+`LinearQuadtree` (occupied leaves addressed by sorted Morton codes), and
+`Octree` (the three-dimensional eight-way analogue). All four
 implement the shared `Quadtree<T>` point-index contract with a fixed closed
 universe, bounded `maxDepth`, `leafCapacity`, exact closed-box searches,
 deterministic k-NN and radius results, duplicate points, serialization, and
@@ -586,7 +586,7 @@ Each application has a write-up in [`docs/applications/`](./docs/applications/RE
 | A8 | `applications/collision` | Broad phase with BVH, sweep-and-prune, uniform grids, octrees; narrow-phase primitive tests; continuous collision support. |
 | A9 | `applications/computational-geometry` | Convex hull, Delaunay triangulation and Voronoi diagrams, closest pair, rotating calipers, polygon booleans, point location and proximity queries. PSLG machinery (segment intersection, triangulation, overlay) stays in Part 16. |
 | A10 | `applications/text-retrieval` | Inverted index with Elias-Fano posting lists (Part 26), positional phrase queries, BM25 scoring with top-k heaps (Part 6), autocomplete over tries (Part 22), spelling correction with a metric tree (Part 15), near-duplicate detection with shingling and minhash (Part 8). |
-| A11 | `applications/image` | Region-quadtree images (Part 18), run-length encoding, connected-component labeling with union-find (Part 24), distance transforms, flood fill, Morton-order tiling, bitset morphology. |
+| A11 | `applications/image` | Region-quadtree images (on Part 18 Morton codes), run-length encoding, connected-component labeling with union-find (Part 24), distance transforms, flood fill, Morton-order tiling, bitset morphology. |
 | A12 | `applications/data-mining` | FP-growth over an FP-tree, Apriori with a hash tree, k-means and DBSCAN accelerated by Parts 15 and 20, hierarchical clustering with a priority queue, locality-sensitive hashing. |
 | A13 | `applications/compression` | Burrows-Wheeler (Part 23), move-to-front (Part 1), run-length, Huffman and adaptive Huffman (Part 13) as a bzip2-style pipeline; LZ77 over a suffix structure, LZ78/LZW over a trie (Part 22). |
 | A14 | `applications/route-planning` | A* and bidirectional Dijkstra over an indexed heap (Part 6), ALT with Part 36 landmarks, contraction hierarchies, turn restrictions, on an OpenStreetMap extract. |

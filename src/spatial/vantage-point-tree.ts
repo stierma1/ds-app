@@ -30,8 +30,8 @@ class VpNode<T> {
 }
 
 /**
- * O(n log n) expected: recursively partitions by distance to the first entry. Each level
- * quickselects the lower-median distance (O(m) expected for m entries), and depth is capped by
+ * O(n log n) worst case: recursively partitions by distance to the first entry. Each node
+ * introselects the lower-median distance (O(m) worst case for m entries), and depth is capped by
  * `ballDepthLimit`, so adversarial inputs also build in O(n log n) and recurse only O(log n) deep.
  */
 function buildVp<T>(
@@ -80,7 +80,7 @@ export class VantagePointTree<T> extends PointIndexBase<T> {
   }
 
   /**
-   * O(n log n) expected: validates a serialized vantage-point tree and rebuilds it. The metric is
+   * O(n log n) worst case: validates a serialized vantage-point tree and rebuilds it. The metric is
    * a function and is not serialized.
    */
   static deserialize<T>(
@@ -100,7 +100,7 @@ export class VantagePointTree<T> extends PointIndexBase<T> {
     return tree;
   }
 
-  /** O(n log n) expected: replaces the contents and rebuilds the vantage-point tree. */
+  /** O(n log n) worst case: replaces the contents and rebuilds the vantage-point tree. */
   build(points: Iterable<readonly [Point, T]>): void {
     this.load(points);
     this.rebuildTree();
@@ -184,7 +184,19 @@ export class VantagePointTree<T> extends PointIndexBase<T> {
     if (inspection.count !== this._size) {
       return `vantage-point tree has ${inspection.count} nodes but size is ${this._size}`;
     }
-    return true;
+    const stored: SpatialEntry<T>[] = [];
+    const stack: VpNode<T>[] = [this._root];
+    while (stack.length > 0) {
+      const node = stack.pop() as VpNode<T>;
+      stored.push(node.entry, ...node.bucket);
+      if (node.left !== null) {
+        stack.push(node.left);
+      }
+      if (node.right !== null) {
+        stack.push(node.right);
+      }
+    }
+    return this.checkStoredEntries(stored, "vantage-point tree");
   }
 
   private ensureBuilt(): void {

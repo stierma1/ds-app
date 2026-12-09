@@ -19,8 +19,10 @@ so that large sparse images do not cost `W·H` memory.
 
 ## How it is solved
 
-1. **Region quadtree images.** A binary image is a Part 18 region quadtree
-   whose leaves are uniform blocks. Space is proportional to the length of
+1. **Region quadtree images.** A binary image is a raster region quadtree
+   whose leaves are uniform blocks. Part 18 indexes points only (it has no
+   raster quadtree class), so the application builds this block tree itself
+   and addresses blocks with Part 18's `mortonCode` and `mortonCellBounds`. Space is proportional to the length of
    region boundaries, not to the area. Union and intersection of two images
    walk both trees in lockstep and never descend into a block that is uniform
    in both; translation, rotation by 90 degrees, and connected-component
@@ -57,7 +59,7 @@ so that large sparse images do not cost `W·H` memory.
 
 | Part | Structure | Role |
 |------|-----------|------|
-| 18 | `RegionQuadtree`, `LinearQuadtree`, Morton codes | Compact images, set operations, tiling |
+| 18 | `mortonCode`, `mortonCellBounds`, `LinearQuadtree` | Block addressing, Morton-ordered leaves, tiling |
 | 24 | `UnionFind`, `BitSet` | Component labeling, morphology |
 | 1 | `ArrayQueue`, `ArrayStack` | Scanline flood fill |
 | 20 | Hilbert codes | Tile ordering |

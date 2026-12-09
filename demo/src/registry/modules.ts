@@ -3,7 +3,10 @@
  * phase, plus the workstream ownership map. This file is the single source of truth
  * for the sidebar ordering, phase grouping, coverage targets and ownership.
  *
- * Phase 6 (spatial) is intentionally absent: the demo covers phases 1-5 only.
+ * Phase 6 is split across seven modules: `spatial` (point indexes), `pslg` (planar graphs and
+ * trapezoidal maps), `interval-trees` (1-D range/interval indexes), `quadtrees`, `bsp`,
+ * `r-trees` and `approximate` (ANN indexes). Each one's `expected` count is its full public
+ * export set, and every module is now at target.
  */
 import type { ModuleId, Phase } from "./types.ts";
 
@@ -38,6 +41,12 @@ export const PHASES: readonly PhaseInfo[] = [
     phase: 5,
     title: "Phase 5 — String Indexes",
     blurb: "Tries, suffix arrays and suffix trees for text queries.",
+  },
+  {
+    phase: 6,
+    title: "Phase 6 — Spatial & Geometric Indexes",
+    blurb:
+      "Point indexes, planar subdivisions, interval and tree-based range indexes, space partitions and approximate structures.",
   },
 ];
 
@@ -199,6 +208,69 @@ export const MODULES: readonly ModuleManifest[] = [
     expected: 3,
     owner: "W6",
   },
+  {
+    id: "spatial",
+    phase: 6,
+    title: "Spatial Point Indexes",
+    blurb:
+      "kd-tree, range tree, vantage-point tree, metric tree, ball tree, cover tree and spatial hash. In 2-3 D the kd-tree (or a grid for uniform data) is the default; the metric trees pay off only for non-Euclidean distances or moderate (~10–50) dimensions.",
+    expected: 7,
+    owner: "W7",
+  },
+  {
+    id: "pslg",
+    phase: 6,
+    title: "Planar Graphs & Point Location",
+    blurb:
+      "Doubly connected edge list (DCEL) with triangulation, overlay and slab point location, plus a static slab-based trapezoidal map. Geometry-pipeline building blocks rather than general indexes.",
+    expected: 2,
+    owner: "W8",
+  },
+  {
+    id: "interval-trees",
+    phase: 6,
+    title: "Interval & Range Trees",
+    blurb:
+      "Augmented and centered interval trees, segment trees, range trees, priority search trees, sparse tables, Fenwick trees and RMQ. The everyday picks are the augmented interval tree, the Fenwick tree and the segment tree.",
+    expected: 10,
+    owner: "W8",
+  },
+  {
+    id: "quadtrees",
+    phase: 6,
+    title: "Quadtrees & Octrees",
+    blurb:
+      "Point, PR (bucket) and linear quadtrees in 2-D plus the octree in 3-D. Bucket PR trees and Morton-coded linear quadtrees are the practical forms; the point quadtree is mostly historical. Point indexes only: raster region quadtrees are not provided.",
+    expected: 4,
+    owner: "W8",
+  },
+  {
+    id: "bsp",
+    phase: 6,
+    title: "BSP Trees",
+    blurb:
+      "Binary space partitioning over polygons: exact solid classification, painter's-order traversal, clipping and CSG. Niche today: mainly CSG and static level geometry.",
+    expected: 1,
+    owner: "W8",
+  },
+  {
+    id: "r-trees",
+    phase: 6,
+    title: "R-Trees & Bounding Volumes",
+    blurb:
+      "R-tree, R+ tree, R* tree, Hilbert and STR bulk-loaded R-trees, plus the bounding volume hierarchy. R* for changing rectangles, STR for static ones, BVH for rays and collision.",
+    expected: 6,
+    owner: "W8",
+  },
+  {
+    id: "approximate",
+    phase: 6,
+    title: "Approximate Indexes",
+    blurb:
+      "Annulus index, approximate kd-tree, BBD-tree and ε-kernel for approximate nearest-neighbour and shape queries. Mostly theory-backed teaching structures; large high-dimensional ANN uses graph or quantization indexes instead.",
+    expected: 4,
+    owner: "W8",
+  },
 ];
 
 export const MODULE_BY_ID: ReadonlyMap<ModuleId, ModuleManifest> = new Map(
@@ -209,7 +281,7 @@ export const MODULE_BY_ID: ReadonlyMap<ModuleId, ModuleManifest> = new Map(
 /* Workstreams                                                                */
 /* -------------------------------------------------------------------------- */
 
-export type WorkstreamId = "W0" | "W1" | "W2" | "W3" | "W4" | "W5" | "W6";
+export type WorkstreamId = "W0" | "W1" | "W2" | "W3" | "W4" | "W5" | "W6" | "W7" | "W8";
 
 export interface Workstream {
   id: WorkstreamId;
@@ -299,6 +371,27 @@ export const WORKSTREAMS: readonly Workstream[] = [
       "demo/src/structures/suffix/**",
     ],
     target: 13,
+  },
+  {
+    id: "W7",
+    title: "Phase 6 — Spatial Point Indexes",
+    modules: ["spatial"],
+    owns: ["demo/src/structures/spatial/**"],
+    target: 7,
+  },
+  {
+    id: "W8",
+    title: "Phase 6 — Planar, Interval, Partition & Approximate Indexes",
+    modules: ["pslg", "interval-trees", "quadtrees", "bsp", "r-trees", "approximate"],
+    owns: [
+      "demo/src/structures/pslg/**",
+      "demo/src/structures/interval-trees/**",
+      "demo/src/structures/quadtrees/**",
+      "demo/src/structures/bsp/**",
+      "demo/src/structures/r-trees/**",
+      "demo/src/structures/approximate/**",
+    ],
+    target: 28,
   },
 ];
 

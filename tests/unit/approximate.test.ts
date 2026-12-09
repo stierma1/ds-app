@@ -638,10 +638,11 @@ test("validate detects corrupted approximate indexes", () => {
     [[2, 2], "c"],
   ]);
   const kd2Root = (kd2 as unknown as {
-    _root: { entry: { point: number[] } } | null;
+    _root: { entries: Array<{ point: number[] }> | null } | null;
   })._root;
-  if (kd2Root !== null) {
-    kd2Root.entry.point[0] = 99;
+  assert.ok(kd2Root?.entries != null);
+  if (kd2Root?.entries != null) {
+    (kd2Root.entries[0] as { point: number[] }).point[0] = 99;
     assert.equal(typeof kd2.validate(), "string");
   }
 });
@@ -1271,5 +1272,268 @@ test("BUG: validate detects a corrupted delete index", () => {
     assert.equal(index.validate(), true);
     (index as unknown as { _byPoint: Map<string, unknown> })._byPoint.clear();
     assert.equal(typeof index.validate(), "string", variant.name);
+  }
+});
+
+interface KdNodeShape {
+  entries: unknown[] | null;
+  left: KdNodeShape | null;
+  right: KdNodeShape | null;
+}
+
+/** Node count, leaf count, largest bucket and depth of an approximate kd-tree, read from `_root`. */
+function inspectKd(tree: ApproximateKdTree<unknown>): {
+  nodes: number;
+  leaves: number;
+  largestLeaf: number;
+  depth: number;
+} {
+  const root = (tree as unknown as { _root: KdNodeShape | null })._root;
+  let nodes = 0;
+  let leaves = 0;
+  let largestLeaf = 0;
+  let depth = 0;
+  const stack: Array<[KdNodeShape, number]> = root === null ? [] : [[root, 1]];
+  while (stack.length > 0) {
+    const [node, level] = stack.pop() as [KdNodeShape, number];
+    nodes++;
+    depth = Math.max(depth, level);
+    const bucket = Array.isArray(node.entries) ? node.entries.length : 1;
+    if (node.left === null && node.right === null) {
+      leaves++;
+    }
+    if (node.left === null && node.right === null || Array.isArray(node.entries)) {
+      largestLeaf = Math.max(largestLeaf, bucket);
+    }
+    if (node.left !== null) {
+      stack.push([node.left, level + 1]);
+    }
+    if (node.right !== null) {
+      stack.push([node.right, level + 1]);
+    }
+  }
+  return { nodes, leaves, largestLeaf, depth };
+}
+
+test("BUG: ApproximateKdTree honours leafSize with leaf buckets", () => {
+  const random = seeded(0x1eaf);
+  const count = 1000;
+  const entries: Array<[Point, number]> = [];
+  for (let index = 0; index < count; index++) {
+    entries.push([randomPoint(random, 2), index]);
+  }
+  for (const leafSize of [1, 3, 8, 32]) {
+    const tree = new ApproximateKdTree<number>({ dimensions: 2, epsilon: 0.1, leafSize });
+    tree.build(entries);
+    assert.equal(tree.validate(), true);
+    const shape = inspectKd(tree as ApproximateKdTree<unknown>);
+    const minimumBucket = Math.ceil(leafSize / 2);
+    assert.ok(shape.largestLeaf <= leafSize, `leaf holds ${shape.largestLeaf} > ${leafSize}`);
+    assert.ok(
+      shape.leaves <= Math.ceil(count / minimumBucket),
+      `leafSize ${leafSize}: ${shape.leaves} leaves for ${count} points`,
+    );
+    assert.ok(shape.nodes < 2 * shape.leaves, `leafSize ${leafSize}: ${shape.nodes} nodes`);
+    assert.ok(
+      shape.depth <= Math.ceil(Math.log2(count / leafSize)) + 1,
+      `leafSize ${leafSize}: depth ${shape.depth}`,
+    );
+  }
+  // Under the old one-point-per-node tree a 1000-point build with leafSize 8 had 1000 nodes.
+  const tree = new ApproximateKdTree<number>({ dimensions: 2, epsilon: 0.1, leafSize: 8 });
+  tree.build(entries);
+  assert.ok(inspectKd(tree as ApproximateKdTree<unknown>).nodes < count / 2);
+});
+
+test("ApproximateKdTree validate rejects an overfull leaf or a needless split", () => {
+  const entries: Array<[Point, string]> = [];
+  for (let index = 0; index < 40; index++) {
+    entries.push([[index, (index * 7) % 13], `p${index}`]);
+  }
+  const overfull = new ApproximateKdTree<string>({ dimensions: 2, epsilon: 0.1, leafSize: 8 });
+  overfull.build(entries);
+  assert.equal(overfull.validate(), true);
+  (overfull as unknown as { leafSize: number }).leafSize = 2;
+  assert.match(String(overfull.validate()), /leaf holds/);
+
+  const needless = new ApproximateKdTree<string>({ dimensions: 2, epsilon: 0.1, leafSize: 8 });
+  needless.build(entries);
+  (needless as unknown as { leafSize: number }).leafSize = 64;
+  assert.match(String(needless.validate()), /fit in one leaf/);
+
+  const order = new ApproximateKdTree<string>({ dimensions: 2, epsilon: 0.1, leafSize: 8 });
+  order.build(entries);
+  const root = (order as unknown as { _root: KdNodeShape })._root;
+  let leaf = root;
+  while (leaf.entries === null) {
+    leaf = leaf.left as KdNodeShape;
+  }
+  (leaf.entries as unknown[]).reverse();
+  assert.match(String(order.validate()), /insertion order/);
+});
+
+test("ApproximateKdTree serializes leafSize and loads payloads without it", () => {
+  const tree = new ApproximateKdTree<string>({ dimensions: 2, epsilon: 0.2, leafSize: 3 });
+  for (let index = 0; index < 20; index++) {
+    tree.insert([index % 5, Math.floor(index / 5)], `v${index}`);
+  }
+  const json = tree.serialize();
+  assert.equal(JSON.parse(json).leafSize, 3);
+  const restored = ApproximateKdTree.deserialize<string>(json);
+  assert.equal(restored.leafSize, 3);
+  assert.equal(restored.validate(), true);
+  restored.nearest([0, 0]);
+  assert.ok(inspectKd(restored as ApproximateKdTree<unknown>).largestLeaf <= 3);
+  assert.deepEqual(restored.toArray(), tree.toArray());
+
+  const legacy = JSON.parse(json) as Record<string, unknown>;
+  delete legacy.leafSize;
+  const old = ApproximateKdTree.deserialize<string>(JSON.stringify(legacy));
+  assert.equal(old.leafSize, 8);
+  assert.equal(old.validate(), true);
+  assert.deepEqual(old.toArray(), tree.toArray());
+  assert.throws(
+    () => ApproximateKdTree.deserialize<string>(json, { leafSize: 4 }),
+    TypeError,
+  );
+});
+
+test("ApproximateKdTree with leaf buckets matches brute force across dimensions, epsilons and scales", () => {
+  const random = seeded(0xb0c4e7);
+  for (const dimensions of [1, 2, 3, 4]) {
+    for (const scale of [1e-200, 1, 1e150]) {
+      for (const leafSize of [1, 4, 8]) {
+        const points: Point[] = [];
+        const values: string[] = [];
+        for (let index = 0; index < 150; index++) {
+          // Draw from a coarse lattice so duplicates and ties are common.
+          const point =
+            index % 5 === 4 && index > 0
+              ? [...(points[index - 3] as Point)]
+              : Array.from({ length: dimensions }, () => Math.floor(random() * 12) * scale);
+          points.push(point as unknown as Point);
+          values.push(`p${index}`);
+        }
+        for (const epsilon of [0, 0.1, 1]) {
+          const tree = new ApproximateKdTree<string>({ dimensions, epsilon, leafSize });
+          tree.build(points.map((point, position) => [point, values[position] as string]));
+          assert.equal(tree.validate(), true);
+          const label = `d=${dimensions} scale=${scale} leaf=${leafSize} eps=${epsilon}`;
+          for (let query = 0; query < 12; query++) {
+            const center = Array.from(
+              { length: dimensions },
+              () => (random() * 14 - 1) * scale,
+            ) as unknown as Point;
+            const exactK = bruteNearest(points, values, center, 6);
+            const actualK = tree.nearestK(center, 6);
+            assert.equal(actualK.length, 6, label);
+            actualK.forEach((candidate, position) => {
+              const truth = exactK[position] as { value: string; distance: number };
+              if (epsilon === 0) {
+                assert.equal(candidate.value, truth.value, `${label}: exact k-NN #${position}`);
+                assert.equal(candidate.distance, truth.distance, label);
+                assert.equal(candidate.errorBound, 1, label);
+              } else {
+                assert.ok(
+                  candidate.distance <= (1 + epsilon) * truth.distance * (1 + 1e-12),
+                  `${label}: kth ${position} ratio ${candidate.distance / truth.distance}`,
+                );
+              }
+            });
+            for (let position = 1; position < actualK.length; position++) {
+              const before = actualK[position - 1] as { distance: number };
+              assert.ok(before.distance <= (actualK[position] as { distance: number }).distance);
+            }
+
+            const half = (random() * 4 + 0.5) * scale;
+            const box: Bounds = {
+              min: (center as number[]).map((c) => c - half) as unknown as Point,
+              max: (center as number[]).map((c) => c + half) as unknown as Point,
+            };
+            const exactBox = values.filter((_, index) => inBox(points[index] as Point, box));
+            const found = tree.search(box);
+            if (epsilon === 0) {
+              assert.deepEqual(found, exactBox, `${label}: exact search`);
+            } else {
+              const widened = expandBounds(box, epsilon, dimensions);
+              const expectedWide = values.filter((_, index) =>
+                inBox(points[index] as Point, widened),
+              );
+              const foundSet = new Set(found);
+              for (const value of exactBox) {
+                assert.ok(foundSet.has(value), `${label}: search omitted ${value}`);
+              }
+              const wideSet = new Set(expectedWide);
+              for (const value of found) {
+                assert.ok(wideSet.has(value), `${label}: ${value} lies outside the widened box`);
+              }
+              assert.deepEqual(
+                found,
+                expectedWide.filter((value) => foundSet.has(value)),
+                `${label}: search results are not in insertion order or repeat`,
+              );
+            }
+
+            const inner = half * 0.5;
+            const outer = half * 2;
+            assert.deepEqual(
+              tree.annulus(center, inner, outer),
+              bruteAnnulus(points, values, center, inner, outer),
+              `${label}: annulus`,
+            );
+          }
+        }
+      }
+    }
+  }
+});
+
+/** Counts coordinate reads of every stored point, i.e. per-point containment and distance tests. */
+function countCoordinateReads(index: ApproximateSpatialIndex<unknown>): { reads: number } {
+  const counter = { reads: 0 };
+  const entries = (index as unknown as { entries: Array<{ point: number[] }> }).entries;
+  for (const entry of entries) {
+    const point = entry.point;
+    entry.point = new Proxy(point, {
+      get(target, property, receiver) {
+        if (typeof property === "string" && /^\d+$/.test(property)) {
+          counter.reads++;
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    });
+  }
+  return counter;
+}
+
+test("BUG: approximate box search prunes on the exact box, not the widened one", () => {
+  // Every point but one sits around the widened boundary x = 20.6 of the query [0, 10.3]^2 with
+  // epsilon 1, so the old search (which pruned against the widened box) opened every cell
+  // crossing that boundary and tested each point in it. Cells that miss the exact box need not
+  // be opened at all.
+  const random = seeded(0xba4d);
+  const entries: Array<[Point, number]> = [[[5, 5], 0]];
+  for (let index = 1; index <= 2000; index++) {
+    entries.push([[19.6 + 2 * random(), 10.3 * random()], index]);
+  }
+  const bounds: Bounds = { min: [0, 0], max: [10.3, 10.3] };
+  for (const index of [
+    new BBDTree<number>({ dimensions: 2, epsilon: 1 }),
+    new AnnulusIndex<number>({ dimensions: 2, epsilon: 1 }),
+    new ApproximateKdTree<number>({ dimensions: 2, epsilon: 1 }),
+  ]) {
+    index.build(entries);
+    index.search(bounds);
+    const counter = countCoordinateReads(index as ApproximateSpatialIndex<unknown>);
+    const found = index.search(bounds);
+    assert.ok(found.includes(0), "the exact-inside point is reported");
+    for (const value of found) {
+      const point = (entries[value] as [Point, number])[0];
+      assert.ok((point[0] as number) <= 20.6, "every reported point lies in the widened box");
+    }
+    assert.ok(
+      counter.reads < 200,
+      `${index.constructor.name} read ${counter.reads} coordinates for a box holding one point`,
+    );
   }
 });

@@ -409,9 +409,15 @@ export function boxDistance(point: Point, bounds: Bounds): number {
 }
 
 /**
- * O(n) average, O(n^2) worst: in-place selection of the element that would sort at index `k` under
- * `compare`. Partitioning is deterministic (median-of-three pivot) and is used for balanced
- * median-split construction.
+ * O(n) worst case: in-place selection of the element that would sort at index `k` under
+ * `compare`, leaving every element before `k` ordered no later than it and every element after it
+ * no earlier (a partition, as balanced median-split construction needs).
+ *
+ * Introselect: deterministic median-of-three pivots, with a three-way partition so runs of
+ * comparator-equal elements cost one pass. If two consecutive partitions fail to halve the active
+ * range (adversarial "median-of-three killer" inputs), the rest of the selection uses
+ * median-of-medians pivots, which guarantee a constant-fraction reduction per pass. Every pass
+ * therefore either halves the range or switches strategy, so the total work is O(n).
  */
 export function quickselect<T>(
   items: T[],
@@ -421,38 +427,113 @@ export function quickselect<T>(
   if (k < 0 || k >= items.length) {
     throw new RangeError("quickselect index is out of range");
   }
-  let left = 0;
-  let right = items.length - 1;
+  selectRange(items, 0, items.length - 1, k, compare, false);
+}
+
+/** O(right - left) worst case: introselect on `items[left..right]`; see `quickselect`. */
+function selectRange<T>(
+  items: T[],
+  left: number,
+  right: number,
+  k: number,
+  compare: (a: T, b: T) => number,
+  guaranteed: boolean,
+): void {
+  let useMedians = guaranteed;
+  let checkpoint = right - left + 1;
+  let passes = 0;
   while (left < right) {
-    const mid = (left + right) >> 1;
-    if (compare(items[mid] as T, items[left] as T) < 0) {
-      swap(items, mid, left);
+    if (!useMedians && passes === 2) {
+      if (right - left + 1 > checkpoint / 2) {
+        useMedians = true;
+      }
+      checkpoint = right - left + 1;
+      passes = 0;
     }
-    if (compare(items[right] as T, items[left] as T) < 0) {
-      swap(items, right, left);
-    }
-    if (compare(items[right] as T, items[mid] as T) < 0) {
-      swap(items, right, mid);
-    }
-    swap(items, mid, right);
-    const pivot = items[right] as T;
-    let store = left;
-    for (let index = left; index < right; index++) {
-      if (compare(items[index] as T, pivot) < 0) {
-        swap(items, store, index);
-        store++;
+    passes++;
+    const pivotIndex = useMedians
+      ? medianOfMedians(items, left, right, compare)
+      : medianOfThree(items, left, right, compare);
+    const pivot = items[pivotIndex] as T;
+    // Three-way partition: [left, lt) < pivot, [lt, gt] == pivot, (gt, right] > pivot.
+    let lt = left;
+    let gt = right;
+    let index = left;
+    while (index <= gt) {
+      const order = compare(items[index] as T, pivot);
+      if (order < 0) {
+        swap(items, lt, index);
+        lt++;
+        index++;
+      } else if (order > 0) {
+        swap(items, index, gt);
+        gt--;
+      } else {
+        index++;
       }
     }
-    swap(items, store, right);
-    if (store === k) {
+    if (k < lt) {
+      right = lt - 1;
+    } else if (k > gt) {
+      left = gt + 1;
+    } else {
       return;
     }
-    if (k < store) {
-      right = store - 1;
-    } else {
-      left = store + 1;
-    }
   }
+}
+
+/** O(1): index of the median of the first, middle, and last elements. */
+function medianOfThree<T>(
+  items: T[],
+  left: number,
+  right: number,
+  compare: (a: T, b: T) => number,
+): number {
+  const mid = left + ((right - left) >> 1);
+  const a = items[left] as T;
+  const b = items[mid] as T;
+  const c = items[right] as T;
+  if (compare(a, b) < 0) {
+    if (compare(b, c) < 0) {
+      return mid;
+    }
+    return compare(a, c) < 0 ? right : left;
+  }
+  if (compare(a, c) < 0) {
+    return left;
+  }
+  return compare(b, c) < 0 ? right : mid;
+}
+
+/**
+ * O(right - left): Blum-Floyd-Pratt-Rivest-Tarjan pivot. Moves the median of each group of five
+ * to the front of the range and selects the median of those medians (with guaranteed pivots), so
+ * at least 3/10 of the range lies on each side of the returned element.
+ */
+function medianOfMedians<T>(
+  items: T[],
+  left: number,
+  right: number,
+  compare: (a: T, b: T) => number,
+): number {
+  let medians = left;
+  for (let start = left; start <= right; start += 5) {
+    const end = Math.min(start + 4, right);
+    for (let index = start + 1; index <= end; index++) {
+      const value = items[index] as T;
+      let slot = index - 1;
+      while (slot >= start && compare(items[slot] as T, value) > 0) {
+        items[slot + 1] = items[slot] as T;
+        slot--;
+      }
+      items[slot + 1] = value;
+    }
+    swap(items, medians, start + ((end - start) >> 1));
+    medians++;
+  }
+  const middle = left + ((medians - 1 - left) >> 1);
+  selectRange(items, left, medians - 1, middle, compare, true);
+  return middle;
 }
 
 /** O(1): swaps two array slots. */

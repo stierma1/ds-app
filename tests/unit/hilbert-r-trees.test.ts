@@ -735,3 +735,219 @@ test("BUG: HilbertRTree validate accepts records out of insertion order", () => 
   (records[4] as { seq: number }).seq = (records[3] as { seq: number }).seq;
   assert.notEqual(tree.validate(), true);
 });
+
+interface HilbertInternals {
+  root: HilbertInternalNode | null;
+  entries: Array<{ bounds: Bounds; hilbert: bigint; active: boolean }>;
+  frame: { lo: number[]; hi: number[] } | null;
+  outside: number;
+}
+interface HilbertInternalNode {
+  leaf: boolean;
+  bounds: Bounds;
+  children: HilbertInternalNode[];
+}
+
+function hilbertInternals<T>(tree: HilbertRTree<T>): HilbertInternals {
+  return tree as unknown as HilbertInternals;
+}
+
+/** Sum of leaf MBR areas divided by the area of the data square of side `scale`. */
+function relativeLeafArea<T>(tree: HilbertRTree<T>, scale: number): number {
+  let area = 0;
+  const stack: HilbertInternalNode[] = [];
+  const root = hilbertInternals(tree).root;
+  if (root !== null) {
+    stack.push(root);
+  }
+  while (stack.length > 0) {
+    const node = stack.pop() as HilbertInternalNode;
+    if (node.leaf) {
+      area +=
+        ((node.bounds.max[0] as number) - (node.bounds.min[0] as number)) *
+        ((node.bounds.max[1] as number) - (node.bounds.min[1] as number));
+    } else {
+      stack.push(...node.children);
+    }
+  }
+  return area / (scale * scale);
+}
+
+function squareBoxes(n: number, scale: number, offset: number, seed: number): Array<[Bounds, number]> {
+  const random = seeded(seed);
+  return Array.from({ length: n }, (_, index) => {
+    const x = random();
+    const y = random();
+    const w = random() * 0.002;
+    const h = random() * 0.002;
+    return [
+      box([offset + x * scale, offset + y * scale], [offset + (x + w) * scale, offset + (y + h) * scale]),
+      index,
+    ];
+  });
+}
+
+test("BUG: HilbertRTree keys come from IEEE-754 bit patterns, so offset data packs into huge leaves", () => {
+  // Old keys used the top 32 bits of each double: around 1e9 that is a 512-unit grid, and near 1
+  // a 2^-20 grid, so data at 1e9 + [0, 1000]² or 1 + [0, 1e-6]² collapsed into a few cells and
+  // leaves spanned the whole data set (relative leaf area ≈ 250 and ≈ 800). Keys normalized to
+  // the data's extent pack every scale and offset identically.
+  for (const [scale, offset] of [
+    [1000, 1e9],
+    [1e-6, 1],
+    [1, 0],
+  ] as const) {
+    const entries = squareBoxes(4000, scale, offset, 11);
+    const packed = new HilbertRTree<number>({ dimensions: 2, maxEntries: 16 });
+    packed.bulkLoad(entries);
+    assert.equal(packed.validate(), true);
+    const packedArea = relativeLeafArea(packed, scale);
+    assert.ok(packedArea < 1.5, `bulkLoad scale ${scale} offset ${offset}: leaf area ${packedArea}`);
+
+    const dynamic = new HilbertRTree<number>({ dimensions: 2, maxEntries: 16 });
+    for (const [bounds, value] of entries) {
+      dynamic.insert(bounds, value);
+    }
+    assert.equal(dynamic.validate(), true);
+    const dynamicArea = relativeLeafArea(dynamic, scale);
+    assert.ok(dynamicArea < 1.5, `insert scale ${scale} offset ${offset}: leaf area ${dynamicArea}`);
+  }
+  // Translation and scaling leave the packing unchanged.
+  const reference = new HilbertRTree<number>({ dimensions: 2, maxEntries: 16 });
+  reference.bulkLoad(squareBoxes(4000, 1, 0, 11));
+  const shifted = new HilbertRTree<number>({ dimensions: 2, maxEntries: 16 });
+  shifted.bulkLoad(squareBoxes(4000, 1000, 1e9, 11));
+  assert.ok(
+    Math.abs(relativeLeafArea(reference, 1) - relativeLeafArea(shifted, 1000)) < 0.05,
+  );
+});
+
+test("HilbertRTree key frame: tight after bulkLoad, re-established by amortized rekeying", () => {
+  const tree = new HilbertRTree<number>({ dimensions: 2, maxEntries: 8 });
+  assert.equal(hilbertInternals(tree).frame, null);
+  tree.bulkLoad([
+    [box([0, 0], [2, 2]), 0],
+    [box([10, 4], [12, 6]), 1],
+  ]);
+  assert.deepEqual(hilbertInternals(tree).frame, { lo: [1, 1], hi: [11, 5] });
+  tree.clear();
+  assert.equal(hilbertInternals(tree).frame, null);
+
+  // Ascending inserts leave the frame over and over; rekeys stay amortized and validate holds.
+  let rekeys = 0;
+  let previous = hilbertInternals(tree).frame;
+  const n = 4000;
+  for (let index = 0; index < n; index++) {
+    tree.insert(box([index, index % 13], [index + 0.5, (index % 13) + 0.5]), index);
+    const frame = hilbertInternals(tree).frame;
+    if (frame !== previous && previous !== null) {
+      rekeys++;
+    }
+    previous = frame;
+    assert.ok(hilbertInternals(tree).outside * 8 < tree.size + 8);
+  }
+  assert.equal(tree.validate(), true);
+  assert.ok(rekeys <= 4 * Math.log2(n), `${rekeys} rekeys`);
+  assert.ok(relativeLeafArea(tree, n) < 0.05);
+  assert.deepEqual(tree.search(box([100, 0], [101.2, 20])), [100, 101]);
+
+  // Deleting everything drops the frame; the next insert starts a new one.
+  for (let index = 0; index < n; index++) {
+    assert.equal(tree.delete(box([index, index % 13], [index + 0.5, (index % 13) + 0.5]), index), true);
+  }
+  assert.equal(hilbertInternals(tree).frame, null);
+  tree.insert(box([-5, -5], [-5, -5]), -1);
+  assert.deepEqual(hilbertInternals(tree).frame, { lo: [-5, -5], hi: [-5, -5] });
+  assert.equal(tree.validate(), true);
+});
+
+test("HilbertRTree keys handle degenerate, huge, and subnormal extents and reject NaN", () => {
+  // Every center equal: a zero-width frame on both axes.
+  const same = new HilbertRTree<number>({ dimensions: 2, maxEntries: 4 });
+  same.bulkLoad(Array.from({ length: 30 }, (_, index) => [box([3, 3], [3, 3]), index] as [Bounds, number]));
+  assert.equal(same.validate(), true);
+  assert.equal(same.search(box([3, 3], [3, 3])).length, 30);
+  for (let index = 0; index < 30; index++) {
+    same.insert(box([3, 3 + index], [3, 3 + index]), 100 + index);
+  }
+  assert.equal(same.validate(), true);
+  assert.deepEqual(same.search(box([3, 10], [3, 11])), [107, 108]);
+
+  // In one dimension the Hilbert key is the grid cell itself: keys must follow coordinate order.
+  const line = new HilbertRTree<number>({ dimensions: 1, maxEntries: 4 });
+  const keysOf = (xs: number[]): bigint[] => {
+    line.bulkLoad(xs.map((x, index) => [box([x], [x]), index] as [Bounds, number]));
+    assert.equal(line.validate(), true);
+    return hilbertInternals(line).entries.map((record) => record.hilbert);
+  };
+  const subnormal = keysOf([0, 5e-324, 1e-323, 2e-323, 1e-322]);
+  for (let index = 1; index < subnormal.length; index++) {
+    assert.ok((subnormal[index] as bigint) > (subnormal[index - 1] as bigint));
+  }
+  const huge = keysOf([-Number.MAX_VALUE, -1e300, 0, 1e300, Number.MAX_VALUE]);
+  for (let index = 1; index < huge.length; index++) {
+    assert.ok((huge[index] as bigint) > (huge[index - 1] as bigint));
+  }
+  assert.equal(huge[0], 0n);
+  assert.equal(huge[4], 2n ** 32n - 1n);
+  const offset = keysOf([1e9, 1e9 + 1, 1e9 + 2, 1e9 + 3]);
+  assert.equal(new Set(offset).size, 4);
+
+  const wide = new HilbertRTree<string>({ dimensions: 2, maxEntries: 3 });
+  wide.insert(box([-Number.MAX_VALUE, 0], [-Number.MAX_VALUE, 0]), "low");
+  wide.insert(box([Number.MAX_VALUE, 0], [Number.MAX_VALUE, 0]), "high");
+  wide.insert(box([-Number.MAX_VALUE, -1], [Number.MAX_VALUE, 1]), "span");
+  wide.insert(box([0, 5e-324], [0, 5e-324]), "tiny");
+  assert.equal(wide.validate(), true);
+  assert.deepEqual(wide.search(box([0, 0], [0, 0])), ["span"]);
+  assert.deepEqual(wide.search(box([-1, 1e-323], [1, 1e-323])), ["span"]);
+
+  const before = wide.toArray();
+  assert.throws(() => wide.insert(box([Number.NaN, 0], [1, 1]), "nan"), TypeError);
+  assert.throws(() => wide.bulkLoad([[box([0, 0], [1, Number.NaN]), "nan"]]), TypeError);
+  assert.throws(() => wide.insert(box([0, 0], [Number.POSITIVE_INFINITY, 1]), "inf"), TypeError);
+  assert.deepEqual(wide.toArray(), before);
+  assert.equal(wide.validate(), true);
+});
+
+test("HilbertRTree deserialization frames the payload and loads payloads without a frame", () => {
+  // Payloads carry no key frame (none ever did): the frame is derived from the entries on load.
+  const payload = {
+    type: "HilbertRTree",
+    version: 1,
+    dimensions: 2,
+    maxEntries: 4,
+    minEntries: 2,
+    entries: squareBoxes(200, 1000, 1e9, 5).map(([bounds, value]) => [bounds, `v${value}`]),
+  };
+  const tree = HilbertRTree.deserialize<string>(JSON.stringify(payload));
+  assert.equal(tree.validate(), true);
+  assert.equal(tree.size, 200);
+  assert.equal(hilbertInternals(tree).outside, 0);
+  const frame = hilbertInternals(tree).frame;
+  assert.ok(frame !== null);
+  assert.ok((frame.lo[0] as number) >= 1e9 && (frame.hi[0] as number) <= 1e9 + 1002);
+  assert.ok(relativeLeafArea(tree, 1000) < 2);
+  const again = HilbertRTree.deserialize<string>(tree.serialize());
+  assert.deepEqual(again.toArray(), tree.toArray());
+  assert.deepEqual(hilbertInternals(again).frame, frame);
+});
+
+test("HilbertRTree validate checks the key frame", () => {
+  const tree = new HilbertRTree<number>({ dimensions: 2, maxEntries: 4 });
+  tree.bulkLoad(squareBoxes(50, 10, 0, 3));
+  assert.equal(tree.validate(), true);
+  const frame = hilbertInternals(tree).frame as { lo: number[]; hi: number[] };
+  const lo = frame.lo[0] as number;
+  frame.lo[0] = Number.NaN;
+  assert.equal(typeof tree.validate(), "string");
+  frame.lo[0] = lo - 1;
+  assert.equal(typeof tree.validate(), "string");
+  frame.lo[0] = lo;
+  assert.equal(tree.validate(), true);
+  hilbertInternals(tree).outside = -1;
+  assert.equal(typeof tree.validate(), "string");
+  hilbertInternals(tree).outside = 0;
+  hilbertInternals(tree).frame = null;
+  assert.equal(typeof tree.validate(), "string");
+});

@@ -12,8 +12,11 @@
  *   W5  balanced-trees, splay-trees,
  *       randomized, finger-search-trees ...... demo/src/structures/{...}/index.ts
  *   W6  b-trees, tries, suffix ............... demo/src/structures/{b-trees,tries,suffix}/index.ts
+ *   W7  spatial ............................. demo/src/structures/spatial/index.ts
+ *   W8  pslg, interval-trees, quadtrees,
+ *       bsp, r-trees, approximate ............ demo/src/structures/{...}/index.ts
  *
- * This file only lists the 17 group modules in sidebar order. The shell reads
+ * This file only lists the 24 group modules in sidebar order. The shell reads
  * STRUCTURE_GROUPS; it never imports individual structure files.
  */
 import { MODULES } from "../registry/modules.ts";
@@ -50,6 +53,17 @@ import { group as bTreesGroup } from "./b-trees/index.ts";
 import { group as triesGroup } from "./tries/index.ts";
 import { group as suffixGroup } from "./suffix/index.ts";
 
+// W7 — Spatial Point Indexes (Phase 6)
+import { group as spatialGroup } from "./spatial/index.ts";
+
+// W8 — Planar, Interval, Partition & Approximate Indexes (Phase 6)
+import { group as pslgGroup } from "./pslg/index.ts";
+import { group as intervalTreesGroup } from "./interval-trees/index.ts";
+import { group as quadtreesGroup } from "./quadtrees/index.ts";
+import { group as bspGroup } from "./bsp/index.ts";
+import { group as rTreesGroup } from "./r-trees/index.ts";
+import { group as approximateGroup } from "./approximate/index.ts";
+
 /** Sidebar order: manifest order (phase, then module). */
 export const STRUCTURE_GROUPS: readonly StructureGroup[] = [
   listsGroup,
@@ -69,6 +83,13 @@ export const STRUCTURE_GROUPS: readonly StructureGroup[] = [
   bTreesGroup,
   triesGroup,
   suffixGroup,
+  spatialGroup,
+  pslgGroup,
+  intervalTreesGroup,
+  quadtreesGroup,
+  bspGroup,
+  rTreesGroup,
+  approximateGroup,
 ];
 
 const groupByModule = new Map(STRUCTURE_GROUPS.map((group) => [group.module, group]));
@@ -85,7 +106,7 @@ const byId = new Map<string, AnyStructure>();
 
 for (const group of STRUCTURE_GROUPS) {
   for (const structure of group.structures) {
-    const { id, module } = structure.meta;
+    const { id } = structure.meta;
     if (id !== id.toLowerCase() || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(id)) {
       throw new Error(`registry: structure id "${id}" must be a lowercase kebab-case slug`);
     }
@@ -96,9 +117,6 @@ for (const group of STRUCTURE_GROUPS) {
     }
     if (byId.has(id)) {
       throw new Error(`registry: duplicate structure id "${id}"`);
-    }
-    if ((module as string) === "spatial") {
-      throw new Error(`registry: spatial structures are out of scope for this demo ("${id}")`);
     }
     byId.set(id, structure);
   }

@@ -7,8 +7,8 @@
  * A builder writes ONE structure file plus ONE line in their module's group index.
  */
 
-/** Library phase (README "Roadmap"). The demo covers phases 1-5; phase 6 (spatial) is out of scope. */
-export type Phase = 1 | 2 | 3 | 4 | 5;
+/** Library phase (README "Roadmap"). The demo covers phases 1-6; phase 6 is the spatial indexes. */
+export type Phase = 1 | 2 | 3 | 4 | 5 | 6;
 
 /** Module ids, one per library subpath export. */
 export type ModuleId =
@@ -28,7 +28,14 @@ export type ModuleId =
   | "finger-search-trees"
   | "b-trees"
   | "tries"
-  | "suffix";
+  | "suffix"
+  | "spatial"
+  | "pslg"
+  | "interval-trees"
+  | "quadtrees"
+  | "bsp"
+  | "r-trees"
+  | "approximate";
 
 /* -------------------------------------------------------------------------- */
 /* Metadata                                                                    */

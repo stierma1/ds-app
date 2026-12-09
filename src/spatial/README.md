@@ -1,8 +1,8 @@
 # spatial — kd-trees, ball trees, cover trees, and spatial hashing
 
 Point indexes from Part 15. This phase ships `KdTree`, `RangeTreeD`,
-`VantagePointTree`, `MetricTree` (a balanced metric tree; the legacy `BKTree`
-and `BurkhardKellerTree` aliases are retained), `BallTree`, `CoverTree`, and
+`VantagePointTree`, `MetricTree` (a balanced median-split metric tree; it is not a
+Burkhard–Keller tree, so no `BKTree` alias is exported), `BallTree`, `CoverTree`, and
 `SpatialHash`.
 Every implementation uses the shared `PointIndex<T>` contract and the `Point`,
 `Bounds`, and `NearestResult` types from `ds-app/core`.
@@ -70,9 +70,9 @@ occupied hash cells.
 
 | Operation | `KdTree` | `RangeTreeD` | `VantagePointTree` | `MetricTree` | `BallTree` | `CoverTree` | `SpatialHash` |
 |-----------|----------|--------------|--------------------|--------------|------------|-------------|---------------|
-| `build` | O(n log n) expected | O(n log^{d-1} n) | O(n log n) expected | O(n log n) expected | O(n log n) expected | O(n·h) expected | O(n) |
-| `insert` | O(log n) average, O(n) worst, plus periodic rebuild | O(1) recorded; rebuild on next query | O(1) recorded; rebuild on next query | O(1) recorded; rebuild on next query | O(h) average, O(n) worst | O(h) expected | O(1) average, O(n) worst |
-| `delete` | O(log n) amortized, O(n) worst | O(1) recorded; rebuild on next query | O(1) recorded; rebuild on next query | O(1) recorded; rebuild on next query | O(1) recorded; rebuild when tombstones dominate | O(1) recorded; rebuild when tombstones dominate | O(1) average, O(n) worst |
+| `build` | O(n log n) worst case | O(n log^{d-1} n) | O(n log n) worst case | O(n log n) expected | O(n log n) expected | O(n·h) expected | O(n) |
+| `insert` | O(log n) average (random order), O(log² n) amortized for adversarial orders, O(n log n) worst for one insert that rebuilds the root | O(1) recorded; rebuild on next query | O(1) recorded; rebuild on next query | O(1) recorded; rebuild on next query | O(h) average, O(n) worst | O(h) expected | O(1) average, O(n) worst |
+| `delete` | O(log n) amortized, O(n log n) worst (the tombstone rebuild) | O(1) recorded; rebuild on next query | O(1) recorded; rebuild on next query | O(1) recorded; rebuild on next query | O(1) recorded; rebuild when tombstones dominate | O(1) recorded; rebuild when tombstones dominate | O(1) average, O(n) worst |
 | Box `search` | O(n^{1-1/d} + k) balanced | O(log^d n + k) | O(n) | O(n) | O(n), pruned by ball-box distance | O(n), pruned by ball-box distance | O(c + k) average, O(n) worst |
 | `nearest` | O(log n) average, O(n) worst | O(n) | O(log n) average, O(n) worst | O(log n) average, O(n) worst | O(log n) average, O(n) worst | O(log n) average, O(n) worst | O(n log k) |
 | Metric `range` | O(n) worst | O(n) | O(log n + k) average, O(n) worst | O(log n + k) average, O(n) worst | O(log n + k) average, O(n) worst | O(log n + k) average, O(n) worst | O(c + k) average Euclidean, O(n log n) custom |
@@ -81,20 +81,35 @@ occupied hash cells.
 The kd-tree keeps one point per node and splits on `depth % d`. Incremental
 insertion rebuilds the highest unbalanced subtree on the insertion path
 (scapegoat style), so the height stays logarithmic for sorted or duplicate
-loads; deleted entries are tombstoned and rebuilt away once they dominate. The range tree, vantage-point
+loads. Measured with that rebuild, a random insertion order costs O(log n) per
+insert on average (about 1.35·log2 n coordinate comparisons and one rebuilt
+point per insert from 10k to 640k points), while sorted, clustered, or
+duplicated sequences rebuild subtrees repeatedly: each rebuild of `m` points
+costs O(m log m) median selection, and the rebuilt points per insert grow by
+about one per doubling of `n`, so such sequences cost O(log² n) amortized per
+insert. Deleted entries are tombstoned and rebuilt away once they dominate. The range tree, vantage-point
 tree, and metric tree record mutations against the entry set and rebuild on the
 next distance query; this keeps their structural invariants simple and exact at
 the cost of an amortized rebuild after each batch of updates. Vantage-point
-and metric trees quickselect the median pivot distance (O(n log n) expected
-construction) and stop splitting at depth `2·⌈log2(n+1)⌉ + 8`, keeping the
+and metric trees select the median pivot distance with a linear-worst-case
+introselect (O(n log n) worst-case construction) and stop splitting at depth `2·⌈log2(n+1)⌉ + 8`, keeping the
 remaining entries in a leaf bucket, so adversarial inputs such as a duplicated
 orthonormal basis cannot build an O(n)-deep chain.
 
-Every index deletes through an exact-coordinate map, so `delete` does not scan;
-tombstoned entries are compacted from the shared entry list once they number at
-least the live count, which is O(1) amortized per delete. Linear-scan k-NN
-(`RangeTreeD`, `SpatialHash`, and custom metrics) keeps a bounded max-heap, so it
-costs O(n log k + k log k).
+Every index deletes through an exact-coordinate map whose buckets keep an
+insertion-ordered queue plus one queue per value, so `delete(point)` and
+`delete(point, value)` cost O(d) amortized however many duplicates share the
+coordinate; tombstoned entries are compacted from the shared entry list once
+they number at least the live count, which is O(1) amortized per delete.
+Linear-scan k-NN (`RangeTreeD`, `SpatialHash`, and custom metrics, including
+`KdTree` with a custom metric) keeps a bounded max-heap, so it costs
+O(n log k + k log k). Median-split builds (kd-tree, range tree, vantage-point and
+metric trees, ball-tree fallback) use an introselect whose median-of-medians
+fallback makes selection O(n) worst case.
+
+Pruning never trusts a distance that overflowed to `Infinity` (coordinates near
+±1.8e308): such a node yields no lower bound and is visited, and `validate()`
+accepts an `Infinity` radius as a valid (if useless) cover.
 
 `euclideanDistance` sums the squared differences in ascending order, so a
 distance depends only on the multiset of coordinate differences and permuted
@@ -102,19 +117,33 @@ coordinates give bit-identical distances. When the sum overflows or falls below
 the smallest normal double, the differences are rescaled by the largest one
 first, so distances stay accurate from subnormal to near-maximal coordinates.
 
-The ball tree stores up to `leafSize` entries per leaf and splits with the
-farthest pair from the first entry, which works in any metric space: each entry
-joins the nearer pole unless that leaves one side with more than 95% of the
-entries, in which case the entries are divided at the median of
-`d(first, x) - d(farthest, x)`. Insertion descends to the nearest leaf and
-rebuilds the highest ancestor whose larger child exceeds that 95% share, so
-duplicate and collinear insertion runs keep a logarithmic height. The cover
-tree descends through children whose `2^level` cover contains a new point and
-shares a bucket for exactly coincident points. Both store conservative cover
-radii, tombstone deletions, and rebuild once tombstones dominate. SpatialHash
+The ball tree stores up to `leafSize` entries per leaf and splits between two
+far-apart poles (`a` farthest from the first entry, `b` farthest from `a`), which
+works in any metric space: each entry joins the nearer pole unless that leaves
+one side with more than 95% of the entries, in which case the entries are
+divided at the median of `d(a, x) - d(b, x)`. A node's center is the entry
+minimizing `max(d(a, x), d(b, x))` and its radius is the exact maximum distance
+to any entry of its subtree. Insertion descends to the nearest leaf, growing the
+radius of every node on the path, and rebuilds the highest ancestor whose larger
+child exceeds that 95% share; the whole tree is rebuilt each time the size
+doubles (O(log n) amortized per insert), so centers chosen early keep describing
+the data. The cover tree is the compressed explicit-level cover tree of
+Beygelzimer, Kakade, and Langford with base 2 (see invariant 6). An insert finds
+the nearest node whose `2^level` cover contains the point with a radius-pruned
+search, attaches the point under it on the level just below `ceil(log2 d)` (the
+only level that keeps both covering and separation), raises the root's level
+when the point lies outside the root's cover, and grows each ancestor's radius
+to the exact maximum descendant distance. Every node also caches its exact
+distance to its parent, so searches skip a child whose ball
+`|d(q, parent) - d(parent, child)| - radius` cannot reach without evaluating
+the metric. Points at distance 0 from a center share its bucket. Both trees
+tombstone deletions and rebuild once tombstones dominate; a tombstoned cover-tree
+center keeps routing, so the invariants hold between rebuilds, and the rebuild
+reinserts the live entries. SpatialHash
 enumerates only the cells intersecting a box or a Euclidean bounding box; when
-the cell enumeration would exceed the scan budget it falls back to an exact
-linear scan. Its nearest-neighbour search is always linear because cell distance
+the box spans more cells than there are stored entries (or more than the 200k
+cell budget) it falls back to an exact linear scan, so a query costs
+O(min(cells, n) + k). Its nearest-neighbour search is always linear because cell distance
 is not a metric lower bound in arbitrary dimensions.
 
 ## Invariants
@@ -139,27 +168,39 @@ is not a metric lower bound in arbitrary dimensions.
    that remain equidistant across a level (or reach the depth limit) share a leaf
    bucket within the pivot radius, and triangle-inequality bounds never discard a
    valid result.
-5. **ball tree:** every leaf entry lies within its node radius, every internal
-   radius covers each child center plus the child radius, leaf buckets respect
-   `leafSize` at insertion time, every node's stored count matches its subtree,
-   and the active count matches `size`.
-6. **cover tree:** child levels are strictly below their parent, every bucket
-   entry is coincident with its center, every child ball lies inside its parent
-   radius, and the active count matches `size`.
+5. **ball tree:** every stored entry lies within the radius of its leaf and of
+   every ancestor, leaf buckets respect `leafSize` at insertion time, and every
+   node's stored count matches its subtree.
+6. **cover tree:** base 2, levels are integers in [-1075, 1024] (so `2^level`
+   spans 0 to Infinity and any double distance has a level), and the cover set
+   `C_i` is every node on level `>= i`. *Nesting:* `C_i ⊆ C_{i-1}`, i.e. every
+   child's level is strictly below its parent's. *Covering:* a child on level
+   `i` lies within `2^(i+1)` of its parent. *Separation:* any two nodes of `C_i`
+   are more than `2^i` apart. Every bucket entry is at distance 0 from its
+   center, every node lies within the radius of each ancestor, leaves have
+   radius 0, and each cached parent distance and parent link is exact.
 7. **spatial hash:** every active entry is indexed by exactly one cell whose key
    is the quantized form of its point; cells never contain inactive, unknown, or
    duplicated entries.
 8. Nearest and radius results are ordered by `(distance, insertion sequence)`;
    box results are ordered by insertion sequence.
+9. **membership (every tree):** the live entries a structure stores are exactly
+   the index's live entries, each stored once; range-tree sorted arrays are the
+   merge of their children's arrays, and each secondary tree indexes exactly its
+   node's subtree. The shared exact-coordinate delete index files every live
+   entry once under its own coordinates and value, and entries stay in strictly
+   increasing insertion order.
 
 `validate()` checks the size counter, stored points and values, and the
 structure-specific invariants above. It returns the first failure as a string
 and never mutates the index. For the lazily rebuilt structures it validates the
 entry set while a rebuild is pending and the full tree once it is built.
 `KdTree` validation is O(n·d); `RangeTreeD` validation is O(n log^{d-1} n)
-because it verifies every secondary structure. The vantage-point, metric,
+because it verifies every secondary structure and sorted array. The vantage-point, metric,
 ball-tree, and cover-tree checks re-verify ancestor distance constraints, so
-they cost O(n·h) on a balanced tree and O(n²) in the worst case.
+they cost O(n·h) on a balanced tree and O(n²) in the worst case; the cover
+tree adds a separation check per node, a radius-pruned search over the nodes on
+its level or above (O(n²) worst case, near O(n log n) on low-dimensional data).
 `SpatialHash` validation is O(n).
 
 ## Serialization
@@ -249,8 +290,7 @@ hash.range([3, 4], 2);                     // [{ value: 'b', distance: Math.SQRT
 
 ## Phase 6 status
 
-All Phase 6 parts are complete. Part 16 `pslg` ships in `src/pslg/`, Part 17
-`interval-trees` ships in `src/interval-trees/`, Part 18 `quadtrees` ships in
-`src/quadtrees/`, Part 19 `bsp` ships in `src/bsp/`, Part 20 `r-trees` ships in
-`src/r-trees/` with the packed `STRTree` and `BVH`, and Part 21 `approximate`
-ships in `src/approximate/`.
+Part 15 is implemented as described above. The other Phase 6 parts ship as
+separate modules (Part 16 `src/pslg/`, Part 17 `src/interval-trees/`, Part 18
+`src/quadtrees/`, Part 19 `src/bsp/`, Part 20 `src/r-trees/`, Part 21
+`src/approximate/`); see their own READMEs and `docs/api/` parts for their status.

@@ -30,6 +30,14 @@ import type {
 const DEFAULT_LEAF_SIZE = 4;
 /** Number of centroid bins per axis evaluated by the binned SAH builder. */
 const SAH_BINS = 16;
+/**
+ * Above the leaf size, an SAH plane must leave at least floor(m / SAH_MIN_SIDE_DIVISOR) of the m
+ * items on each side; otherwise the node falls back to the median split. Without this floor, skewed
+ * centroids (e.g. geometric spacing) let every binned split peel off a handful of items, giving
+ * depth Θ(n) and an Θ(n²) build. With it every chain of splits shrinks geometrically, so the depth
+ * is O(log n) and the build O(n log n).
+ */
+const SAH_MIN_SIDE_DIVISOR = 32;
 /** Cost of visiting one internal node, relative to testing one entry (cost 1). */
 const SAH_TRAVERSAL_COST = 1;
 /** Accepted build strategies. */
@@ -181,9 +189,21 @@ function surfaceMeasure(
 
 /** O(d) per item: smallest box covering every item's record. */
 function itemsBounds<T>(items: readonly BuildItem<T>[]): Bounds {
-  let bounds = cloneBounds((items[0] as BuildItem<T>).record.bounds);
+  const bounds = cloneBounds((items[0] as BuildItem<T>).record.bounds);
+  const min = bounds.min as number[];
+  const max = bounds.max as number[];
   for (let index = 1; index < items.length; index++) {
-    bounds = unionOf(bounds, (items[index] as BuildItem<T>).record.bounds);
+    const box = (items[index] as BuildItem<T>).record.bounds;
+    for (let axis = 0; axis < min.length; axis++) {
+      const lo = box.min[axis] as number;
+      const hi = box.max[axis] as number;
+      if (lo < (min[axis] as number)) {
+        min[axis] = lo;
+      }
+      if (hi > (max[axis] as number)) {
+        max[axis] = hi;
+      }
+    }
   }
   return bounds;
 }
@@ -267,37 +287,45 @@ function widestCentroidAxis<T>(
 }
 
 /**
- * O(m·d) expected (quickselect): splits at the median centroid on the widest centroid axis, ties
+ * O(m·d) worst case (introselect): splits at the median centroid on the widest centroid axis, ties
  * broken by insertion sequence. Both halves are non-empty for m ≥ 2 and hold at most ceil(m/2).
+ * The order (centroid, then seq) is total, so the halves are fixed sets; a stable O(m) partition
+ * around the selected median keeps each half in input order, so no half is ever re-sorted (sorting
+ * both halves at every node made the median build O(n log² n)).
  */
 function medianSplit<T>(
   items: readonly BuildItem<T>[],
   dimensions: number,
 ): [BuildItem<T>[], BuildItem<T>[]] {
   const axis = widestCentroidAxis(items, dimensions);
+  const compare = (a: BuildItem<T>, b: BuildItem<T>): number =>
+    (a.centroid[axis] as number) - (b.centroid[axis] as number) ||
+    a.record.seq - b.record.seq;
   const copy = items.slice();
   const k = copy.length >> 1;
-  quickselect(
-    copy,
-    k,
-    (a, b) =>
-      (a.centroid[axis] as number) - (b.centroid[axis] as number) ||
-      a.record.seq - b.record.seq,
-  );
-  const left = copy.slice(0, k);
-  const right = copy.slice(k);
-  left.sort((a, b) => a.record.seq - b.record.seq);
-  right.sort((a, b) => a.record.seq - b.record.seq);
+  quickselect(copy, k, compare);
+  const pivot = copy[k] as BuildItem<T>;
+  const left: BuildItem<T>[] = [];
+  const right: BuildItem<T>[] = [];
+  for (const item of items) {
+    if (compare(item, pivot) < 0) {
+      left.push(item);
+    } else {
+      right.push(item);
+    }
+  }
   return [left, right];
 }
 
 /**
- * O(m·d + B·d²) where B is the bin count: binned surface-area heuristic. Centroids are binned on
+ * O(m·d² + B·d²) where B is the bin count: binned surface-area heuristic. Centroids are binned on
  * every axis with a positive centroid spread and each of the B−1 bin planes is scored by
- * `area(L)·|L| + area(R)·|R|` (edge-sum cost breaks ties). Returns null for a leaf: when m ≤
- * leafSize and no split beats the leaf cost `m`, or m ≤ leafSize with coincident centroids. When
- * every centroid coincides but m > leafSize the items are split in half by insertion order, so
- * leaves never exceed leafSize. Flat nodes (zero pair-area) are scored by edge sums instead.
+ * `area(L)·|L| + area(R)·|R|` (edge-sum cost breaks ties). Above leafSize a plane must leave at
+ * least floor(m / SAH_MIN_SIDE_DIVISOR) items on each side; when none does, the node takes the
+ * median split instead. Returns null for a leaf: when m ≤ leafSize and no split beats the leaf
+ * cost `m`, or m ≤ leafSize with coincident centroids. When every centroid coincides but m >
+ * leafSize the items are split in half in input order, so leaves never exceed leafSize. Flat nodes
+ * (zero pair-area) are scored by edge sums instead.
  */
 function sahSplit<T>(
   items: readonly BuildItem<T>[],
@@ -309,6 +337,8 @@ function sahSplit<T>(
   if (n <= 1) {
     return null;
   }
+  const minSide = n > leafSize ? Math.max(1, Math.floor(n / SAH_MIN_SIDE_DIVISOR)) : 1;
+  let spread = false;
   const scale = largestHalfExtent(bounds);
   let bestAxis = -1;
   let bestPlane = -1;
@@ -346,6 +376,7 @@ function sahSplit<T>(
       if (!(span > 0)) {
         continue;
       }
+      spread = true;
       binMin.fill(Number.POSITIVE_INFINITY);
       binMax.fill(Number.NEGATIVE_INFINITY);
       counts.fill(0);
@@ -389,7 +420,7 @@ function sahSplit<T>(
         leftCount += counts[bin] as number;
         const plane = bin + 1;
         const remaining = n - leftCount;
-        if (leftCount === 0 || remaining === 0) {
+        if (leftCount < minSide || remaining < minSide) {
           continue;
         }
         const measure = surfaceMeasure(runMin, runMax, 0, dimensions, scale);
@@ -413,6 +444,10 @@ function sahSplit<T>(
     }
   }
 
+  if (bestAxis < 0 && spread) {
+    // Every plane is too lopsided (only possible above the leaf size): take the median split.
+    return medianSplit(items, dimensions);
+  }
   if (bestAxis < 0) {
     // Every centroid coincides: no plane separates them.
     if (n <= leafSize) {
@@ -545,8 +580,11 @@ function lbvhSplit<T>(
 }
 
 /**
- * O(n log n) expected for every strategy (O(n·d·B) per tree level for SAH): builds a tree over the
- * records with an explicit work stack, so degenerate (deep) splits cannot overflow the call stack.
+ * O(n log n) worst case for every strategy (d, B and the Morton width are constants): every split
+ * is O(m) and the depth is O(log n) — median splits halve, SAH splits keep at least m/32 items on
+ * each side above leafSize, and LBVH splits consume one of at most 64 code bits or halve a run of
+ * identical codes. Items stay in input order except for the LBVH Morton sort, and nothing is
+ * re-sorted per node. Builds with an explicit work stack, so deep splits cannot overflow the stack.
  */
 function buildTree<T>(
   records: readonly BVHRecord<T>[],
@@ -1348,8 +1386,8 @@ export class BVH<T> extends ContainerBase<T> implements BVHContract<T> {
       const [first, second] = medianSplit(items, this.dimensions);
       const left = new BVHNode<T>(true, itemsBounds(first));
       const right = new BVHNode<T>(true, itemsBounds(second));
-      left.entries = first.map((item) => item.record);
-      right.entries = second.map((item) => item.record);
+      left.entries = first.map((item) => item.record).sort((a, b) => a.seq - b.seq);
+      right.entries = second.map((item) => item.record).sort((a, b) => a.seq - b.seq);
       left.parent = node;
       right.parent = node;
       node.leaf = false;

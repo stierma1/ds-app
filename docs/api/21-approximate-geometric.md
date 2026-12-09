@@ -79,7 +79,9 @@ export class EpsilonKernel extends ContainerBase<Point> {
   return points inside an `epsilon`-expanded boundary. The expansion is
   `epsilon * max(span, 1)` on each axis, so a point or line query still has a
   usable tolerance band. An exact-inside point is never omitted, and every
-  reported point lies inside the expanded box.
+  reported point lies inside the expanded box. Which band points are reported
+  depends on the tree (a cell inside the expanded box is reported whole, a cell
+  that misses `bounds` is skipped), but is deterministic for a fixed build.
 - `nearest` returns a point whose distance is at most `(1 + epsilon)` times the
   true nearest distance. `errorBound` is an honest upper bound on
   `distance / trueDistance`: it is `1` when the search was exact, and never
@@ -115,8 +117,8 @@ export class EpsilonKernel extends ContainerBase<Point> {
 |-----------|-------|-------------|---------|-------|
 | `BBDTree` | O(n log n) | O(log n + ε^{-(d-1)} + k) | O(ε^{-d} log n) | O(n) |
 | `ApproximateKdTree` | O(n log n) | O(log n + ε^{-(d-1)} + k) typical, O(n) worst | O(ε^{-d} log n) typical, O(n) worst | O(n) |
-| `EpsilonKernel` | O(n) for fixed ε, O(n log n) general | — | — | O(ε^{-(d-1)/2}) |
-| `AnnulusIndex` | O(n log n) | O(log n + ε^{-(d-1)} + k) | O(ε^{-d} log n) | O(n) |
+| `EpsilonKernel` | O(n log n); O(n·d²) for d ≥ 3 with ε > 0 above `exactThreshold`, O(n) in 1-D | — | — | O(min(n, ε^{-(d-1)})) for d ≥ 3; the hull (up to n) in 2-D; 2 points in 1-D |
+| `AnnulusIndex` | O(n log n) | O(log n + ε^{-(d-1)} + k) box; `annulus` O(n) worst | O(ε^{-d} log n) | O(n) |
 
 Definitions: `n` points, `k` reported results, `d` dimensions, `ε` relative
 error. The BBD-tree bounds are worst case and deterministic (Arya and Mount);
@@ -124,29 +126,55 @@ the approximate kd-tree has no worst-case guarantee and is listed with its
 typical cost. Constants hidden by the `ε` terms grow quickly with dimension;
 these structures are most useful for moderate `d` or with a larger `ε`.
 
+The range-query bound is the Arya-Mount approximate range-search bound for a
+box query of bounded aspect ratio: the search prunes cells that miss the exact
+box and reports a cell whole once it lies inside the expanded box, so only cells
+that meet the exact box and cross the expanded boundary are opened. Because the
+tolerance is per axis (`ε·max(span, 1)`), a box whose shortest padded side is
+`ρ` times its diameter pays O(log n + (ερ)^{-(d-1)} + k). `k` counts every
+reported point, including band points. `nearestK` adds O(k log n).
+
 Insertion and deletion are O(1) to record; the accumulated work is paid at the
 next query by one O(n log n) rebuild, so a batch of mutations followed by a
-query is O(n log n) for the batch. `annulus` uses the same tree as the range
-query and costs O(log n + ε^{-(d-1)} + k) for the Euclidean indexes.
+query is O(n log n) for the batch. `annulus` is an exact shell query on the
+same tree, and no ε-relaxation applies to it, so the ε^{-(d-1)} bound does not
+hold: every cell crossing either boundary sphere must be opened down to its
+points. It costs O(n) in the worst case (for example, all points just outside
+the outer sphere) and O(log n + m + k) in practice, `m` the points stored in
+leaves that cross a boundary sphere.
 
 ### Notes
 
-- **BBD-tree (box-decomposition tree):** each node owns an outer cell and a
-  tight inner box. The build splits the widest side of the inner box, so cells
-  keep bounded aspect ratio, and stops at a leaf bucket when the entries are
-  few, coincident, or the depth cap is reached. A range query descends only
-  where the inner box intersects and stops when the outer cell is contained.
-  Nearest-neighbour pruning divides the current worst distance by `1 + ε`.
+- **BBD-tree (box-decomposition tree):** each node's cell is a quadtree box
+  (`outer`) minus at most one quadtree box (`hole`), and the node also keeps
+  the tight box of its entries. The build Morton-sorts the points, forms the
+  compressed quadtree, and alternates fair (midpoint) splits with centroid
+  shrinks, so the entry count falls by a factor 2/3 within every three levels:
+  depth is at most `3 log_{3/2}(n / leafSize) + 3`, and a leaf holds at most
+  `leafSize` entries unless they coincide (or the `maxDepth` cap, default 192,
+  is lowered below that depth). A range query descends only where the inner
+  box intersects and reports a whole subtree once its inner box is contained.
+  Nearest-neighbour search is best-first and stops once the closest unvisited
+  box is beyond the current worst distance divided by `1 + ε`.
 - **Approximate kd-tree:** a balanced median-split tree with a tight box at
-  every node. It prunes a subtree when its box distance exceeds the current
+  every node. A range of at most `leafSize` entries (default 8) becomes one
+  leaf bucket kept in insertion order; a larger range splits at its median on
+  `depth % d`, so the depth is at most `ceil(log2(n / leafSize))` and the tree
+  has O(n / leafSize) nodes. It prunes a subtree when its box distance exceeds the current
   worst distance divided by `1 + ε`; without the bounded-cell guarantee its
   worst case is linear, but it is simple and fast in practice.
 - **Epsilon-kernel:** a small subset preserving the set's extent and width. In
   one dimension it keeps the two endpoints; in two dimensions it is the exact
   convex hull, so width in every direction and diameter are preserved exactly;
-  in higher dimensions small inputs are retained exactly and large inputs use
-  deterministic farthest-point sampling plus the per-axis extremes. The kernel
-  size grows like `ε^{-(d-1)/2}`. `minimumEnclosingBall` runs the
+  in higher dimensions inputs up to `exactThreshold` points (or with `ε = 0`)
+  are retained exactly, and larger inputs use the Agarwal-Har-Peled-Varadarajan
+  grid construction (fattening affine frame, then the lowest and highest point
+  of every column of side `ε·r/sqrt(d-1)`, `r` the frame simplex's inradius)
+  plus the per-axis extremes, which keeps every directional width within a
+  factor `1 - ε`. That construction's size is O(ε^{-(d-1)}) for fixed `d`
+  (at most twice the input); the O(ε^{-(d-1)/2}) size of the
+  Agarwal-Har-Peled-Varadarajan refinement is not implemented.
+  `minimumEnclosingBall` runs the
   Badoiu-Clarkson iterative update over the kernel and returns a ball that
   contains the kernel; the radius is the true farthest distance from the
   returned centre.

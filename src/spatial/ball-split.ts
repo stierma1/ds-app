@@ -26,7 +26,7 @@ export function ballDepthLimit(size: number): number {
 }
 
 /**
- * O(m) expected for m entries: splits `rest` around `pivot` at the lower-median distance found by
+ * O(m) worst case for m entries (introselect): splits `rest` around `pivot` at the lower-median distance found by
  * quickselect (ties broken by insertion sequence). When more than half of the distances equal the
  * maximum, the radius steps down to the largest smaller distance so both sides stay non-empty. If
  * every distance is equal, or `depth` has reached `limit`, the entries form a leaf bucket.

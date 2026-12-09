@@ -3,7 +3,6 @@ import {
   Octree,
   PointQuadtree,
   PRQuadtree,
-  RegionQuadtree,
 } from "../src/index.ts";
 import type { Bounds, Point, Quadtree } from "../src/index.ts";
 
@@ -13,16 +12,6 @@ interface QuadtreeFactory {
 }
 
 const twoDimensionalFactories: QuadtreeFactory[] = [
-  {
-    name: "RegionQuadtree",
-    create: (bounds) =>
-      new RegionQuadtree<number>({
-        dimensions: 2,
-        bounds,
-        maxDepth: 12,
-        leafCapacity: 8,
-      }),
-  },
   {
     name: "PointQuadtree",
     create: (bounds) =>

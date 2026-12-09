@@ -77,7 +77,8 @@ function buildMetric<T>(
  * Balanced metric tree. Each node stores a pivot and a median split radius; the inside child holds
  * points at distance at most that radius and the outside child holds the rest. Triangle-inequality
  * bounds prune exact radius queries and k-nearest-neighbour searches for any true metric, including
- * discrete distances such as Levenshtein distance over point encodings.
+ * discrete distances such as Levenshtein distance over point encodings. It is not a
+ * Burkhard-Keller tree (children are not keyed by exact distance), so no `BKTree` alias is exported.
  *
  * Mutations mark the tree stale and the next distance query rebuilds it. Orthogonal box queries
  * are exact linear scans; nearest and radius results are sorted by distance and insertion order.
@@ -199,7 +200,16 @@ export class MetricTree<T> extends PointIndexBase<T> {
     if (inspection.count !== this._size) {
       return `metric tree has ${inspection.count} nodes but size is ${this._size}`;
     }
-    return true;
+    const stored: SpatialEntry<T>[] = [];
+    const stack: MetricNode<T>[] = [this._root];
+    while (stack.length > 0) {
+      const node = stack.pop() as MetricNode<T>;
+      stored.push(node.entry, ...node.bucket);
+      for (const child of node.children.values()) {
+        stack.push(child);
+      }
+    }
+    return this.checkStoredEntries(stored, "metric tree");
   }
 
   private ensureBuilt(): void {

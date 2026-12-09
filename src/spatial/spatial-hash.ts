@@ -282,9 +282,11 @@ export class SpatialHash<T> extends PointIndexBase<T> {
         return null;
       }
     }
-    // Enumerating empty cells is never cheaper than scanning the live entries: when the box
-    // covers more cells than the index actually occupies, use the linear fallback instead.
-    if (total > this._cells.size) {
+    // Enumerating a cell costs about as much as testing one stored entry, so enumerate only while
+    // the box spans no more cells than the scan would touch entries: the query then costs
+    // O(min(cells, n) + k). Comparing against the number of occupied cells instead would send a
+    // small box near one dense cell to the full O(n) scan.
+    if (total > this.entries.length) {
       return null;
     }
 

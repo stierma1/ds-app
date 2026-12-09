@@ -50,11 +50,14 @@ export function readSpatialEntries<T>(
     if (!Array.isArray(pair) || pair.length !== 2) {
       throw new TypeError(`entries[${index}] must be a [point, value] pair`);
     }
-    const point = validatePoint(
-      pair[0],
-      dimensions,
-      `entries[${index}][0]`,
-    );
+    let point: number[];
+    try {
+      point = validatePoint(pair[0], dimensions, `entries[${index}][0]`);
+    } catch (error) {
+      // A malformed payload is always a TypeError (common contract), even when the same check on
+      // a live argument (wrong dimension) is a RangeError.
+      throw new TypeError(error instanceof Error ? error.message : "malformed point");
+    }
     const value = readValue<T>(pair[1], `entries[${index}][1]`);
     entries.push([point, value]);
   }

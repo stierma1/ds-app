@@ -35,8 +35,10 @@ Coordinates are planar; map projections are out of scope.
    barycentric weights. Contours come from walking triangle edges at each
    level.
 3. **Terrain as a DEM.** A raster grid of elevations is compressed with a
-   Part 18 region quadtree where neighboring cells are within a tolerance,
+   raster region quadtree that merges neighboring cells within a tolerance,
    and the same tree provides level of detail by stopping descent early.
+   Part 18 indexes points only, so the application builds this block tree
+   itself on Part 18's Morton codes (`mortonCode`, `mortonCellBounds`).
    Marching squares extracts contours from the grid.
 4. **Map overlay.** Two polygon layers are converted to Part 16 planar graphs
    and overlaid with the Bentley-Ottmann sweep; each face of the result
@@ -54,7 +56,7 @@ Coordinates are planar; map projections are out of scope.
 | Part | Structure | Role |
 |------|-----------|------|
 | 20 | `RStarTree`, `STRTree` | Feature index, nearest feature |
-| 18 | `PRQuadtree`, `RegionQuadtree`, Morton codes | Point layers, DEM compression, tiling |
+| 18 | `PRQuadtree`, `LinearQuadtree`, Morton codes | Point layers, DEM block addressing, tiling |
 | 16 | `PlanarGraph`, `TrapezoidalMap`, `overlay` | TIN storage, point location, map overlay |
 | 14 | `BPlusTree` | Hilbert-keyed feature storage |
 | A9 | Delaunay, predicates, distance | TIN construction, exact tests |

@@ -16,6 +16,31 @@ interface RangeEntry<T> {
   active: boolean;
 }
 
+/** One deletion-index record: an entry's place in its key list and in its (key, value) list. */
+interface RangeLink<T> {
+  entry: RangeEntry<T>;
+  prev: RangeLink<T> | null;
+  next: RangeLink<T> | null;
+  prevSame: RangeLink<T> | null;
+  nextSame: RangeLink<T> | null;
+}
+
+/** Head and tail of one insertion-order list of links. */
+interface RangeLinkList<T> {
+  head: RangeLink<T> | null;
+  tail: RangeLink<T> | null;
+}
+
+/** Every live entry sharing one key, plus per-value sublists keyed with `SameValueZero`. */
+interface RangeKeyBucket<T> extends RangeLinkList<T> {
+  byValue: Map<T, RangeLinkList<T>>;
+}
+
+/** O(1): the `Map` key equality used by the deletion index (`NaN` matches `NaN`, `-0` matches `0`). */
+function sameValueZero(a: unknown, b: unknown): boolean {
+  return a === b || (a !== a && b !== b);
+}
+
 /** O(1) per call: ascending key, then insertion order. */
 function byKey<T>(a: RangeEntry<T>, b: RangeEntry<T>): number {
   return a.key - b.key || a.seq - b.seq;
@@ -25,6 +50,11 @@ function byKey<T>(a: RangeEntry<T>, b: RangeEntry<T>): number {
  * One-dimensional range tree. Keys are kept in a sorted array with their insertion sequence, so a
  * closed `range(lo, hi)` query is a binary search followed by a linear report. Insertions and
  * deletions update the sorted view immediately, so queries never rebuild it.
+ *
+ * A deletion index maps each key to its live entries in insertion order, with per-value sublists
+ * compared by `SameValueZero`, so `delete` finds the earliest match in O(1) expected time without
+ * scanning the entries that share its key, then locates it in the sorted view by a binary search
+ * on `(key, seq)`.
  */
 export class RangeTree<T>
   extends ContainerBase<T>
@@ -33,6 +63,8 @@ export class RangeTree<T>
   private entries: RangeEntry<T>[] = [];
   private sorted: RangeEntry<T>[] = [];
   private nextSeq = 0;
+  private byKey = new Map<number, RangeKeyBucket<T>>();
+  private links = new Map<RangeEntry<T>, RangeLink<T>>();
 
   /** O(n log n): optionally builds from `[key, value]` pairs. */
   constructor(points?: Iterable<RangeTreePoint<T>>) {
@@ -42,7 +74,7 @@ export class RangeTree<T>
     }
   }
 
-  /** O(n log n): replaces the contents from `[key, value]` pairs and sorts the view. */
+  /** O(n log n): replaces the contents from `[key, value]` pairs, sorts the view, and indexes it. */
   build(points: Iterable<RangeTreePoint<T>>): void {
     const entries: RangeEntry<T>[] = [];
     let seq = 0;
@@ -58,10 +90,15 @@ export class RangeTree<T>
     this._size = entries.length;
     this.nextSeq = seq;
     this.sorted = entries.slice().sort(byKey);
+    this.byKey = new Map();
+    this.links = new Map();
+    for (const entry of entries) {
+      this.link(entry);
+    }
     this.touch();
   }
 
-  /** O(n): inserts into the sorted view in place; queries never rebuild. */
+  /** O(n): inserts into the sorted view in place (the splice dominates); queries never rebuild. */
   insert(key: number, value: T): void {
     const resolved = validateFinite(key, "key");
     assertDefined(value, "value");
@@ -73,38 +110,44 @@ export class RangeTree<T>
     };
     this.entries.push(entry);
     this.sorted.splice(this.lowerBoundEntry(entry), 0, entry);
+    this.link(entry);
     this._size++;
     this.touch();
   }
 
   /**
-   * O(log n + m + n): finds the first active entry with `key` (and, when supplied, `value`) in the
-   * sorted view, where `m` is the number of entries sharing `key`, then splices it out. Tombstones in
-   * the insertion-order list are compacted once they outnumber the live entries, so storage stays
-   * proportional to `size`.
+   * O(log n) plus the O(n) splice: removes the earliest-inserted active entry with `key` and, when
+   * supplied, `value` (compared with `SameValueZero`, so `NaN` matches `NaN`). The deletion index
+   * yields that entry in O(1) expected time, without scanning the entries that share `key`, and a
+   * binary search on `(key, seq)` finds it in the sorted view. Tombstones in the insertion-order
+   * list are compacted once they outnumber the live entries, so storage stays proportional to
+   * `size`.
    */
   delete(key: number, value?: T): boolean {
     const resolved = validateFinite(key, "key");
-    for (
-      let index = this.lowerBound(resolved);
-      index < this.sorted.length;
-      index++
-    ) {
-      const entry = this.sorted[index] as RangeEntry<T>;
-      if (entry.key !== resolved) {
-        break;
-      }
-      if (value !== undefined && entry.value !== value) {
-        continue;
-      }
-      entry.active = false;
-      this._size--;
-      this.sorted.splice(index, 1);
-      this.compactEntries();
-      this.touch();
-      return true;
+    const bucket = this.byKey.get(resolved);
+    if (bucket === undefined) {
+      return false;
     }
-    return false;
+    const link =
+      value === undefined
+        ? bucket.head
+        : (bucket.byValue.get(value)?.head ?? null);
+    if (link === null) {
+      return false;
+    }
+    const entry = link.entry;
+    const index = this.lowerBoundEntry(entry);
+    if (this.sorted[index] !== entry) {
+      throw new Error("RangeTree deletion index is out of sync with the sorted view");
+    }
+    this.unlink(resolved, bucket, link);
+    entry.active = false;
+    this._size--;
+    this.sorted.splice(index, 1);
+    this.compactEntries();
+    this.touch();
+    return true;
   }
 
   /** Amortized O(1): drops tombstones once they outnumber the live entries. */
@@ -120,6 +163,8 @@ export class RangeTree<T>
   override clear(): void {
     this.entries = [];
     this.sorted = [];
+    this.byKey = new Map();
+    this.links = new Map();
     this._size = 0;
     this.nextSeq = 0;
     this.touch();
@@ -154,7 +199,7 @@ export class RangeTree<T>
     return this.snapshotIterator(this.toArray());
   }
 
-  /** O(n): validates keys, values, the size counter, and the sorted order. */
+  /** O(n log n): validates keys, values, the size counter, the sorted order, and the deletion index. */
   override validate(): true | string {
     let active = 0;
     for (const entry of this.entries) {
@@ -178,17 +223,12 @@ export class RangeTree<T>
       return "sorted view does not match the active entries";
     }
     for (let index = 0; index < expected.length; index++) {
-      const left = expected[index] as RangeEntry<T>;
-      const right = this.sorted[index] as RangeEntry<T>;
-      if (
-        left.key !== right.key ||
-        left.seq !== right.seq ||
-        left.value !== right.value
-      ) {
+      // Compare the entry records themselves: a value-based check would reject a stored NaN.
+      if (expected[index] !== this.sorted[index]) {
         return "sorted view is stale or misordered";
       }
     }
-    return true;
+    return this.validateDeletionIndex();
   }
 
   /** O(n): serializes active entries in insertion order. */
@@ -220,6 +260,139 @@ export class RangeTree<T>
     const tree = new RangeTree<T>();
     tree.build(points);
     return tree;
+  }
+
+  /** O(1) expected: appends `entry` to its key list and to its (key, value) list. */
+  private link(entry: RangeEntry<T>): void {
+    let bucket = this.byKey.get(entry.key);
+    if (bucket === undefined) {
+      bucket = { head: null, tail: null, byValue: new Map() };
+      this.byKey.set(entry.key, bucket);
+    }
+    const link: RangeLink<T> = {
+      entry,
+      prev: bucket.tail,
+      next: null,
+      prevSame: null,
+      nextSame: null,
+    };
+    if (bucket.tail === null) {
+      bucket.head = link;
+    } else {
+      bucket.tail.next = link;
+    }
+    bucket.tail = link;
+    let same = bucket.byValue.get(entry.value);
+    if (same === undefined) {
+      same = { head: null, tail: null };
+      bucket.byValue.set(entry.value, same);
+    }
+    link.prevSame = same.tail;
+    if (same.tail === null) {
+      same.head = link;
+    } else {
+      same.tail.nextSame = link;
+    }
+    same.tail = link;
+    this.links.set(entry, link);
+  }
+
+  /** O(1) expected: removes `link` from both of its lists and drops emptied lists. */
+  private unlink(
+    key: number,
+    bucket: RangeKeyBucket<T>,
+    link: RangeLink<T>,
+  ): void {
+    if (link.prev === null) {
+      bucket.head = link.next;
+    } else {
+      link.prev.next = link.next;
+    }
+    if (link.next === null) {
+      bucket.tail = link.prev;
+    } else {
+      link.next.prev = link.prev;
+    }
+    const same = bucket.byValue.get(link.entry.value) as RangeLinkList<T>;
+    if (link.prevSame === null) {
+      same.head = link.nextSame;
+    } else {
+      link.prevSame.nextSame = link.nextSame;
+    }
+    if (link.nextSame === null) {
+      same.tail = link.prevSame;
+    } else {
+      link.nextSame.prevSame = link.prevSame;
+    }
+    if (same.head === null) {
+      bucket.byValue.delete(link.entry.value);
+    }
+    if (bucket.head === null) {
+      this.byKey.delete(key);
+    }
+    this.links.delete(link.entry);
+  }
+
+  /**
+   * O(n): the deletion index links exactly the active entries, each under its own key and value,
+   * in insertion order, so `delete` removes the earliest match.
+   */
+  private validateDeletionIndex(): true | string {
+    if (this.links.size !== this._size) {
+      return `the deletion index holds ${this.links.size} entries but size is ${this._size}`;
+    }
+    let linked = 0;
+    for (const [key, bucket] of this.byKey) {
+      let previous: RangeLink<T> | null = null;
+      let bucketCount = 0;
+      for (let link = bucket.head; link !== null; link = link.next) {
+        const entry = link.entry;
+        if (
+          !entry.active ||
+          entry.key !== key ||
+          this.links.get(entry) !== link ||
+          link.prev !== previous ||
+          (previous !== null && previous.entry.seq >= entry.seq)
+        ) {
+          return "the deletion index holds a stale or misordered entry";
+        }
+        previous = link;
+        bucketCount++;
+      }
+      if (previous === null) {
+        return "the deletion index holds an empty bucket";
+      }
+      if (bucket.tail !== previous) {
+        return "the deletion index has a stale list tail";
+      }
+      let sameCount = 0;
+      for (const [value, same] of bucket.byValue) {
+        let prior: RangeLink<T> | null = null;
+        for (let link = same.head; link !== null; link = link.nextSame) {
+          if (link.entry.key !== key || !sameValueZero(link.entry.value, value)) {
+            return "the deletion index files an entry under the wrong value";
+          }
+          if (
+            link.prevSame !== prior ||
+            (prior !== null && prior.entry.seq >= link.entry.seq)
+          ) {
+            return "the deletion index has a misordered value list";
+          }
+          prior = link;
+          sameCount++;
+        }
+        if (prior === null || same.tail !== prior) {
+          return "the deletion index has a stale value list";
+        }
+      }
+      if (sameCount !== bucketCount) {
+        return "the deletion index value lists do not match the key list";
+      }
+      linked += bucketCount;
+    }
+    return linked === this._size
+      ? true
+      : `the deletion index links ${linked} entries but size is ${this._size}`;
   }
 
   private lowerBoundEntry(target: RangeEntry<T>): number {

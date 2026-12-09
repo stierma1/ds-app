@@ -112,7 +112,10 @@ Shared members come from [`Container`](./00-common-contract.md#container); the
 **`RTree`** descends by least MBR area enlargement and splits overfull nodes
 with Guttman's quadratic or linear split, or with the R\* split
 (`split: 'rstar'`, the `RStarTree` split without forced reinsertion).
-Deletion dissolves underfull nodes and reinserts their entries. `bulkLoad`
+Deletion dissolves underfull nodes and, as in Guttman's CondenseTree, reinserts
+the entries of a dissolved leaf and the children of a dissolved internal node
+as whole subtrees at their own level (`RStarTree` and `HilbertRTree` do the
+same). `bulkLoad`
 packs with Sort-Tile-Recursive tiling, and the tree stays fully dynamic.
 
 **`RPlusTree`** (Sellis, Roussopoulos, and Faloutsos) forbids overlap:
@@ -162,12 +165,17 @@ packs with Sort-Tile-Recursive tiling, and the tree stays fully dynamic.
 - `bulkLoad` packs with STR, and `validate()` also checks node levels.
 
 **`HilbertRTree`** keys each entry by the Hilbert distance of its box center
-(32 bits per dimension, exact `BigInt` arithmetic). Each node stores the largest
+on a grid of `2^32` cells per axis laid over the tree's key frame (exact
+`BigInt` arithmetic). The key frame is the extent of the box centers after
+`bulkLoad`, `build`, or deserialization, so packing does not depend on the
+data's scale or offset. Inserts outside the frame get clamped keys; once they
+reach `size / 8` since the last rekey, the frame is reset to the widened extent
+of all centers and every key is recomputed and the tree repacked. Each node stores the largest
 Hilbert value (LHV) of its subtree. Insertion follows the child with the
 smallest LHV at least as large as the new key. Splits cut the Hilbert-sorted
 items at the legal boundary with the least total group area. `bulkLoad` sorts
-the entries by key and packs consecutive runs into leaves. `validate()`
-recomputes every key and LHV.
+the entries by key and packs consecutive runs into leaves. `validate()` checks
+the key frame and recomputes every key and LHV.
 
 **`STRTree`** is the packed, static R-tree. `build` sorts the entries by box
 center and tiles them into slabs of whole leaves, recursing on each later axis,
@@ -195,7 +203,7 @@ minimally filled: internal nodes have exactly two children and leaves hold 1 to
   but degrade query quality until the next `build`.
 - `raycast(origin, direction, maxDistance = Infinity)` covers the ray
   `origin + t·direction` with `t >= 0`. It returns every entry whose box the ray
-  enters within `maxDistance` as `{ value, tMin, tMax }`, sorted by `tMin` then
+  enters within `maxDistance` (measured in `t`, so in units of `direction`) as `{ value, tMin, tMax }`, sorted by `tMin` then
   insertion order. Grazing a face or edge counts as a hit. A zero direction
   throws `RangeError`.
 - `overlaps(other)` reports every `[a, b]` with `a` from this hierarchy and `b`
@@ -215,9 +223,9 @@ the R-tree family `h = O(log n)` whenever `B >= 3` (see Semantics).
 | `RTree` | O(log n) avg, O(n) worst | O(log n) avg, O(n) worst | O(log n + k) avg, O(n) worst | O(log n) avg, O(n) worst | O(n log n) | O(n) |
 | `RPlusTree` | O(log n) avg, O(n) worst | O(log n) amortized avg, O(n) worst | O(log n + k) avg, O(n) worst | O(log n) avg, O(n) worst | O(n log n) avg | O(n) to O(n log n) |
 | `RStarTree` | O(log n) avg, O(n) worst | O(log n) avg, O(n) worst | O(log n + k) avg, O(n) worst | O(log n) avg, O(n) worst | O(n log n) | O(n) |
-| `HilbertRTree` | O(log n) avg | O(log n) avg | O(log n + k) avg | O(log n) avg | O(n log n) | O(n) |
+| `HilbertRTree` | O(log n) amortized avg | O(log n) avg | O(log n + k) avg | O(log n) avg | O(n log n) | O(n) |
 | `STRTree` (packed) | — | — | O(log n + k) avg, O(n) worst | O(log n) avg | O(n log n) | O(n) |
-| `BVH` (SAH build) | O(log n) avg, degrades quality | O(log n) avg | O(log n + k) avg, O(n) worst | O(log n) avg | `build` O(n log n) binned, `refit` O(n) | O(n) |
+| `BVH` (SAH or median build) | O(log n) avg, degrades quality | O(log n) avg | O(log n + k) avg, O(n) worst | O(log n) avg | `build` O(n log n), `refit` O(n) | O(n) |
 | `BVH` (LBVH build) | as above | as above | as above | as above | `build` O(n log n) by sort | O(n) |
 
 All query bounds are average under a reasonable distribution; the worst-case
@@ -248,7 +256,12 @@ cuts.
   some entries instead of splitting. It usually gives the best query
   performance at higher insert cost.
 - **Hilbert R-tree:** orders entries by Hilbert curve position; bulk loading
-  groups consecutive entries into packed nodes.
+  groups consecutive entries into packed nodes. Keys come from box centers
+  normalized per axis to the key frame (not from the floating-point bit
+  pattern), so `1e9 + x` packs exactly like `x`. The quantization is monotone,
+  centers outside the frame clamp to its boundary, and a zero-width axis keys
+  every center to 0. Rekeying after `size / 8` out-of-frame inserts costs
+  O(n log n), so `insert` is amortized.
 - **STR (Sort-Tile-Recursive):** sorts by one coordinate, tiles into slabs of
   whole leaves, sorts each slab by the next coordinate, and packs leaves; it
   produces nearly full nodes in `O(n log n)`. Points with distinct coordinates
@@ -261,8 +274,10 @@ cuts.
 - **BVH:** a binary tree of boxes over geometry; unlike an R-tree it is not
   kept balanced or minimally filled, so it can be built to minimize traversal
   cost instead. The surface-area-heuristic build chooses each split from
-  binned candidates to minimize expected ray cost; the median build splits at
-  the median centroid; the LBVH build sorts Morton codes and emits the tree in
+  binned candidates to minimize expected ray cost (a plane must leave at least
+  1/32 of a node above `leafSize` on each side, otherwise the node takes the
+  median split, so skewed centroids cannot make the tree deep); the median
+  build splits at the median centroid by linear-time selection; the LBVH build sorts Morton codes and emits the tree in
   one pass, trading quality for build speed. `overlaps` between two hierarchies
   descends both trees together.
 

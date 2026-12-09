@@ -218,9 +218,13 @@ test("registry invariants and stats", () => {
   }
   assert.ok(ids.has("array-list"));
   const stats = registryStats();
-  assert.equal(stats.modules, 17);
-  assert.ok(stats.registered >= 1);
-  assert.ok(stats.expected >= 100);
+  // All adapters have landed, so the totals are pinned exactly: `registered` must match
+  // `expected` (134) instead of merely clearing a lower bound. Modules is the fixed group
+  // count (18 pre-Phase 6 + 6 new Phase 6 modules).
+  assert.equal(stats.modules, 24);
+  assert.ok(stats.registered >= 134, `registered ${stats.registered} >= 134`);
+  assert.equal(stats.expected, 134);
+  assert.equal(stats.completeModules, 24);
 });
 
 console.log("\nVisualization extractors (DOM-free parts)\n");

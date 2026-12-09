@@ -12,7 +12,7 @@ export interface QuadtreeOptions {
   bounds: Bounds;
   /** Maximum subdivision depth; defaults to 16. */
   maxDepth?: number;
-  /** Leaf bucket capacity before a region or PR quadtree splits; defaults to 4. */
+  /** Leaf bucket capacity before a PR quadtree or octree leaf splits; defaults to 4. */
   leafCapacity?: number;
   /** Distance function; defaults to Euclidean distance and is not serialized. */
   metric?: Metric;

@@ -12,6 +12,7 @@ import type { SpatialEntry } from "../spatial/types.ts";
 import { ApproximateIndexBase } from "./base.ts";
 import type { ApproximateCandidates } from "./base.ts";
 import {
+  boundsContains,
   boundsFarthestDistance,
   boundsIntersect,
   compareEntriesOnAxis,
@@ -26,60 +27,102 @@ import {
 } from "./serialization.ts";
 import type { ApproximateOptions } from "./types.ts";
 
-/** One kd-tree node: an entry, two subtrees, and the tight bounding box of the subtree. */
+/**
+ * One kd-tree node with the tight bounding box of its subtree. A leaf holds a bucket of
+ * 1..`leafSize` entries in insertion order and no children; an internal node holds no entries,
+ * splits on `axis` at `split` (every left coordinate is `<= split`, every right one `>= split`)
+ * and has two non-empty children.
+ */
 class AkdNode<T> {
-  readonly entry: SpatialEntry<T>;
+  /** Leaf bucket in insertion order, or `null` for an internal node. */
+  entries: SpatialEntry<T>[] | null = null;
+  axis = 0;
+  split = 0;
   left: AkdNode<T> | null = null;
   right: AkdNode<T> | null = null;
   min: number[];
   max: number[];
-  count = 1;
+  count: number;
 
-  constructor(entry: SpatialEntry<T>) {
-    this.entry = entry;
-    this.min = [...entry.point];
-    this.max = [...entry.point];
+  constructor(min: number[], max: number[], count: number) {
+    this.min = min;
+    this.max = max;
+    this.count = count;
   }
 }
 
-/** O(n log n) expected: median-split build that stores a tight box at every node. */
+/**
+ * O(n log n) worst case: median-split build. A range of at most `leafSize` entries becomes one
+ * leaf bucket; a larger range is split at its median on `depth % d` (introselect, linear worst
+ * case), so both halves are non-empty and the depth is at most `ceil(log2(n / leafSize))`. Each
+ * half of a split holds at least `ceil(leafSize / 2)` entries, so there are at most
+ * `n / ceil(leafSize / 2)` leaves and fewer than twice that many nodes.
+ */
 function buildAkdNode<T>(
   entries: SpatialEntry<T>[],
   depth: number,
   dimensions: number,
-): AkdNode<T> | null {
-  if (entries.length === 0) {
-    return null;
+  leafSize: number,
+): AkdNode<T> {
+  if (entries.length <= leafSize) {
+    entries.sort((a, b) => a.seq - b.seq);
+    const first = (entries[0] as SpatialEntry<T>).point;
+    const min = [...first];
+    const max = [...first];
+    for (let index = 1; index < entries.length; index++) {
+      const point = (entries[index] as SpatialEntry<T>).point;
+      for (let axis = 0; axis < dimensions; axis++) {
+        const coordinate = point[axis] as number;
+        if (coordinate < (min[axis] as number)) {
+          min[axis] = coordinate;
+        }
+        if (coordinate > (max[axis] as number)) {
+          max[axis] = coordinate;
+        }
+      }
+    }
+    const leaf = new AkdNode<T>(min, max, entries.length);
+    leaf.entries = entries;
+    return leaf;
   }
   const axis = depth % dimensions;
   const median = entries.length >> 1;
-  quickselect(entries, median, (a, b) =>
-    compareEntriesOnAxis(a, b, axis),
-  );
-  const node = new AkdNode<T>(entries[median] as SpatialEntry<T>);
-  node.left = buildAkdNode(entries.slice(0, median), depth + 1, dimensions);
-  node.right = buildAkdNode(
-    entries.slice(median + 1),
-    depth + 1,
-    dimensions,
-  );
-
-  node.count = 1 + (node.left?.count ?? 0) + (node.right?.count ?? 0);
+  quickselect(entries, median, (a, b) => compareEntriesOnAxis(a, b, axis));
+  const split = (entries[median] as SpatialEntry<T>).point[axis] as number;
+  const left = buildAkdNode(entries.slice(0, median), depth + 1, dimensions, leafSize);
+  const right = buildAkdNode(entries.slice(median), depth + 1, dimensions, leafSize);
+  const min = new Array<number>(dimensions);
+  const max = new Array<number>(dimensions);
   for (let dimension = 0; dimension < dimensions; dimension++) {
-    let min = node.entry.point[dimension] as number;
-    let max = min;
-    if (node.left !== null) {
-      min = Math.min(min, node.left.min[dimension] as number);
-      max = Math.max(max, node.left.max[dimension] as number);
-    }
-    if (node.right !== null) {
-      min = Math.min(min, node.right.min[dimension] as number);
-      max = Math.max(max, node.right.max[dimension] as number);
-    }
-    node.min[dimension] = min;
-    node.max[dimension] = max;
+    min[dimension] = Math.min(
+      left.min[dimension] as number,
+      right.min[dimension] as number,
+    );
+    max[dimension] = Math.max(
+      left.max[dimension] as number,
+      right.max[dimension] as number,
+    );
   }
+  const node = new AkdNode<T>(min, max, left.count + right.count);
+  node.axis = axis;
+  node.split = split;
+  node.left = left;
+  node.right = right;
   return node;
+}
+
+/** O(subtree): appends every active entry below `node`; used once a box is wholly inside the query. */
+function collectSubtree<T>(node: AkdNode<T>, found: SpatialEntry<T>[]): void {
+  if (node.entries !== null) {
+    for (const entry of node.entries) {
+      if (entry.active) {
+        found.push(entry);
+      }
+    }
+    return;
+  }
+  collectSubtree(node.left as AkdNode<T>, found);
+  collectSubtree(node.right as AkdNode<T>, found);
 }
 
 /** O(d): exact equality of two stored boxes. */
@@ -101,7 +144,7 @@ function sameBox(
 
 /**
  * Approximate kd-tree. A median-split tree over `depth % d` with a tight bounding box at every
- * node; nearest search prunes a subtree when its box distance exceeds the current worst distance
+ * node and buckets of at most `leafSize` entries (default 8) at the leaves; nearest search prunes a subtree when its box distance exceeds the current worst distance
  * divided by `1 + epsilon`. Unlike the BBD-tree this variant has no cell-aspect-ratio guarantee,
  * so its worst case is linear, but it is simple, balanced, and very fast in practice.
  *
@@ -200,11 +243,22 @@ export class ApproximateKdTree<T> extends ApproximateIndexBase<T> {
         return;
       }
       const bbox: Bounds = { min: node.min, max: node.max };
-      if (!boundsIntersect(bbox, target)) {
+      // Prune on the exact box, report on the widened one (Arya-Mount approximate range search):
+      // only boxes that meet the exact query and cross the widened boundary are opened.
+      if (!boundsIntersect(bbox, bounds)) {
         return;
       }
-      if (node.entry.active && pointInBounds(node.entry.point, target)) {
-        found.push(node.entry);
+      if (boundsContains(target, bbox)) {
+        collectSubtree(node, found);
+        return;
+      }
+      if (node.entries !== null) {
+        for (const entry of node.entries) {
+          if (entry.active && pointInBounds(entry.point, target)) {
+            found.push(entry);
+          }
+        }
+        return;
       }
       walk(node.left);
       walk(node.right);
@@ -240,12 +294,13 @@ export class ApproximateKdTree<T> extends ApproximateIndexBase<T> {
         }
         return;
       }
-      if (node.entry.active) {
-        collector.add(
-          node.entry.value,
-          this.distance(point, node.entry.point),
-          node.entry.seq,
-        );
+      if (node.entries !== null) {
+        for (const entry of node.entries) {
+          if (entry.active) {
+            collector.add(entry.value, this.distance(point, entry.point), entry.seq);
+          }
+        }
+        return;
       }
       const leftLower =
         node.left === null
@@ -299,11 +354,17 @@ export class ApproximateKdTree<T> extends ApproximateIndexBase<T> {
       if (upper < inner - pruneTolerance(upper, inner)) {
         return;
       }
-      if (node.entry.active) {
-        const distance = this.distance(center, node.entry.point);
-        if (distance >= inner && distance <= outer) {
-          found.push(node.entry);
+      if (node.entries !== null) {
+        for (const entry of node.entries) {
+          if (!entry.active) {
+            continue;
+          }
+          const distance = this.distance(center, entry.point);
+          if (distance >= inner && distance <= outer) {
+            found.push(entry);
+          }
         }
+        return;
       }
       walk(node.left);
       walk(node.right);
@@ -359,73 +420,91 @@ export class ApproximateKdTree<T> extends ApproximateIndexBase<T> {
       this._dirty = false;
       return;
     }
-    this._root = buildAkdNode(active, 0, this.dimensions);
+    this._root = buildAkdNode(active, 0, this.dimensions, this.leafSize);
     this._dirty = false;
   }
 
+  /**
+   * O(subtree · d): checks bucket sizes (a leaf holds 1..`leafSize` active entries in insertion
+   * order; an internal node holds more than `leafSize` and has two children), the split plane on
+   * `depth % d`, the subtree counts, and that every stored box is the tight box of its entries.
+   */
   private inspectNode(
     node: AkdNode<T>,
     depth: number,
   ): number | string {
-    const axis = depth % this.dimensions;
-    const entry = node.entry;
-    if (!entry.active) {
-      return "kd-tree contains an inactive entry";
-    }
-    let min = [...entry.point];
-    let max = [...entry.point];
-    let count = 1;
-
-    if (node.left !== null) {
-      const left = this.inspectNode(node.left, depth + 1);
-      if (typeof left === "string") {
-        return left;
+    const dimensions = this.dimensions;
+    if (node.entries !== null) {
+      const bucket = node.entries;
+      if (node.left !== null || node.right !== null) {
+        return "kd-tree leaf has children";
       }
-      if (
-        (node.left.max[axis] as number) >
-        (entry.point[axis] as number)
-      ) {
-        return "kd-tree left subtree crosses its split plane";
+      if (bucket.length === 0) {
+        return "kd-tree leaf is empty";
       }
-      count += left;
-      for (let dimension = 0; dimension < this.dimensions; dimension++) {
-        min[dimension] = Math.min(
-          min[dimension] as number,
-          node.left.min[dimension] as number,
-        );
-        max[dimension] = Math.max(
-          max[dimension] as number,
-          node.left.max[dimension] as number,
-        );
+      if (bucket.length > this.leafSize) {
+        return `kd-tree leaf holds ${bucket.length} entries but leafSize is ${this.leafSize}`;
       }
-    }
-
-    if (node.right !== null) {
-      const right = this.inspectNode(node.right, depth + 1);
-      if (typeof right === "string") {
-        return right;
+      const first = (bucket[0] as SpatialEntry<T>).point;
+      const min = [...first];
+      const max = [...first];
+      let previous = -1;
+      for (const entry of bucket) {
+        if (!entry.active) {
+          return "kd-tree contains an inactive entry";
+        }
+        if (entry.seq <= previous) {
+          return "kd-tree leaf bucket is not in insertion order";
+        }
+        previous = entry.seq;
+        for (let axis = 0; axis < dimensions; axis++) {
+          min[axis] = Math.min(min[axis] as number, entry.point[axis] as number);
+          max[axis] = Math.max(max[axis] as number, entry.point[axis] as number);
+        }
       }
-      if (
-        (node.right.min[axis] as number) <
-        (entry.point[axis] as number)
-      ) {
-        return "kd-tree right subtree crosses its split plane";
+      if (node.count !== bucket.length) {
+        return "kd-tree node count is wrong";
       }
-      count += right;
-      for (let dimension = 0; dimension < this.dimensions; dimension++) {
-        min[dimension] = Math.min(
-          min[dimension] as number,
-          node.right.min[dimension] as number,
-        );
-        max[dimension] = Math.max(
-          max[dimension] as number,
-          node.right.max[dimension] as number,
-        );
+      if (!sameBox(min, max, { min: node.min, max: node.max })) {
+        return "kd-tree node box does not match its subtree";
       }
+      return bucket.length;
     }
 
+    const left = node.left;
+    const right = node.right;
+    if (left === null || right === null) {
+      return "kd-tree internal node is missing a child";
+    }
+    if (node.axis !== depth % dimensions) {
+      return "kd-tree node splits on the wrong axis";
+    }
+    const leftCount = this.inspectNode(left, depth + 1);
+    if (typeof leftCount === "string") {
+      return leftCount;
+    }
+    const rightCount = this.inspectNode(right, depth + 1);
+    if (typeof rightCount === "string") {
+      return rightCount;
+    }
+    if ((left.max[node.axis] as number) > node.split) {
+      return "kd-tree left subtree crosses its split plane";
+    }
+    if ((right.min[node.axis] as number) < node.split) {
+      return "kd-tree right subtree crosses its split plane";
+    }
+    const count = leftCount + rightCount;
     if (node.count !== count) {
       return "kd-tree node count is wrong";
+    }
+    if (count <= this.leafSize) {
+      return `kd-tree splits ${count} entries, which fit in one leaf of ${this.leafSize}`;
+    }
+    const min = new Array<number>(dimensions);
+    const max = new Array<number>(dimensions);
+    for (let axis = 0; axis < dimensions; axis++) {
+      min[axis] = Math.min(left.min[axis] as number, right.min[axis] as number);
+      max[axis] = Math.max(left.max[axis] as number, right.max[axis] as number);
     }
     if (!sameBox(min, max, { min: node.min, max: node.max })) {
       return "kd-tree node box does not match its subtree";

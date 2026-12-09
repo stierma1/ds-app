@@ -36,12 +36,25 @@ import type {
   HilbertRTreeOptions,
 } from "./types.ts";
 
-/** Bits taken from each ordered floating-point coordinate when building the Hilbert key. */
+/** Grid bits per axis: box centers are quantized to 2^32 cells across the key frame. */
 const HILBERT_BITS = 32;
-const UINT64_MASK = 0xffff_ffff_ffff_ffffn;
-const SIGN_BIT = 0x8000_0000_0000_0000n;
-const COORDINATE_BUFFER = new ArrayBuffer(8);
-const COORDINATE_VIEW = new DataView(COORDINATE_BUFFER);
+const HILBERT_CELLS = 2 ** HILBERT_BITS;
+/**
+ * A dynamic insert whose center falls outside the key frame gets a clamped key. Once the clamped
+ * inserts since the last rekey reach size / REKEY_DIVISOR, the frame is re-established over the
+ * live centers (with slack) and every key recomputed, so each O(n log n) rekey is paid for by
+ * Θ(n) inserts: amortized O(log n) per insert.
+ */
+const REKEY_DIVISOR = 8;
+
+/**
+ * Axis-aligned box over which centers are quantized: per axis, finite `lo <= hi`. `lo === hi` is a
+ * degenerate axis whose every center maps to cell 0.
+ */
+interface KeyFrame {
+  lo: number[];
+  hi: number[];
+}
 
 /** One logical entry; `active` is false after deletion until the record list is compacted. */
 interface HilbertRecord<T> {
@@ -76,19 +89,88 @@ function cloneBounds(bounds: Bounds): Bounds {
 }
 
 /**
- * O(1): maps a finite double to a 32-bit unsigned value while preserving numeric order. The
- * top half of the IEEE-754 bit pattern is monotonic for positive numbers; negative patterns are
- * complemented so every negative value sorts before every non-negative one.
+ * O(d): center of a box, `(min + max) / 2`, which is exact for subnormal and degenerate boxes; when
+ * the sum overflows the halves are added instead, so the center is finite for any finite box.
  */
-function orderedCoordinate(value: number): bigint {
-  const normalized = value === 0 ? 0 : value;
-  COORDINATE_VIEW.setFloat64(0, normalized, false);
-  const bits = COORDINATE_VIEW.getBigUint64(0, false);
-  const ordered =
-    (bits & SIGN_BIT) === 0n
-      ? bits | SIGN_BIT
-      : ~bits & UINT64_MASK;
-  return ordered >> BigInt(64 - HILBERT_BITS);
+function centerOf(bounds: Bounds): number[] {
+  const center = new Array<number>(bounds.min.length);
+  for (let axis = 0; axis < center.length; axis++) {
+    const min = bounds.min[axis] as number;
+    const max = bounds.max[axis] as number;
+    const sum = min + max;
+    center[axis] = Number.isFinite(sum) ? sum / 2 : min * 0.5 + max * 0.5;
+  }
+  return center;
+}
+
+/** O(n·d): tight frame around the centers of `boxes`, or null when there are none. */
+function frameOf(boxes: Iterable<Bounds>): KeyFrame | null {
+  let frame: KeyFrame | null = null;
+  for (const bounds of boxes) {
+    const center = centerOf(bounds);
+    if (frame === null) {
+      frame = { lo: center.slice(), hi: center };
+      continue;
+    }
+    for (let axis = 0; axis < center.length; axis++) {
+      const c = center[axis] as number;
+      if (c < (frame.lo[axis] as number)) {
+        frame.lo[axis] = c;
+      }
+      if (c > (frame.hi[axis] as number)) {
+        frame.hi[axis] = c;
+      }
+    }
+  }
+  return frame;
+}
+
+/**
+ * O(d): grows each axis of `frame` by half its width on both sides (clamped to the finite range),
+ * so data that keeps growing in one direction needs only O(log) rekeys per doubling of its extent.
+ */
+function widenFrame(frame: KeyFrame): KeyFrame {
+  const lo = frame.lo.slice();
+  const hi = frame.hi.slice();
+  for (let axis = 0; axis < lo.length; axis++) {
+    const half = (hi[axis] as number) * 0.5 - (lo[axis] as number) * 0.5;
+    lo[axis] = Math.max(-Number.MAX_VALUE, (lo[axis] as number) - half);
+    hi[axis] = Math.min(Number.MAX_VALUE, (hi[axis] as number) + half);
+  }
+  return { lo, hi };
+}
+
+/** O(d): true when the center lies inside the closed frame. */
+function frameContains(frame: KeyFrame, center: readonly number[]): boolean {
+  for (let axis = 0; axis < center.length; axis++) {
+    const c = center[axis] as number;
+    if (c < (frame.lo[axis] as number) || c > (frame.hi[axis] as number)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * O(1): grid cell in [0, 2^32) of coordinate `c` on an axis of the frame spanning [lo, hi]. The
+ * map `floor((c − lo) / (hi − lo) · 2^32)` uses only monotone rounded operations (the halved form
+ * when `hi − lo` overflows), so keys never invert the order of coordinates; coordinates outside
+ * the frame clamp to the boundary cells and a degenerate axis maps to cell 0. Subnormal extents
+ * work because subtraction of nearby doubles is exact.
+ */
+function frameCell(c: number, lo: number, hi: number): number {
+  if (!(hi > lo)) {
+    return 0;
+  }
+  const span = hi - lo;
+  const ratio = Number.isFinite(span)
+    ? (c - lo) / span
+    : (c * 0.5 - lo * 0.5) / (hi * 0.5 - lo * 0.5);
+  if (!(ratio > 0)) {
+    return 0;
+  }
+  const cell = Math.floor(ratio * HILBERT_CELLS);
+  return cell >= HILBERT_CELLS ? HILBERT_CELLS - 1 : cell;
 }
 
 /**
@@ -142,17 +224,20 @@ function hilbertDistance(point: readonly bigint[], bits: number): bigint {
   return distance;
 }
 
-/** O(d): Hilbert key of a box, taken from the box center. */
-function hilbertKey(bounds: Bounds): bigint {
-  const dimensions = bounds.min.length;
-  const center = new Array<bigint>(dimensions);
-  for (let axis = 0; axis < dimensions; axis++) {
-    center[axis] = orderedCoordinate(
-      (bounds.min[axis] as number) * 0.5 +
-        (bounds.max[axis] as number) * 0.5,
+/**
+ * O(d·b): Hilbert key of a box: the exact Hilbert distance of its center's cell on a 2^32-per-axis
+ * grid laid over `frame`, so the curve follows the data's extent rather than the floating-point
+ * exponent of the coordinates.
+ */
+function hilbertKey(bounds: Bounds, frame: KeyFrame): bigint {
+  const center = centerOf(bounds);
+  const cells = new Array<bigint>(center.length);
+  for (let axis = 0; axis < center.length; axis++) {
+    cells[axis] = BigInt(
+      frameCell(center[axis] as number, frame.lo[axis] as number, frame.hi[axis] as number),
     );
   }
-  return hilbertDistance(center, HILBERT_BITS);
+  return hilbertDistance(cells, HILBERT_BITS);
 }
 
 /** O(d): smallest box covering every entry or child of `node`, or null when it is empty. */
@@ -612,7 +697,9 @@ function collectSubtree<T>(
 
 /**
  * Hilbert R-tree over axis-aligned boxes in `d` dimensions. Each entry is keyed by the Hilbert
- * distance of its box center. Insertion descends through the smallest LHV (largest Hilbert value)
+ * distance of its box center on a 2^32-per-axis grid laid over the key frame: the tight extent of
+ * the centers after `bulkLoad`/`build`/deserialization, or a widened extent re-established (every
+ * key recomputed and the tree repacked) once enough inserts fall outside it. Insertion descends through the smallest LHV (largest Hilbert value)
  * at least as large as the new key, or the largest LHV when none qualifies. Overfull nodes sort by
  * Hilbert key and split at the legal boundary with minimum total area, which keeps spatially close
  * boxes together. Deletion, queries, bulk loading, serialization, and iteration follow the generic
@@ -632,6 +719,10 @@ export class HilbertRTree<T>
   protected root: HilbertNode<T> | null = null;
   private readonly options: ResolvedRTreeCapacity;
   private _nextSeq = 0;
+  /** Box over which centers are quantized; null exactly when the tree is empty. */
+  private frame: KeyFrame | null = null;
+  /** Inserts since the last rekey whose centers fell outside `frame` (their keys are clamped). */
+  private outside = 0;
 
   /** O(1): resolves and validates node capacities. */
   constructor(options: HilbertRTreeOptions) {
@@ -654,6 +745,9 @@ export class HilbertRTree<T>
       "HilbertRTree",
     );
     const tree = new HilbertRTree<T>(resolved);
+    // The key frame is derived, not stored: frame the whole payload first so that insertion never
+    // rekeys. Payloads from before key frames existed load unchanged.
+    tree.frame = frameOf(payload.entries.map(([bounds]) => bounds));
     for (const [bounds, value] of payload.entries) {
       tree.insert(bounds, value);
     }
@@ -674,20 +768,38 @@ export class HilbertRTree<T>
     return height;
   }
 
-  /** O(h·B + splits): inserts one box/value pair with Hilbert subtree selection. */
+  /**
+   * O(h·B + splits) amortized: inserts one box/value pair with Hilbert subtree selection. A center
+   * outside the key frame gets a clamped key; when such inserts reach size / 8 since the last
+   * rekey, the frame is widened over every live center and the tree rekeyed and repacked
+   * (O(n log n), amortized O(log n) per insert).
+   */
   insert(bounds: Bounds, value: T): void {
     const box = validateBounds(bounds, this.dimensions);
     assertDefined(value, "value");
+    let rekey = false;
+    if (this.frame === null) {
+      this.frame = frameOf([box]);
+      this.outside = 0;
+    } else if (!frameContains(this.frame, centerOf(box))) {
+      this.outside++;
+      rekey = this.outside * REKEY_DIVISOR >= this._size + 1;
+    }
     const record: HilbertRecord<T> = {
       bounds: box,
       value,
       seq: this._nextSeq++,
       active: true,
-      hilbert: hilbertKey(box),
+      hilbert: 0n,
     };
     this.entries.push(record);
     this._size++;
-    this.insertRecord(record);
+    if (rekey) {
+      this.rekey();
+    } else {
+      record.hilbert = hilbertKey(box, this.frame as KeyFrame);
+      this.insertRecord(record);
+    }
     this.touch();
   }
 
@@ -712,6 +824,8 @@ export class HilbertRTree<T>
       this.root = null;
       this.entries = [];
       this._nextSeq = 0;
+      this.frame = null;
+      this.outside = 0;
       this.touch();
       return true;
     }
@@ -731,6 +845,8 @@ export class HilbertRTree<T>
     this.entries = [];
     this._size = 0;
     this._nextSeq = 0;
+    this.frame = null;
+    this.outside = 0;
     this.touch();
   }
 
@@ -750,7 +866,10 @@ export class HilbertRTree<T>
     return this.snapshotIterator(this.toArray());
   }
 
-  /** O(n log n): replaces the contents with a Hilbert-sorted packed tree. */
+  /**
+   * O(n log n): replaces the contents with a Hilbert-sorted packed tree, keyed over the tight
+   * extent of the input's box centers.
+   */
   bulkLoad(entries: Iterable<readonly [Bounds, T]>): void {
     const checked: Array<[Bounds, T]> = [];
     for (const pair of entries) {
@@ -866,8 +985,28 @@ export class HilbertRTree<T>
     if (active !== this._size) {
       return `size is ${this._size} but ${active} entries are active`;
     }
+    if (!Number.isInteger(this.outside) || this.outside < 0) {
+      return "hilbert r-tree out-of-frame insert count is invalid";
+    }
     if (this._size === 0) {
+      if (this.frame !== null) {
+        return "empty hilbert r-tree still has a key frame";
+      }
       return this.root === null ? true : "hilbert r-tree root is not empty";
+    }
+    const frame = this.frame;
+    if (
+      frame === null ||
+      frame.lo.length !== this.dimensions ||
+      frame.hi.length !== this.dimensions ||
+      frame.lo.some(
+        (lo, axis) =>
+          !Number.isFinite(lo) ||
+          !Number.isFinite(frame.hi[axis]) ||
+          lo > (frame.hi[axis] as number),
+      )
+    ) {
+      return "hilbert r-tree key frame is missing or invalid";
     }
     if (this.root === null) {
       return "hilbert r-tree root is missing";
@@ -978,18 +1117,37 @@ export class HilbertRTree<T>
     }
   }
 
-  /** O(n): replaces the records and packs a fresh Hilbert-ordered tree. */
+  /** O(n log n): replaces the records, frames their centers, and packs a fresh Hilbert-ordered tree. */
   private replaceContents(entries: Array<[Bounds, T]>): void {
+    const frame = frameOf(entries.map(([bounds]) => bounds));
+    this.frame = frame;
+    this.outside = 0;
     this.entries = entries.map(([bounds, value], seq) => ({
       bounds,
       value,
       seq,
       active: true,
-      hilbert: hilbertKey(bounds),
+      hilbert: hilbertKey(bounds, frame as KeyFrame),
     }));
     this._size = this.entries.length;
     this._nextSeq = this.entries.length;
     this.root = buildPackedTree(this.entries, this.options);
+  }
+
+  /**
+   * O(n log n): re-establishes the key frame as the widened extent of every live center,
+   * recomputes every key, and repacks the tree. Insertion order is unchanged.
+   */
+  private rekey(): void {
+    const active = this.entries.filter((record) => record.active);
+    const frame = widenFrame(frameOf(active.map((record) => record.bounds)) as KeyFrame);
+    for (const record of active) {
+      record.hilbert = hilbertKey(record.bounds, frame);
+    }
+    this.frame = frame;
+    this.outside = 0;
+    this.entries = active;
+    this.root = buildPackedTree(active, this.options);
   }
 
   /** O(n log n): rebuilds from the active records after an unexpected structure mismatch. */
@@ -1257,7 +1415,7 @@ export class HilbertRTree<T>
         } catch {
           return "hilbert r-tree entry has invalid bounds";
         }
-        if (entry.hilbert !== hilbertKey(entry.bounds)) {
+        if (entry.hilbert !== hilbertKey(entry.bounds, this.frame as KeyFrame)) {
           return "hilbert r-tree entry has an inconsistent Hilbert key";
         }
         bounds =

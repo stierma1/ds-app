@@ -353,8 +353,10 @@ function axisExtremes(
  *
  * In two dimensions the kernel is the exact convex hull, which preserves width in every direction
  * and is usually much smaller than the input. In one dimension it is the two endpoints. In higher
- * dimensions small inputs are retained exactly, while large inputs use deterministic farthest-point
- * sampling plus the per-axis extremes, giving a subset whose size grows with `epsilon^{-(d-1)/2}`.
+ * dimensions inputs up to `exactThreshold` points (or with `epsilon = 0`) are retained exactly,
+ * while larger inputs use the Agarwal-Har-Peled-Varadarajan grid kernel (fattening affine frame,
+ * then the lowest and highest point of every grid column) plus the per-axis extremes, which keeps
+ * every directional width within a factor `1 - epsilon`; its size is O(min(n, epsilon^{-(d-1)})).
  * A custom metric forces the exact kernel because coordinate-based sampling would not respect it.
  */
 export class EpsilonKernel extends ContainerBase<Point> {

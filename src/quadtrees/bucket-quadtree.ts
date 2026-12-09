@@ -18,7 +18,7 @@ import {
 import type { DistanceCandidate } from "../spatial/geometry.ts";
 import type { QuadtreeOptions } from "./types.ts";
 
-/** One region-quadtree node; either a leaf bucket or an internal splitting node. */
+/** One bucket-quadtree (PR quadtree / octree) node; either a leaf bucket or an internal splitting node. */
 export class BucketNode<T> {
   readonly bounds: Bounds;
   readonly depth: number;
@@ -204,9 +204,9 @@ function sameBounds(a: Bounds, b: Bounds): boolean {
 }
 
 /**
- * Region/PR/octree core: a bucket leaf tree that splits every cell into `2^d` equal children
+ * PR quadtree / octree core: a bucket leaf tree that splits every cell into `2^d` equal children
  * until `leafCapacity` is respected or `maxDepth` is reached. The optional collapse mode merges
- * uniform siblings after deletions, which is the region quadtree's compression step.
+ * siblings back into one leaf after deletions once they hold `leafCapacity` or fewer entries.
  */
 export abstract class BucketQuadtreeBase<T> extends QuadtreeBase<T> {
   protected root: BucketNode<T> | null = null;

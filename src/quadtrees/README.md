@@ -1,15 +1,18 @@
-# quadtrees — region, point, PR, and linear quadtrees plus octrees
+# quadtrees — point, PR, and linear quadtrees plus octrees
 
-Space-decomposition point indexes from Part 18. This module ships five structures:
+Space-decomposition point indexes from Part 18. This module ships four structures:
 
-- `RegionQuadtree` — bucket leaves with uniform-sibling compression after deletion.
 - `PointQuadtree` — one pivot point per node; quadrants split at that point. Deleting a pivot
   never rebuilds its subtree (see Invariants).
-- `PRQuadtree` — the fixed region is split into four equal quadrants on leaf overflow.
+- `PRQuadtree` — bucket PR quadtree: the fixed region is split into four equal quadrants when a
+  leaf exceeds `leafCapacity` (1 gives the classic PR quadtree), and siblings merge back after
+  deletions. It replaces the former `RegionQuadtree`, which ran the identical algorithm under
+  another name (see Serialization for its legacy payloads).
 - `LinearQuadtree` — occupied leaves stored as Morton-coded cells in a code-to-bucket map; the
   ascending code order is materialized lazily.
 - `Octree` — the three-dimensional analogue with eight octant children.
 
+Raster (image) region quadtrees are not provided; every structure here indexes points.
 Every structure implements the shared `Quadtree<T>` contract. A quadtree is a
 `PointIndex<T>` with a fixed closed universe, a bounded subdivision depth, and a
 leaf bucket capacity.
@@ -33,12 +36,11 @@ interface Quadtree<T> extends PointIndex<T> {
 }
 ```
 
-Constructors take a `QuadtreeOptions` object. `RegionQuadtree`, `PointQuadtree`,
+Constructors take a `QuadtreeOptions` object. `PointQuadtree`,
 `PRQuadtree`, and `LinearQuadtree` require `dimensions: 2`; `Octree` requires
 `dimensions: 3`.
 
 ```ts
-new RegionQuadtree<string>({ dimensions: 2, bounds });
 new PointQuadtree<string>({ dimensions: 2, bounds, maxDepth: 10 });
 new PRQuadtree<string>({ dimensions: 2, bounds, leafCapacity: 8 });
 new LinearQuadtree<string>({ dimensions: 2, bounds });
@@ -52,7 +54,7 @@ new Octree<string>({ dimensions: 3, bounds3d });
 - `maxDepth` is an integer from `0` to `30` and bounds subdivision. A leaf that
   cannot split further keeps every point it receives, so duplicate or collinear
   distributions terminate.
-- `leafCapacity` is a positive integer. Region and PR leaves split when an
+- `leafCapacity` is a positive integer. PR-quadtree and octree leaves split when an
   insertion would exceed it; the point quadtree splits at its pivot and uses a
   duplicate/overflow bucket only when `maxDepth` is reached.
 - `search(bounds)` is an exact closed orthogonal query and returns values in
@@ -80,13 +82,22 @@ new Octree<string>({ dimensions: 3, bounds3d });
 
 | Structure | `insert` | `delete` | Region query | `nearest` | Space |
 |-----------|----------|----------|--------------|-----------|-------|
-| `RegionQuadtree` | O(h) average, O(n) worst | O(h) average, O(n) worst | O(n^{1-1/d} + k) balanced, O(n) worst | O(n) worst | O(n + cells) |
-| `PointQuadtree` | O(h) average, O(n) worst | O(h + b) amortized, O(n) worst | O(h + k) average, O(n) worst | O(n) worst | O(n) |
-| `PRQuadtree` | O(h) average, O(n) worst | O(h) average, O(n) worst | O(n^{1-1/d} + k) balanced, O(n) worst | O(n) worst | O(n) |
+| `PointQuadtree` | O(h) average, O(n) worst | O(h + b) amortized, O(n) worst | O(h + n^0.56 + k) average, O(n) worst | O(n) worst | O(n) |
+| `PRQuadtree` | O(h) average, O(n) worst | O(h) average, O(n) worst | O(h + n^{1-1/d} + k) average, O(n) worst | O(n) worst | O(n) |
 | `LinearQuadtree` | O(1) average | O(bucket) | O(c + k) | O(c + bucket) | O(n + c) |
-| `Octree` | O(h) average, O(n) worst | O(h) average, O(n) worst | O(n^{2/3} + k) balanced, O(n) worst | O(n) worst | O(n) |
+| `Octree` | O(h) average, O(n) worst | O(h) average, O(n) worst | O(h + n^{2/3} + k) average, O(n) worst | O(n) worst | O(n) |
 
 `c` is the number of occupied cells, `b` a bucket's size, and `h <= maxDepth`.
+Region-query averages assume uniformly distributed points (random insertion order for the
+point quadtree). A box search visits every cell its box intersects: O(h) on the way down, cells
+holding reported points (O(k)), and cells the box boundary crosses without reporting anything.
+That last term is n^{1-1/d} for the bucket trees and the partial-match exponent
+(√17 − 3)/2 ≈ 0.56 for the point quadtree, and long thin boxes reach it; boxes of bounded aspect
+ratio cost O(h + k). Measured on uniform data (200 random queries each, `leafCapacity` 4):
+square/cube boxes with sides from 0.1% to 50% of the universe visit at most ≈ 3·(k + h) nodes
+at every n from 1k to 256k in all three pointer trees, while a full-width slab of thickness 1e-9 (k ≈ 0) visits ≈ 1.37·√n nodes in the PR
+quadtree (43 at n = 1k, 693 at 256k), ≈ 1.0–1.3·n^{2/3} in the octree, and ≈ 2.2–3.1·√n in the
+point quadtree.
 Nearest-neighbour and radius search use the cell-to-query distance as a lower
 bound for Euclidean queries and fall back to an exact linear scan for a custom
 metric. The box distance is computed in a scaled, allocation-free form, and the
@@ -105,12 +116,12 @@ span overflows), so a universe such as `[1e308, 1.7e308]` still splits evenly.
 
 1. Every stored point and every cell lies inside the construction universe.
 2. A node depth is at most `maxDepth`; a node below `maxDepth` splits rather
-   than holding more than `leafCapacity` entries in a region or PR quadtree.
-3. Internal region/PR/octree nodes hold no entries; child cells are exactly the
+   than holding more than `leafCapacity` entries in a PR quadtree or octree.
+3. Internal PR/octree nodes hold no entries; child cells are exactly the
    `2^d` equal halves of their parent. The point quadtree splits at its pivot
    point and keeps coincident points in a duplicate bucket.
 4. The active entry count equals `size`, and the shared entry list is compacted
-   once tombstones reach the live count. Region/PR/octree leaves hold only live
+   once tombstones reach the live count. PR/octree leaves hold only live
    entries and merge back after deletions, so every internal node holds more than
    `leafCapacity` live entries. A deleted point-quadtree pivot is
    replaced by a coincident duplicate or, at `maxDepth`, an overflow entry;
@@ -154,7 +165,9 @@ the universe and subdivision limits:
 Metrics are functions and are not serialized. `deserialize(json, options?)`
 validates the payload and rebuilds the structure in insertion order. A
 conflicting `options.dimensions` throws `TypeError`; `bounds`, `maxDepth`, and
-`leafCapacity` may be overridden. Malformed payloads never produce a partially
+`leafCapacity` may be overridden. `PRQuadtree.deserialize` also accepts the legacy
+`"RegionQuadtree"` tag written by the removed class (same payload shape) and rebuilds it as a
+PR quadtree, which re-serializes as `"PRQuadtree"`; every other class rejects foreign tags. Malformed payloads never produce a partially
 populated tree.
 
 ## Example
@@ -183,7 +196,7 @@ octree.nearest([0, 0, 0], 1); // [{ value: 'near', distance: Math.sqrt(14) }]
 
 ## Testing and benchmarks
 
-- `tests/unit/quadtrees.test.ts` runs one shared contract suite over all five
+- `tests/unit/quadtrees.test.ts` runs one shared contract suite over all four
   structures, randomized differential checks against a linear model in 2D and
   3D, duplicate and collinear distributions at a depth limit, linear-versus-PR
   parity, malformed options and payloads, serialization round trips, custom

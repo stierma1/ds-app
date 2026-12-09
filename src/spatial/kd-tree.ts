@@ -73,9 +73,12 @@ function collectKd<T>(node: KdNode<T>, out: SpatialEntry<T>[]): void {
 const BALANCE_ALPHA = 0.75;
 
 /**
- * O(log n) amortized: BST insertion under the coordinate of `depth % dimensions`, followed by a
- * scapegoat rebuild of the highest unbalanced subtree on the insertion path. This keeps the height
- * logarithmic for sorted, duplicate, or otherwise adversarial incremental loads.
+ * O(log n) average for a random insertion order, O(log² n) amortized for any order: BST insertion
+ * under the coordinate of `depth % dimensions`, followed by a scapegoat rebuild of the highest
+ * unbalanced subtree on the insertion path. This keeps the height logarithmic for sorted,
+ * duplicate, or otherwise adversarial incremental loads; each rebuild of `m` points costs
+ * O(m log m) median selection, and adversarial orders rebuild O(log n) points per insert
+ * amortized.
  */
 function insertKd<T>(
   root: KdNode<T> | null,
@@ -183,7 +186,7 @@ export class KdTree<T> extends PointIndexBase<T> {
     return "KdTree";
   }
 
-  /** O(log n) amortized: inserts while keeping the tree height logarithmic. */
+  /** O(log n) average, O(log² n) amortized worst sequence: inserts keeping the height logarithmic. */
   protected override onInsert(entry: SpatialEntry<T>): void {
     this._root = insertKd(this._root, entry, this.dimensions);
   }
@@ -220,7 +223,7 @@ export class KdTree<T> extends PointIndexBase<T> {
     k: number,
   ): DistanceCandidate<T>[] {
     if (!this.euclidean) {
-      return this.linearNearest(point, k);
+      return this.scanNearest(point, k);
     }
     const collector = new NearestCollector<T>(k);
     this.nearestNode(this._root, point, 0, collector);
@@ -232,7 +235,7 @@ export class KdTree<T> extends PointIndexBase<T> {
     radius: number,
   ): DistanceCandidate<T>[] {
     if (!this.euclidean) {
-      return this.linearRange(point, radius);
+      return this.scanRange(point, radius);
     }
     const candidates: DistanceCandidate<T>[] = [];
     this.rangeNode(this._root, point, radius, 0, candidates);
@@ -253,7 +256,19 @@ export class KdTree<T> extends PointIndexBase<T> {
     if (inspection.active !== this._size) {
       return `kd-tree has ${inspection.active} active nodes but size is ${this._size}`;
     }
-    return true;
+    const stored: SpatialEntry<T>[] = [];
+    const stack: KdNode<T>[] = [this._root];
+    while (stack.length > 0) {
+      const node = stack.pop() as KdNode<T>;
+      stored.push(node.entry);
+      if (node.left !== null) {
+        stack.push(node.left);
+      }
+      if (node.right !== null) {
+        stack.push(node.right);
+      }
+    }
+    return this.checkStoredEntries(stored, "kd-tree");
   }
 
   /** O(n log n) amortized over the insertion sequence: rebuilds from live entries. */
@@ -346,37 +361,6 @@ export class KdTree<T> extends PointIndexBase<T> {
     if (difference >= -radius) {
       this.rangeNode(node.right, point, radius, depth + 1, found);
     }
-  }
-
-  private linearNearest(point: Point, k: number): DistanceCandidate<T>[] {
-    const candidates: DistanceCandidate<T>[] = [];
-    for (const entry of this.entries) {
-      if (entry.active) {
-        candidates.push({
-          value: entry.value,
-          distance: this.distance(point, entry.point),
-          seq: entry.seq,
-        });
-      }
-    }
-    return this.sortedCandidates(candidates).slice(0, k);
-  }
-
-  private linearRange(
-    point: Point,
-    radius: number,
-  ): DistanceCandidate<T>[] {
-    const candidates: DistanceCandidate<T>[] = [];
-    for (const entry of this.entries) {
-      if (!entry.active) {
-        continue;
-      }
-      const distance = this.distance(point, entry.point);
-      if (withinRadius(distance, radius)) {
-        candidates.push({ value: entry.value, distance, seq: entry.seq });
-      }
-    }
-    return this.sortedCandidates(candidates);
   }
 
   private inspectNode(
