@@ -346,6 +346,215 @@ export class PlanarGraph {
     this._faces = [this.makeOuterFace()];
   }
 
+  /**
+   * Builds a planar embedding directly from a rotation system: `rotation[v]`
+   * lists the neighbours of vertex `v` in counterclockwise cyclic order. The
+   * coordinates are placeholders on the unit circle; the combinatorial
+   * embedding (half-edges, faces, and Euler characteristic) is exact.
+   *
+   * Throws `RangeError` when the rotation system is not symmetric or contains
+   * an invalid neighbour.
+   */
+  static fromRotationSystem(
+    vertexCount: number,
+    rotation: ReadonlyArray<ReadonlyArray<number>>,
+  ): PlanarGraph {
+    if (!Number.isInteger(vertexCount) || vertexCount < 0) {
+      throw new RangeError("vertexCount must be a non-negative integer");
+    }
+    if (rotation.length !== vertexCount) {
+      throw new RangeError("rotation must have one entry per vertex");
+    }
+
+    const graph = new PlanarGraph();
+    graph._vertices = [];
+    graph._halfEdges = [];
+    graph._outgoing = [];
+    graph._edgeLookup = new Map();
+    graph._vertexCount = vertexCount;
+    graph._halfEdgeCount = 0;
+    graph._locationBuilt = false;
+    graph._holeTargets = new Map();
+    graph._primaryKeys = new Set();
+
+    const neighbourSets: Array<Set<number>> = [];
+    for (let vertex = 0; vertex < vertexCount; vertex++) {
+      const order = rotation[vertex] as ReadonlyArray<number>;
+      const seen = new Set<number>();
+      for (const neighbour of order) {
+        if (
+          !Number.isInteger(neighbour) ||
+          neighbour < 0 ||
+          neighbour >= vertexCount
+        ) {
+          throw new RangeError("rotation contains an invalid neighbour");
+        }
+        if (neighbour === vertex) {
+          throw new RangeError("rotation may not contain self-loops");
+        }
+        if (seen.has(neighbour)) {
+          throw new RangeError("rotation contains a repeated neighbour");
+        }
+        seen.add(neighbour);
+      }
+      neighbourSets.push(seen);
+    }
+    for (let vertex = 0; vertex < vertexCount; vertex++) {
+      for (const neighbour of neighbourSets[vertex] as Set<number>) {
+        if (!(neighbourSets[neighbour] as Set<number>).has(vertex)) {
+          throw new RangeError("rotation system is not symmetric");
+        }
+      }
+    }
+
+    const radius = vertexCount === 0 ? 0 : 1;
+    for (let vertex = 0; vertex < vertexCount; vertex++) {
+      const angle = vertexCount === 0 ? 0 : (2 * Math.PI * vertex) / vertexCount;
+      graph._vertices.push({
+        x: radius * Math.cos(angle),
+        y: radius * Math.sin(angle),
+        active: true,
+        halfEdge: -1,
+      });
+      graph._outgoing.push([]);
+    }
+
+    const undirected = new Map<string, [number, number]>();
+    for (let vertex = 0; vertex < vertexCount; vertex++) {
+      for (const neighbour of neighbourSets[vertex] as Set<number>) {
+        const lo = Math.min(vertex, neighbour);
+        const hi = Math.max(vertex, neighbour);
+        undirected.set(edgeKey(lo, hi), [lo, hi]);
+      }
+    }
+
+    const dart = new Map<string, HalfEdgeId>();
+    for (const [u, v] of undirected.values()) {
+      const base = graph._halfEdges.length;
+      graph._halfEdges.push(
+        { origin: u, twin: base + 1, next: -1, prev: -1, face: -1, active: true },
+        { origin: v, twin: base, next: -1, prev: -1, face: -1, active: true },
+      );
+      graph._halfEdgeCount += 2;
+      dart.set(`${u},${v}`, base);
+      dart.set(`${v},${u}`, base + 1);
+      graph._edgeLookup.set(edgeKey(u, v), base);
+    }
+
+    for (let vertex = 0; vertex < vertexCount; vertex++) {
+      const outgoing: HalfEdgeId[] = [];
+      for (const neighbour of rotation[vertex] as ReadonlyArray<number>) {
+        outgoing.push(dart.get(`${vertex},${neighbour}`) as HalfEdgeId);
+      }
+      graph._outgoing[vertex] = outgoing;
+      (graph._vertices[vertex] as VertexRecord).halfEdge = outgoing[0] ?? -1;
+    }
+
+    for (let edge = 0; edge < graph._halfEdges.length; edge++) {
+      const record = graph._halfEdges[edge] as HalfEdgeRecord;
+      const target = (graph._halfEdges[record.twin] as HalfEdgeRecord).origin;
+      const order = rotation[target] as ReadonlyArray<number>;
+      const at = order.indexOf(record.origin);
+      const previous = order[(at - 1 + order.length) % order.length] as number;
+      record.next = dart.get(`${target},${previous}`) as HalfEdgeId;
+    }
+    for (let edge = 0; edge < graph._halfEdges.length; edge++) {
+      const next = (graph._halfEdges[edge] as HalfEdgeRecord).next;
+      (graph._halfEdges[next] as HalfEdgeRecord).prev = edge;
+    }
+
+    const parents = new Int32Array(Math.max(1, vertexCount));
+    for (let index = 0; index < vertexCount; index++) {
+      parents[index] = index;
+    }
+    const find = (value: number): number => {
+      let root = value;
+      while ((parents[root] as number) !== root) {
+        root = parents[root] as number;
+      }
+      let current = value;
+      while ((parents[current] as number) !== current) {
+        const next = parents[current] as number;
+        parents[current] = root;
+        current = next;
+      }
+      return root;
+    };
+    for (const [u, v] of undirected.values()) {
+      const rootU = find(u);
+      const rootV = find(v);
+      if (rootU !== rootV) {
+        parents[rootU] = rootV;
+      }
+    }
+
+    interface Cycle {
+      start: HalfEdgeId;
+      component: number;
+    }
+    const visited = new Uint8Array(graph._halfEdges.length);
+    const cycles: Cycle[] = [];
+    for (let edge = 0; edge < graph._halfEdges.length; edge++) {
+      if (visited[edge] === 1) {
+        continue;
+      }
+      const start = edge;
+      let current = start;
+      let guard = 0;
+      do {
+        visited[current] = 1;
+        current = (graph._halfEdges[current] as HalfEdgeRecord).next;
+        if (++guard > graph._halfEdges.length + 1) {
+          throw new RangeError("rotation system does not define finite faces");
+        }
+      } while (current !== start);
+      const origin = (graph._halfEdges[start] as HalfEdgeRecord).origin;
+      cycles.push({ start, component: find(origin) });
+    }
+
+    const outerByComponent = new Set<number>();
+    const outerCycles: HalfEdgeId[] = [];
+    const innerCycles: Cycle[] = [];
+    for (const cycle of cycles) {
+      if (!outerByComponent.has(cycle.component)) {
+        outerByComponent.add(cycle.component);
+        outerCycles.push(cycle.start);
+      } else {
+        innerCycles.push(cycle);
+      }
+    }
+
+    const outer = graph.makeOuterFace();
+    outer.cycles = outerCycles;
+    outer.outerCycle = outerCycles[0] ?? -1;
+    const faces: FaceRecord[] = [outer];
+    for (const cycle of innerCycles) {
+      faces.push({
+        id: faces.length,
+        outer: false,
+        cycles: [cycle.start],
+        outerCycle: cycle.start,
+        holes: [],
+        ring: [],
+        holeRings: [],
+        area: 0,
+      });
+    }
+    graph._faces = faces;
+
+    for (let face = 0; face < faces.length; face++) {
+      for (const start of (faces[face] as FaceRecord).cycles) {
+        let current = start;
+        do {
+          (graph._halfEdges[current] as HalfEdgeRecord).face = face;
+          current = (graph._halfEdges[current] as HalfEdgeRecord).next;
+        } while (current !== start);
+      }
+    }
+
+    return graph;
+  }
+
   /** Number of active vertices. */
   get vertexCount(): number {
     return this._vertexCount;

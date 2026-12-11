@@ -61,6 +61,13 @@ export interface TrapezoidalMap {
 export function buildTrapezoidalMap(segments: Array<[Point, Point]>, options?: { rng?: number }): TrapezoidalMap;
 ```
 
+`PlanarGraph.fromRotationSystem(vertexCount, rotation)` constructs an
+embedding directly from a rotation system (`rotation[v]` is the
+counterclockwise neighbour order at vertex `v`). The coordinates are
+placeholders on the unit circle; the half-edge, face, and Euler structure is
+exact. This is the entry point used by `ds-app/pq-trees` for planarity
+embeddings.
+
 ### Semantics
 
 - `PlanarGraph` is a handle-based topology structure, not a generic container;

@@ -51,6 +51,7 @@ export * from "./lists/index.ts";
 export * from "./mwpl-trees/index.ts";
 export * from "./persistent/index.ts";
 export * from "./pslg/index.ts";
+export * from "./pq-trees/index.ts";
 export * from "./quadtrees/index.ts";
 export * from "./r-trees/index.ts";
 export * from "./randomized/index.ts";

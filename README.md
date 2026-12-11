@@ -179,8 +179,8 @@ counted through the comparator):
 | 7 | Advanced structures | 25-38 | v0.7 |
 | 8 | Applications | A1-A15 | v1.0 |
 
-Status legend: `planned` · `in progress` · `done`. Current status: **Phase 6
-complete**; Part 15 `spatial` is complete with `KdTree`, `RangeTreeD`,
+Status legend: `planned` · `in progress` · `done`. Current status: **Phase 7 in
+progress**; Part 15 `spatial` is complete with `KdTree`, `RangeTreeD`,
 `VantagePointTree`, `MetricTree`, `BallTree`, `CoverTree`, and `SpatialHash`,
 and Part 16 `pslg` is complete with the DCEL `PlanarGraph`, triangulation,
 overlay, and the trapezoidal map, and Part 17 `interval-trees` is complete with
@@ -667,6 +667,17 @@ against from-scratch recomputation over randomized operations, including exact
 ties, simultaneous crossings, collinear and duplicate hull points, insertion and
 deletion, and flight-plan updates. Run `npm run benchmark:phase7-kinetic` for
 insertion, advancement, validation, event-count, and hull-size measurements.
+Part 32 `pq-trees` is done. It ships `PQTree` (Booth-Lueker P/Q reduction),
+`PCTree` (circular orders via one cut-tree per element), `hasConsecutiveOnes`,
+`isIntervalGraph` (maximal-clique matrix recognition), and `testPlanarity`
+(Brandes' left-right test) returning a rotation-system embedding through a new
+`PlanarGraph.fromRotationSystem` factory or a minimal Kuratowski obstruction.
+`tests/unit/pq-trees.test.ts` differential-tests both order trees against
+brute-force permutation enumeration up to seven elements, checks the
+consecutive-ones and interval-graph recognizers, and verifies planarity on
+`K4`, `K5`, `K3,3`, grids, and wheels with every planar embedding passing
+`PlanarGraph.validate()`. Run `npm run benchmark:phase7-pq-trees` for PQ/PC
+reduction, recognition, and planarity measurements.
 
 ---
 

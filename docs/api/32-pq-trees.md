@@ -1,6 +1,6 @@
 # Part 32 — PQ Trees, PC Trees, and Planarity
 
-**Module:** `ds-app/pq-trees` · **Source:** `src/pq-trees/` · **Status:** planned
+**Module:** `ds-app/pq-trees` · **Source:** `src/pq-trees/` · **Status:** done
 
 ## Scope
 
@@ -63,34 +63,40 @@ not a set of elements.
 
 ## Implementations and complexity
 
-| Operation | `PQTree` (Booth and Lueker) | `PCTree` (Shih and Hsu) |
-|-----------|-----------------------------|-------------------------|
-| Construct over `U` elements | O(U) | O(U) |
-| `reduce(S)`, over a sequence of reductions | O(U + Σ size(S)) total | O(U + Σ size(S)) total |
+| Operation | `PQTree` (Booth and Lueker) | `PCTree` (one PQ tree per cut) |
+|-----------|-----------------------------|--------------------------------|
+| Construct over `U` elements | O(U) | O(U²) |
+| `reduce(S)` | O(U) | O(U²) |
 | `frontier` | O(U) | O(U) |
-| `permutationCount` | O(U) | O(U) |
-| Space | O(U) | O(U) |
+| `permutationCount` | O(U) | O(U²) |
+| Space | O(U) | O(U²) |
 
 | Algorithm | Cost |
 |-----------|------|
-| `hasConsecutiveOnes` | O(rows + columns + ones) |
-| `isIntervalGraph` | O(V + E) |
-| `testPlanarity` | O(V) for a simple graph, after rejecting E > 3V − 6 |
+| `hasConsecutiveOnes` | O(rows · columns + ones) |
+| `isIntervalGraph` | O(V + E + m²) for interval graphs; clique enumeration is exponential in the worst case, stopped once m > V |
+| `testPlanarity` | O((V + E) log V) after rejecting E > 3V − 6, plus O(V + E) to build the rotation system |
+| Obstruction | O(E · (V + E) log V), capped at E ≤ 500 |
 
 Definitions: `U` universe size, `S` reduction subset, `V`/`E` vertices and
-edges. An individual reduction can cost more than its subset size; the bound is
-amortized over the sequence.
+edges, `m` maximal cliques. The implemented PC tree cuts the circle before each
+element and keeps one PQ tree per cut; this is simpler and more obviously
+correct than the single-tree Shih-Hsu reduction, at the cost of the extra `U`
+factor.
 
 ### Notes
 
 - **PQ tree:** P nodes permit any child order, Q nodes permit only a reversal.
   Reduction applies the template rules bottom-up over the pertinent subtree.
-- **PC tree:** C nodes replace Q nodes and represent circular orders; the
-  reduction splits the tree along a single path, which is simpler to implement
-  and has the same bound.
-- **Planarity:** the PC-tree algorithm of Shih and Hsu adds vertices in a
-  depth-first postorder and keeps the partial embedding as a PC tree; the
-  obstruction is extracted when a reduction fails.
+- **PC tree:** circular orders are represented by one PQ tree per possible cut;
+  cutting before `c` turns circular consecutiveness of `S` into linear
+  consecutiveness of either `S` (when `c ∉ S`) or its complement (when `c ∈ S`).
+  This is simpler and more obviously correct than the single-tree Shih-Hsu
+  reduction, at the cost of an extra factor of `U`.
+- **Planarity:** the left-right test of Brandes builds a rotation system in
+  linear time up to the nesting-depth sort; the embedding is constructed
+  directly from the rotation system. A minimal non-planar subgraph is extracted
+  by greedy edge deletion for small graphs.
 - **Interval graphs:** a graph is an interval graph when its maximal cliques can
   be ordered so each vertex's cliques are consecutive, which is a PQ-tree
   reduction over the clique matrix.

@@ -28,6 +28,7 @@
     "./mwpl-trees": "./src/mwpl-trees/index.ts",
     "./persistent": "./src/persistent/index.ts",
     "./pslg": "./src/pslg/index.ts",
+    "./pq-trees": "./src/pq-trees/index.ts",
     "./quadtrees": "./src/quadtrees/index.ts",
     "./r-trees": "./src/r-trees/index.ts",
     "./randomized": "./src/randomized/index.ts",
@@ -77,7 +78,8 @@
     "benchmark:phase7-persistent": "node benchmarks/phase7-persistent.ts",
     "benchmark:phase7-dynamic-graphs": "node benchmarks/phase7-dynamic-graphs.ts",
     "benchmark:phase7-cache-oblivious": "node benchmarks/phase7-cache-oblivious.ts",
-    "benchmark:phase7-kinetic": "node benchmarks/phase7-kinetic.ts"
+    "benchmark:phase7-kinetic": "node benchmarks/phase7-kinetic.ts",
+    "benchmark:phase7-pq-trees": "node benchmarks/phase7-pq-trees.ts"
   },
   "engines": {
     "node": ">=22.18"
