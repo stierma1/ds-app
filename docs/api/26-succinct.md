@@ -1,6 +1,6 @@
 # Part 26 — Succinct Data Structures
 
-**Module:** `ds-app/succinct` · **Source:** `src/succinct/` · **Status:** planned
+**Module:** `ds-app/succinct` · **Source:** `src/succinct/` · **Status:** done
 
 ## Scope
 

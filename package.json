@@ -18,6 +18,7 @@
     "./graphs": "./src/graphs/index.ts",
     "./hash-tables": "./src/hash-tables/index.ts",
     "./heaps": "./src/heaps/index.ts",
+    "./integer-keys": "./src/integer-keys/index.ts",
     "./interval-trees": "./src/interval-trees/index.ts",
     "./leftist-trees": "./src/leftist-trees/index.ts",
     "./lists": "./src/lists/index.ts",
@@ -30,6 +31,7 @@
     "./skew-heaps": "./src/skew-heaps/index.ts",
     "./spatial": "./src/spatial/index.ts",
     "./splay-trees": "./src/splay-trees/index.ts",
+    "./succinct": "./src/succinct/index.ts",
     "./suffix": "./src/suffix/index.ts",
     "./trees": "./src/trees/index.ts",
     "./tries": "./src/tries/index.ts"
@@ -65,6 +67,8 @@
     "benchmark:phase6-r-trees": "node benchmarks/phase6-r-trees.ts",
     "benchmark:phase6-r-star-trees": "node benchmarks/phase6-r-star-trees.ts",
     "benchmark:phase6-spatial": "node benchmarks/phase6-spatial.ts",
+    "benchmark:phase7-succinct": "node benchmarks/phase7-succinct.ts",
+    "benchmark:phase7-integer-keys": "node benchmarks/phase7-integer-keys.ts",
     "benchmark:phase7-dynamic-trees": "node benchmarks/phase7-dynamic-trees.ts"
   },
   "engines": {

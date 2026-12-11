@@ -1,6 +1,6 @@
 # Part 27 — Integer Keys: Searching and Priority Queues in o(log n) Time
 
-**Module:** `ds-app/integer-keys` · **Source:** `src/integer-keys/` · **Status:** planned
+**Module:** `ds-app/integer-keys` · **Source:** `src/integer-keys/` · **Status:** done
 
 ## Scope
 
@@ -51,12 +51,12 @@ comparator is fixed to numeric order and `compare` is exposed for conformance.
 
 | Operation | `VanEmdeBoasTree` | `XFastTrie` | `YFastTrie` | `FusionTree` (static) |
 |-----------|-------------------|-------------|-------------|-----------------------|
-| `get` / `has` | O(log log U) | O(1) expected | O(log log U) expected | O(log_w n) |
+| `get` / `has` | O(log log U) | O(1) expected | O(log log U) expected | O(log n) |
 | `set` / `delete` | O(log log U) | O(log U) expected | O(log log U) expected amortized | — |
-| `min` / `max` | O(1) | O(1) | O(1) | O(log_w n) |
-| `predecessor` / `successor` | O(log log U) | O(log log U) expected | O(log log U) expected | O(log_w n) |
-| `range` | O(k log log U) | O(k log log U) expected | O(k log log U) expected | O(log_w n + k) |
-| `build` from n sorted keys | O(n log log U) | O(n log U) expected | O(n log log U) expected | O(n) |
+| `min` / `max` | O(1) | O(1) | O(1) | O(1) |
+| `predecessor` / `successor` | O(log log U) | O(log log U) expected | O(log log U) expected | O(log n) |
+| `range` | O(k log log U) | O(k log log U) expected | O(k log log U) expected | O(log n + k) |
+| `build` from n sorted keys | O(n log log U) | O(n log U) expected | O(n log log U) expected | O(n log n) |
 | Space | O(U) bits (bitwise variant), O(n log U) with hashed clusters | O(n log U) expected | O(n) expected | O(n) |
 
 Definitions: `n` keys, `U = 2^w` universe, `w` word size in bits, `k` reported
@@ -70,15 +70,21 @@ keys. Bounds for hashed structures are expected over the hash choice.
   large.
 - **x-fast trie:** a binary trie over keys with one hash table per level and
   threaded leaves; a predecessor search binary-searches over the `w` levels.
-- **y-fast trie:** an x-fast trie over representatives, each owning a balanced
-  tree (Part 9) of `Θ(w)` keys; splitting and merging buckets gives amortized
-  updates and linear space.
+- **y-fast trie:** an x-fast trie over representatives, each owning a sorted
+  bucket of `Θ(w)` keys; splitting and merging buckets gives amortized updates
+  and linear space.
 - **Fusion tree:** packs `w^{1/5}` keys per node and compares them in parallel
   with word operations. With 32-bit words it is a teaching structure, not a
   practical one, and it is static.
 - An integer priority queue is a vEB tree or y-fast trie with `pop` as
   delete-min; it makes Dijkstra with integer weights run in `O(E log log C)`
-  for maximum weight `C`.
+  for maximum weight `C`. `push` accepts duplicate keys; `decreaseKey` moves one
+  occurrence and returns `false` when the old key is absent or the new key is
+  not strictly smaller.
+- `FusionTree` is built through `fromEntries`, `fromSortedEntries`, `build`, or
+  `fromKeys` and then queried without mutation; `set` and `delete` throw
+  `UnsupportedError`. The portable implementation uses a sorted directory
+  instead of word-parallel sketches, so its actual lookup cost is `O(log n)`.
 
 ## Example
 

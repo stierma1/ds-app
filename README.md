@@ -204,7 +204,16 @@ Phase 5 is complete except for the FM-index, which is deferred to Phase 7
 because it depends on Part 26. Phase 7 has started: Part 25 `dynamic-trees` is
 complete with `LinkCutTree`, `EulerTourTree`, and `TopTree`, covering path and
 subtree aggregates, evert/reroot, LCA, lazy path updates, validation, and
-serialization. All Phase 4 modules pass
+serialization, and Part 26 `succinct` is complete with `RankSelectBitVector`,
+`EliasFanoSequence`, `WaveletTree`, `WaveletMatrix`,
+`BalancedParenthesesTree`, and `LoudsTree`, covering O(1) rank/select, O(1)
+Elias-Fano select, O(log σ) wavelet queries, and O(1)/O(log n) succinct tree
+navigation with bit-budget accounting, and Part 27 `integer-keys` is complete
+with `VanEmdeBoasTree`, `XFastTrie`, `YFastTrie`, `FusionTree`, and
+`IntegerPriorityQueue`, covering O(log log U) ordered operations over a fixed
+integer universe, hashed trie levels, bucketed y-fast updates, a static
+fusion-tree reference, and duplicate-aware pop-min with `decreaseKey`. All
+Phase 4 modules pass
 one shared ordered-map conformance suite and the Phase 4 exit criteria are
 covered by automated tests and benchmarks.
 `balanced-trees` ships the AVL, red-black, and weight-balanced trees,
@@ -577,6 +586,21 @@ subtree and tree aggregates, and rerooting against a naive rebuilt forest after
 every random operation, and covers lazy path updates, corruption detection,
 serialization, and a 100,000-node path. Run
 `npm run benchmark:phase7-dynamic-trees` for construction and query timings.
+Part 26 `succinct` is done. `tests/unit/succinct.test.ts` differential-tests
+`RankSelectBitVector` rank/select, `EliasFanoSequence` get/rank/select,
+`WaveletTree`/`WaveletMatrix` access/rank/select/quantile/rangeCount, and
+`BalancedParenthesesTree`/`LoudsTree` navigation and LCA against brute-force and
+pointer-based references on random, star, path, binary, ASCII, and 10^5-symbol
+inputs, checks the 10^7-bit rank/select budget, and verifies directory and
+parentheses corruption detection and serialization. Run
+`npm run benchmark:phase7-succinct` for build, query, validation, and bit-budget
+measurements. Part 27 `integer-keys` is done. `tests/unit/integer-keys.test.ts`
+differential-tests `VanEmdeBoasTree`, `XFastTrie`, and `YFastTrie` against a
+sorted map over randomized operations, covers 32-bit boundary keys, ranges,
+serialization, invalid payloads, and corruption detection, and checks the
+priority queue's duplicate and `decreaseKey` behavior and count invariants. Run
+`npm run benchmark:phase7-integer-keys` for build, lookup, predecessor,
+successor, deletion, validation, fusion-tree, and priority-queue measurements.
 
 ---
 

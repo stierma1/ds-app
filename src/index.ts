@@ -42,6 +42,7 @@ export type {
 } from "./interval-trees/index.ts";
 export * from "./hash-tables/index.ts";
 export * from "./heaps/index.ts";
+export * from "./integer-keys/index.ts";
 export * from "./leftist-trees/index.ts";
 export * from "./lists/index.ts";
 export * from "./mwpl-trees/index.ts";
@@ -53,6 +54,7 @@ export * from "./sets/index.ts";
 export * from "./skew-heaps/index.ts";
 export * from "./spatial/index.ts";
 export * from "./splay-trees/index.ts";
+export * from "./succinct/index.ts";
 export * from "./suffix/index.ts";
 export * from "./trees/index.ts";
 export * from "./tries/index.ts";
