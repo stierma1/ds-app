@@ -222,7 +222,11 @@ partial-persistence enforcement and full-persistence branching, and Part 29
 `DecrementalForestConnectivity`, `DynamicConnectivity`, `DynamicMSF`,
 `FredericksonMSF`, `IncrementalSSSP`, and `DynamicAPSP`, covering union-find
 and spanning-forest connectivity, link-cut dynamic MSF, and incremental plus
-deferred-rebuild all-pairs shortest paths. All Phase 4
+deferred-rebuild all-pairs shortest paths, and Part 30 `cache-oblivious` is
+complete with `VebLayoutTree`, `PackedMemoryArray`, `CacheObliviousBTree`,
+`FunnelHeap`, `funnelSort`, and `SimulatedBlockModel`, covering the van Emde
+Boas static layout, a gapped density-maintained array, the vEB-over-PMA
+ordered map, and simulated ideal-cache transfer counting. All Phase 4
 modules pass
 one shared ordered-map conformance suite and the Phase 4 exit criteria are
 covered by automated tests and benchmarks.
@@ -633,7 +637,21 @@ distances against rebuilt reference models after every randomized update on
 multigraphs with parallel edges and disconnected components, and covers
 delete-only sealing and the documented exceptions. Run
 `npm run benchmark:phase7-dynamic-graphs` for insert, delete, query, forest,
-shortest-path, validation, and deferred-rebuild measurements.
+shortest-path, validation, and deferred-rebuild measurements. Part 30
+`cache-oblivious` is done. It ships `VebLayoutTree` (static van Emde Boas
+layout), `PackedMemoryArray` (gapped sorted array with a density hierarchy),
+`CacheObliviousBTree` (van Emde Boas index over the packed array, implementing
+`OrderedMap`), `FunnelHeap` (portable priority-queue reference), `funnelSort`
+(a `k`-way tournament funnel sort), and `SimulatedBlockModel` (ideal-cache
+transfer counting under configurable `B` and `M`). `transfers` reports the
+simulated count and is `0` without a model. `tests/unit/cache-oblivious.test.ts`
+differential-tests the static tree, packed array, and B-tree against sorted
+reference models, runs the shared ordered-map conformance suite, checks PMA
+density and corruption detection, verifies that transfer counts fall as `B`
+grows, compares `funnelSort` on random, sorted, reversed, duplicate-heavy, and
+string input, and covers serialization and iterator invalidation. Run
+`npm run benchmark:phase7-cache-oblivious` for build, search, range, rebalance,
+heap, sort, and block-transfer measurements.
 
 ---
 

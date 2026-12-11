@@ -1,6 +1,6 @@
 # Part 30 — Cache-Oblivious Data Structures
 
-**Module:** `ds-app/cache-oblivious` · **Source:** `src/cache-oblivious/` · **Status:** planned
+**Module:** `ds-app/cache-oblivious` · **Source:** `src/cache-oblivious/` · **Status:** done
 
 ## Scope
 
@@ -121,3 +121,24 @@ funnelSort([3, 1, 2]);    // [1, 2, 3]
   orders of magnitude.
 - PMA density stays within thresholds after random insert/delete sequences.
 - `validate()` detects a misordered layout and a density violation.
+
+## Status
+
+Part 30 is done. `VebLayoutTree` implements the static van Emde Boas layout,
+`PackedMemoryArray` keeps a gapped array with a `[1/4, 3/4]` density hierarchy,
+`CacheObliviousBTree` couples the two into the shared ordered-map contract, and
+`FunnelHeap` and `funnelSort` provide the portable funnel reference and a
+`k`-way tournament merge. `SimulatedBlockModel` counts ideal-cache transfers
+for the static tree and the B-tree index, and `transfers` is `0` when no model
+is attached. The portable `FunnelHeap` keeps a binary heap, so its operation
+costs are `O(log n)`; the funnel layouts realize the cache-oblivious transfer
+bounds in `funnelSort` and the van Emde Boas structures.
+
+`tests/unit/cache-oblivious.test.ts` differential-tests the static tree, the
+packed-memory array, and the B-tree against sorted reference models over
+randomized operations, runs the shared ordered-map conformance suite, checks
+that transfer counts fall as `B` grows, compares `funnelSort` on random,
+sorted, reversed, duplicate-heavy, and string input, and covers serialization,
+corruption detection, and iterator invalidation. Run
+`npm run benchmark:phase7-cache-oblivious` for build, search, range, rebalance,
+heap, and sort timings plus transfer counts across block sizes.
