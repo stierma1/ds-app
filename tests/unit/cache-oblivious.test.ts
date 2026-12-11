@@ -2,15 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  CacheObliviousBTree,
   ConcurrentModificationError,
+  UnsupportedError,
+} from "../../src/core/index.ts";
+import {
+  CacheObliviousBTree,
   FunnelHeap,
   PackedMemoryArray,
   SimulatedBlockModel,
-  UnsupportedError,
   VebLayoutTree,
   funnelSort,
-} from "../../src/index.ts";
+} from "../../src/cache-oblivious/index.ts";
 import { runOrderedMapConformance } from "./ordered-map-conformance.ts";
 
 function seeded(seed: number): () => number {
@@ -178,7 +180,8 @@ test("VebLayoutTree serializes, deserializes, and starts empty", () => {
   assert.equal(restored.validate(), true);
   assert.throws(
     () => VebLayoutTree.deserialize({ type: "VebLayoutTree", version: 1, entries: [[2, "a"], [1, "b"]] }),
-    RangeError,
+    // The common contract requires TypeError for malformed payloads.
+    TypeError,
   );
 });
 
@@ -283,19 +286,17 @@ test("PackedMemoryArray validates, detects corruption, and serializes", () => {
   );
 
   const raw = array as unknown as {
-    _data: Array<number | undefined>;
-    _positions: number[];
-    _capacity: number;
-    _size: number;
+    _data: { [slot: number]: number | undefined };
+    _resize(capacity: number, values: number[]): void;
   };
-  const original = raw._data[raw._positions[0] as number];
-  raw._data[raw._positions[0] as number] = 999;
+  // The first element always sits in slot 0 (segments are packed left).
+  const original = raw._data[0];
+  raw._data[0] = 999;
   assert.match(String(array.validate()), /ordered/);
-  raw._data[raw._positions[0] as number] = original;
+  raw._data[0] = original;
   assert.equal(array.validate(), true);
 
-  raw._capacity = 1024;
-  raw._data.length = 1024;
+  raw._resize(1024, array.toArray());
   assert.match(String(array.validate()), /density/);
 });
 
@@ -374,10 +375,9 @@ test("CacheObliviousBTree validate detects a corrupted packed array", () => {
     tree.set(key, `v${key}`);
   }
   const raw = tree as unknown as {
-    _array: { _data: Array<{ key: number } | undefined>; _positions: number[] };
+    _array: { _data: Array<{ key: number } | undefined> };
   };
-  const slot = raw._array._positions[0] as number;
-  raw._array._data[slot] = { key: 99 };
+  raw._array._data[0] = { key: 99 };
   assert.notEqual(tree.validate(), true);
 });
 
@@ -445,4 +445,221 @@ test("funnelSort matches Array.prototype.sort on many shapes", () => {
     funnelSort(words, (a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     [...words].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   );
+});
+
+// ---------------------------------------------------------------------------
+// Phase 7 mid-phase audit regressions.
+// ---------------------------------------------------------------------------
+
+function countingCompare(): { compare: (a: number, b: number) => number; calls: () => number; reset: () => void } {
+  let calls = 0;
+  return {
+    compare: (a: number, b: number): number => {
+      calls++;
+      return a - b;
+    },
+    calls: () => calls,
+    reset: () => {
+      calls = 0;
+    },
+  };
+}
+
+test("BUG: CacheObliviousBTree interleaved set/get does not rebuild the index (O(log n) comparisons per op)", () => {
+  const counter = countingCompare();
+  const tree = new CacheObliviousBTree<number, number>(counter.compare);
+  const n = 4096;
+  for (let key = 0; key < n; key++) {
+    tree.set(key * 2, key);
+  }
+  counter.reset();
+  for (let step = 0; step < 100; step++) {
+    tree.set(step * 2 + 1, step);
+    assert.equal(tree.get(step * 2), step);
+    assert.equal(tree.has(step * 2 + 1), true);
+  }
+  const perOp = counter.calls() / 300;
+  assert.ok(perOp <= 8 * Math.log2(n), `expected O(log n) comparisons per op, got ${perOp}`);
+  assert.equal(tree.validate(), true);
+});
+
+test("BUG: CacheObliviousBTree.range and PackedMemoryArray.scan cost O(log n + k) comparisons, not O(n)", () => {
+  const counter = countingCompare();
+  const n = 8192;
+  const entries: Array<[number, number]> = [];
+  for (let key = 0; key < n; key++) {
+    entries.push([key, key]);
+  }
+  const tree = CacheObliviousBTree.fromSortedEntries(entries, counter.compare);
+  counter.reset();
+  assert.deepEqual([...tree.range(100, 110)].map(([key]) => key), [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110]);
+  assert.ok(counter.calls() <= 8 * Math.log2(n) + 40, `range compared ${counter.calls()} times`);
+
+  const values = Array.from({ length: n }, (_, index) => index);
+  const array = PackedMemoryArray.from(values, counter.compare);
+  counter.reset();
+  assert.deepEqual([...array.scan(5000, 5004)], [5000, 5001, 5002, 5003, 5004]);
+  assert.ok(counter.calls() <= 8 * Math.log2(n) + 40, `scan compared ${counter.calls()} times`);
+});
+
+test("BUG: building from sorted input costs O(n) comparisons", () => {
+  const counter = countingCompare();
+  const n = 4096;
+  const entries: Array<[number, number]> = [];
+  for (let key = 0; key < n; key++) {
+    entries.push([key, key]);
+  }
+  counter.reset();
+  const tree = CacheObliviousBTree.fromSortedEntries(entries, counter.compare);
+  assert.ok(counter.calls() <= 3 * n, `CacheObliviousBTree.fromSortedEntries compared ${counter.calls()} times`);
+  assert.equal(tree.validate(), true);
+  counter.reset();
+  const staticTree = VebLayoutTree.fromSortedEntries(entries, { compare: counter.compare });
+  assert.ok(counter.calls() <= 3 * n, `VebLayoutTree.fromSortedEntries compared ${counter.calls()} times`);
+  assert.equal(staticTree.size, n);
+  counter.reset();
+  const array = PackedMemoryArray.from(entries.map(([key]) => key), counter.compare);
+  assert.ok(counter.calls() <= 3 * n, `PackedMemoryArray.from compared ${counter.calls()} times`);
+  assert.equal(array.validate(), true);
+});
+
+test("BUG: CacheObliviousBTree.validate() does not mutate the block-model counter", () => {
+  const model = new SimulatedBlockModel({ blockSize: 8, cacheSize: 64 });
+  const tree = new CacheObliviousBTree<number, number>((a, b) => a - b, { blockModel: model });
+  for (let key = 0; key < 200; key++) {
+    tree.set(key, key);
+  }
+  tree.get(5);
+  const before = model.transfers;
+  assert.equal(tree.validate(), true);
+  assert.equal(model.transfers, before);
+});
+
+test("BUG: deserialize rejects unsorted or duplicate payloads with TypeError", () => {
+  assert.throws(
+    () => VebLayoutTree.deserialize({ type: "VebLayoutTree", version: 1, entries: [[2, "a"], [1, "b"]] }),
+    TypeError,
+  );
+  assert.throws(
+    () => VebLayoutTree.deserialize({ type: "VebLayoutTree", version: 1, entries: [[1, "a"], [1, "b"]] }),
+    TypeError,
+  );
+  assert.throws(
+    () => PackedMemoryArray.deserialize({ type: "PackedMemoryArray", version: 1, values: [3, 1, 2] }, (a: number, b: number) => a - b),
+    TypeError,
+  );
+});
+
+function packedInsertTransfers(n: number, blockSize: number): number {
+  const model = new SimulatedBlockModel({ blockSize, cacheSize: blockSize * blockSize });
+  const array = new PackedMemoryArray<number>((a, b) => a - b, { blockModel: model });
+  for (let index = 0; index < n; index++) {
+    array.insert(index * 4);
+  }
+  model.reset();
+  const ops = 1000;
+  for (let index = 0; index < ops; index++) {
+    // Hammer the front of the array, the worst case for a PMA.
+    array.insert(-1 - index);
+  }
+  assert.equal(array.validate(), true);
+  return model.transfers / ops;
+}
+
+test("BUG: PackedMemoryArray insert transfers are counted and grow polylogarithmically, not linearly", () => {
+  const blockSize = 32;
+  const small = packedInsertTransfers(1 << 10, blockSize);
+  const large = packedInsertTransfers(1 << 14, blockSize);
+  assert.ok(small > 0, "the block model must observe PMA accesses");
+  const logN = 14;
+  assert.ok(
+    large <= 4 * (logN + (logN * logN) / blockSize),
+    `expected O(log n + log^2 n / B) transfers per insert, got ${large}`,
+  );
+  // 16x more elements; linear work would show a ~16x jump.
+  assert.ok(large / small <= 3, `transfers per insert grew from ${small} to ${large}`);
+});
+
+test("BUG: CacheObliviousBTree transfers count updates and searches at O(log_B n + log^2 n / B)", () => {
+  const measure = (n: number, blockSize: number): { update: number; search: number } => {
+    const model = new SimulatedBlockModel({ blockSize, cacheSize: blockSize * blockSize });
+    const tree = new CacheObliviousBTree<number, number>((a, b) => a - b, { blockModel: model });
+    const random = seeded(0x30_0010 + n);
+    for (let index = 0; index < n; index++) {
+      tree.set(randomInt(random, 0, 1 << 30), index);
+    }
+    model.reset();
+    for (let index = 0; index < 1000; index++) {
+      tree.set(randomInt(random, 0, 1 << 30), index);
+    }
+    const update = model.transfers / 1000;
+    model.reset();
+    for (let index = 0; index < 1000; index++) {
+      tree.get(randomInt(random, 0, 1 << 30));
+    }
+    const search = model.transfers / 1000;
+    return { update, search };
+  };
+  const small = measure(1 << 10, 16);
+  const large = measure(1 << 14, 16);
+  assert.ok(small.update > 0 && small.search > 0);
+  // log_16(2^14) = 3.5; allow a constant factor.
+  assert.ok(large.search <= 4 * (14 / 4) + 4, `search transfers ${large.search}`);
+  assert.ok(large.update <= 4 * (14 / 4 + 196 / 16) + 4, `update transfers ${large.update}`);
+  assert.ok(large.update / small.update <= 3, `update transfers grew from ${small.update} to ${large.update}`);
+  const wideBlocks = measure(1 << 14, 256);
+  assert.ok(wideBlocks.search < large.search, "searches must touch fewer blocks as B grows");
+});
+
+test("BUG: funnelSort transfers are counted and match O((n/B) log_{M/B}(n/B))", () => {
+  const measure = (n: number, blockSize: number, cacheSize: number): number => {
+    const random = seeded(0x30_0020 + n);
+    const input = Array.from({ length: n }, () => randomInt(random, 0, 1 << 30));
+    const model = new SimulatedBlockModel({ blockSize, cacheSize });
+    const sorted = funnelSort(input, (a, b) => a - b, { blockModel: model });
+    assert.deepEqual(sorted, [...input].sort((a, b) => a - b));
+    return model.transfers;
+  };
+  for (const [blockSize, cacheSize] of [[8, 256], [32, 2048]] as const) {
+    const n = 1 << 14;
+    const transfers = measure(n, blockSize, cacheSize);
+    const bound = (n / blockSize) * Math.max(1, Math.log(n / blockSize) / Math.log(cacheSize / blockSize));
+    assert.ok(transfers > 0, "the block model must observe funnelSort accesses");
+    assert.ok(transfers <= 12 * bound, `B=${blockSize}: ${transfers} transfers versus bound ${bound}`);
+  }
+});
+
+test("PackedMemoryArray and CacheObliviousBTree keep invariants through storage switches, hammering, and deletion to empty", () => {
+  const compare = (a: number | string, b: number | string): number => Number(a) - Number(b);
+  const mixed = new PackedMemoryArray<number | string>(compare, { capacity: 1000 });
+  assert.equal(mixed.validate(), true);
+  for (let index = 0; index < 100; index++) {
+    mixed.insert(index * 2);
+  }
+  mixed.insert("51");
+  assert.equal(mixed.at(26), "51");
+  assert.equal(mixed.validate(), true);
+
+  const model = new SimulatedBlockModel({ blockSize: 4, cacheSize: 32 });
+  const tree = new CacheObliviousBTree<string, number>(undefined, { blockModel: model });
+  const reference = new Map<string, number>();
+  for (let step = 0; step < 600; step++) {
+    // Hammer one spot: every key sorts just after "m".
+    const key = `m${String(600 - step).padStart(4, "0")}`;
+    tree.set(key, step);
+    reference.set(key, step);
+    if (step % 50 === 0) {
+      assert.equal(tree.validate(), true);
+    }
+  }
+  const keys = [...reference.keys()].sort();
+  assert.deepEqual(tree.keys().next().value, keys[0]);
+  for (const key of keys) {
+    assert.equal(tree.delete(key), true);
+  }
+  assert.equal(tree.size, 0);
+  assert.equal(tree.capacity, 4);
+  assert.equal(tree.validate(), true);
+  assert.equal(tree.min(), undefined);
+  assert.equal(tree.predecessor("z"), undefined);
 });

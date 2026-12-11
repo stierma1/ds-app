@@ -64,15 +64,22 @@ function readStatus(cache: StatusCache, node: PQNode): StatusRecord {
   return record;
 }
 
-/** Reverses a subtree's frontier: child order and every child's own order. */
-function deepReverse(node: PQNode): void {
-  if (node.kind === "leaf") {
-    return;
+/**
+ * Reverses a subtree's frontier: child order and every child's own order.
+ * Iterative, so arbitrarily deep trees do not overflow the call stack.
+ */
+function deepReverse(root: PQNode): void {
+  const stack: PQNode[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop() as PQNode;
+    if (node.kind === "leaf") {
+      continue;
+    }
+    node.children.reverse();
+    for (const child of node.children) {
+      stack.push(child);
+    }
   }
-  for (const child of node.children) {
-    deepReverse(child);
-  }
-  node.children.reverse();
 }
 
 function isPartial(cache: StatusCache, node: PQNode): boolean {
@@ -82,7 +89,9 @@ function isPartial(cache: StatusCache, node: PQNode): boolean {
 /**
  * Restricts a partial subtree so that its element subset is adjacent to the
  * requested side. Returns the sequence of children that the caller should
- * splice into its new ordered structure.
+ * splice into its new ordered structure. Partial descendants are expanded in
+ * place with an explicit stack, so a long chain of partial nodes does not
+ * recurse once per level.
  */
 function simplifyPartial(
   node: PQNode,
@@ -93,58 +102,111 @@ function simplifyPartial(
   if (left === right) {
     throw new Error("exactly one side must be selected");
   }
-  if (node.kind === "leaf") {
-    return [node];
-  }
-  if (node.kind === "Q") {
-    const output: PQNode[] = [];
-    for (const child of node.children) {
-      if (isPartial(cache, child)) {
-        output.push(...simplifyPartial(child, cache, left, right));
-      } else {
-        output.push(child);
+  const output: PQNode[] = [];
+  // Each entry is either a finished piece (`expand === false`) or a partial
+  // node whose replacement sequence still has to be produced.
+  const work: Array<{ node: PQNode; expand: boolean }> = [
+    { node, expand: true },
+  ];
+  while (work.length > 0) {
+    const item = work.pop() as { node: PQNode; expand: boolean };
+    const current = item.node;
+    if (!item.expand || current.kind === "leaf") {
+      output.push(current);
+      continue;
+    }
+    const sequence: Array<{ node: PQNode; expand: boolean }> = [];
+    if (current.kind === "Q") {
+      for (const child of current.children) {
+        sequence.push({ node: child, expand: isPartial(cache, child) });
+      }
+    } else {
+      const empty: PQNode[] = [];
+      const full: PQNode[] = [];
+      const partial: PQNode[] = [];
+      for (const child of current.children) {
+        const status = readStatus(cache, child).status;
+        if (status === EMPTY) {
+          empty.push(child);
+        } else if (status === FULL) {
+          full.push(child);
+        } else {
+          partial.push(child);
+        }
+      }
+      const emptyBlock = empty.length > 0 ? [makeP(empty, cache, EMPTY)] : [];
+      const fullBlock = full.length > 0 ? [makeP(full, cache, FULL)] : [];
+      const middle = partial.map((child) => ({ node: child, expand: true }));
+      const first = right ? emptyBlock : fullBlock;
+      const last = right ? fullBlock : emptyBlock;
+      for (const piece of first) {
+        sequence.push({ node: piece, expand: false });
+      }
+      sequence.push(...middle);
+      for (const piece of last) {
+        sequence.push({ node: piece, expand: false });
       }
     }
-    return output;
-  }
-  const empty: PQNode[] = [];
-  const full: PQNode[] = [];
-  let partial: PQNode[] = [];
-  for (const child of node.children) {
-    const status = readStatus(cache, child).status;
-    if (status === EMPTY) {
-      empty.push(child);
-    } else if (status === FULL) {
-      full.push(child);
-    } else {
-      partial = simplifyPartial(child, cache, left, right);
+    for (let index = sequence.length - 1; index >= 0; index--) {
+      work.push(sequence[index] as { node: PQNode; expand: boolean });
     }
   }
-  const emptyBlock = empty.length > 0 ? [makeP(empty, cache, EMPTY)] : [];
-  const fullBlock = full.length > 0 ? [makeP(full, cache, FULL)] : [];
-  return right
-    ? [...emptyBlock, ...partial, ...fullBlock]
-    : [...fullBlock, ...partial, ...emptyBlock];
+  return output;
 }
 
-function reduceNode(
-  node: PQNode,
+/**
+ * Applies the reduction templates bottom-up over the whole tree with an
+ * explicit post-order stack (no recursion), returning the new root.
+ */
+function reduceTree(
+  root: PQNode,
   inSubset: Uint8Array,
   cache: StatusCache,
+): PQNode {
+  if (root.kind === "leaf") {
+    const status = inSubset[root.element] === 1 ? FULL : EMPTY;
+    cache.set(root, { status, aligned: true });
+    return root;
+  }
+  const frames: Array<{ node: BranchNode; index: number }> = [
+    { node: root, index: 0 },
+  ];
+  let result: PQNode = root;
+  while (frames.length > 0) {
+    const frame = frames[frames.length - 1] as { node: BranchNode; index: number };
+    if (frame.index < frame.node.children.length) {
+      const child = frame.node.children[frame.index] as PQNode;
+      if (child.kind === "leaf") {
+        const status = inSubset[child.element] === 1 ? FULL : EMPTY;
+        cache.set(child, { status, aligned: true });
+        frame.index++;
+      } else {
+        frames.push({ node: child, index: 0 });
+      }
+      continue;
+    }
+    frames.pop();
+    const replacement = finishBranch(frame.node, cache).node;
+    const parent = frames[frames.length - 1];
+    if (parent === undefined) {
+      result = replacement;
+    } else {
+      parent.node.children[parent.index] = replacement;
+      parent.index++;
+    }
+  }
+  return result;
+}
+
+/**
+ * Classifies a branch node whose children are already reduced and applies the
+ * P or Q template. Throws `Error("impossible")` when no permutation remains.
+ */
+function finishBranch(
+  node: BranchNode,
+  cache: StatusCache,
 ): { node: PQNode; status: Status; aligned: boolean } {
-  if (node.kind === "leaf") {
-    const status = inSubset[node.element] === 1 ? FULL : EMPTY;
-    cache.set(node, { status, aligned: true });
-    return { node, status, aligned: true };
-  }
-
-  const children: PQNode[] = [];
-  for (const child of node.children) {
-    const result = reduceNode(child, inSubset, cache);
-    children.push(result.node);
-  }
-  node.children = children;
-
+  const children = node.children;
   if (children.length === 1) {
     const only = children[0] as PQNode;
     const record = readStatus(cache, only);
@@ -306,27 +368,63 @@ function reduceNode(
   return { node, status: PARTIAL, aligned };
 }
 
-function canonicalize(node: PQNode): PQNode {
-  if (node.kind === "leaf") {
+/** Collapses single-child nodes and turns two-child Q nodes into P nodes (iterative). */
+function canonicalize(root: PQNode): PQNode {
+  if (root.kind === "leaf") {
+    return root;
+  }
+  const replace = (node: PQNode): PQNode => {
+    if (node.kind === "leaf") {
+      return node;
+    }
+    if (node.children.length === 1) {
+      return node.children[0] as PQNode;
+    }
+    if (node.kind === "Q" && node.children.length === 2) {
+      return { kind: "P", children: node.children };
+    }
     return node;
+  };
+  const frames: Array<{ node: BranchNode; index: number }> = [
+    { node: root, index: 0 },
+  ];
+  let result: PQNode = root;
+  while (frames.length > 0) {
+    const frame = frames[frames.length - 1] as { node: BranchNode; index: number };
+    if (frame.index < frame.node.children.length) {
+      const child = frame.node.children[frame.index] as PQNode;
+      if (child.kind === "leaf") {
+        frame.index++;
+      } else {
+        frames.push({ node: child, index: 0 });
+      }
+      continue;
+    }
+    frames.pop();
+    const replacement = replace(frame.node);
+    const parent = frames[frames.length - 1];
+    if (parent === undefined) {
+      result = replacement;
+    } else {
+      parent.node.children[parent.index] = replacement;
+      parent.index++;
+    }
   }
-  node.children = node.children.map(canonicalize);
-  if (node.children.length === 1) {
-    return node.children[0] as PQNode;
-  }
-  if (node.kind === "Q" && node.children.length === 2) {
-    return { kind: "P", children: node.children };
-  }
-  return node;
+  return result;
 }
 
-function collectLeaves(node: PQNode, output: number[]): void {
-  if (node.kind === "leaf") {
-    output.push(node.element);
-    return;
-  }
-  for (const child of node.children) {
-    collectLeaves(child, output);
+/** Appends the frontier of `root` (left to right) to `output`, iteratively. */
+function collectLeaves(root: PQNode, output: number[]): void {
+  const stack: PQNode[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop() as PQNode;
+    if (node.kind === "leaf") {
+      output.push(node.element);
+      continue;
+    }
+    for (let index = node.children.length - 1; index >= 0; index--) {
+      stack.push(node.children[index] as PQNode);
+    }
   }
 }
 
@@ -338,61 +436,71 @@ function factorial(value: number): bigint {
   return result;
 }
 
-function countFrontiers(node: PQNode): bigint {
-  if (node.kind === "leaf") {
-    return 1n;
-  }
+/**
+ * Number of frontiers: the product of `k!` over P nodes with `k` children and
+ * `2` over Q nodes. Iterative, so arbitrarily deep trees are fine.
+ */
+function countFrontiers(root: PQNode): bigint {
   let result = 1n;
-  for (const child of node.children) {
-    result *= countFrontiers(child);
+  const stack: PQNode[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop() as PQNode;
+    if (node.kind === "leaf") {
+      continue;
+    }
+    if (node.kind === "P") {
+      result *= factorial(node.children.length);
+    } else if (node.children.length > 1) {
+      result *= 2n;
+    }
+    for (const child of node.children) {
+      stack.push(child);
+    }
   }
-  if (node.kind === "P") {
-    return result * factorial(node.children.length);
-  }
-  return node.children.length > 1 ? result * 2n : result;
+  return result;
 }
 
+/** Checks node kinds, child counts, and element ranges/uniqueness (iterative). */
 function validateTree(
-  node: PQNode,
+  root: PQNode,
   universe: number,
   seen: Uint8Array,
 ): true | string {
-  if (node.kind === "leaf") {
-    if (
-      !Number.isInteger(node.element) ||
-      node.element < 0 ||
-      node.element >= universe
-    ) {
-      return `leaf element ${node.element} is out of range`;
+  const stack: PQNode[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop() as PQNode;
+    if (node.kind === "leaf") {
+      if (
+        !Number.isInteger(node.element) ||
+        node.element < 0 ||
+        node.element >= universe
+      ) {
+        return `leaf element ${node.element} is out of range`;
+      }
+      if (seen[node.element] === 1) {
+        return `element ${node.element} appears more than once`;
+      }
+      seen[node.element] = 1;
+      continue;
     }
-    if (seen[node.element] === 1) {
-      return `element ${node.element} appears more than once`;
+    if (node.kind === "P") {
+      if (node.children.length < 2) {
+        return "P node has fewer than two children";
+      }
+    } else if (node.kind === "Q") {
+      if (node.children.length < 3) {
+        return "Q node has fewer than three children";
+      }
+    } else {
+      return `unknown node kind ${String((node as { kind: unknown }).kind)}`;
     }
-    seen[node.element] = 1;
-    return true;
-  }
-  if (node.kind === "P") {
-    if (node.children.length < 2) {
-      return "P node has fewer than two children";
-    }
-  } else if (node.children.length < 3) {
-    return "Q node has fewer than three children";
-  }
-  for (const child of node.children) {
-    const result = validateTree(child, universe, seen);
-    if (result !== true) {
-      return result;
+    for (let index = node.children.length - 1; index >= 0; index--) {
+      stack.push(node.children[index] as PQNode);
     }
   }
   return true;
 }
 
-/**
- * Booth-Lueker PQ tree: the frontier is a linear order; P nodes allow any
- * permutation of their children, Q nodes allow only reversal. A sequence of
- * `reduce` calls keeps exactly the permutations in which each supplied subset
- * is consecutive.
- */
 export class PQTree implements ConsecutiveTree {
   readonly universe: number;
   readonly kind = "pq" as const;
@@ -460,15 +568,7 @@ export class PQTree implements ConsecutiveTree {
   }
 
   reduce(subset: Iterable<number>): boolean {
-    if (this._null) {
-      return false;
-    }
-    if (this.universe === 0) {
-      for (const element of subset) {
-        this.assertElement(element);
-      }
-      return true;
-    }
+    // Arguments are validated before anything else, also on a null tree.
     const inSubset = new Uint8Array(this.universe);
     let count = 0;
     const chosen: number[] = [];
@@ -480,15 +580,18 @@ export class PQTree implements ConsecutiveTree {
         chosen.push(element);
       }
     }
-    if (count === 0 || count === this.universe) {
+    if (this._null) {
+      return false;
+    }
+    // Empty, singleton, and universal subsets are consecutive in every order.
+    if (count <= 1 || count === this.universe) {
       return true;
     }
 
     const root = this._root as PQNode;
     const cache: StatusCache = new Map();
     try {
-      const result = reduceNode(root, inSubset, cache);
-      this._root = canonicalize(result.node);
+      this._root = canonicalize(reduceTree(root, inSubset, cache));
     } catch (error) {
       if (error instanceof Error && error.message === "impossible") {
         this._null = true;

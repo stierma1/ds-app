@@ -8,6 +8,7 @@ import {
   UnsupportedError,
 } from "../core/index.ts";
 import { RankSelectBitVector } from "./bit-vector.ts";
+import { rebuildFromPayload } from "./payload.ts";
 import {
   inputFromChildren,
   inputFromGeneralTree,
@@ -101,18 +102,21 @@ export class LoudsTree implements SuccinctTree {
     return this._bits.rank(start, 1) + 1;
   }
 
-  /** O(1): next sibling of `v`, or `undefined`. */
+  /**
+   * O(1): next sibling of `v`, or `undefined`. Siblings occupy consecutive one bits of
+   * their parent's unary code, so `v + 1` is a sibling exactly when the bit after `v`'s
+   * one bit is also a one.
+   */
   nextSibling(v: number): number | undefined {
     assertInteger(v, "v");
     assertInRange(v, 0, this._size - 1, "v");
     if (v === 0) {
       return undefined;
     }
-    const parent = this.parent(v) as number;
-    const first = this.firstChild(parent) as number;
-    const degree = this.degree(parent);
-    const offset = v - first;
-    return offset + 1 < degree ? v + 1 : undefined;
+    const one = this._bits.select(v - 1, 1) as number;
+    return one + 1 < this._bits.length && this._bits.get(one + 1) === 1
+      ? v + 1
+      : undefined;
   }
 
   /** O(1): number of children of `v`. */
@@ -207,7 +211,7 @@ export class LoudsTree implements SuccinctTree {
     });
   }
 
-  /** O(n): rebuilds the tree from a serialized LOUDS sequence. */
+  /** O(n): rebuilds the tree; an invalid LOUDS payload throws `TypeError`. */
   static deserialize(json: unknown): LoudsTree {
     const record = parseSerialized(json, "LoudsTree");
     const raw = readArray(record, "bits");
@@ -215,7 +219,7 @@ export class LoudsTree implements SuccinctTree {
     for (let index = 0; index < raw.length; index++) {
       bits[index] = readInteger({ bits: raw[index] }, "bits");
     }
-    return LoudsTree.fromBits(bits);
+    return rebuildFromPayload(() => LoudsTree.fromBits(bits));
   }
 
   private static fromInput(input: TreeInput): LoudsTree {

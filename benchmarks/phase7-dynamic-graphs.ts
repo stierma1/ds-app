@@ -315,6 +315,51 @@ function run(): void {
       },
     ]);
   }
+
+  {
+    // Smaller-side scaling: each deletion cuts a single vertex off a long path
+    // (s = 1) or a leaf off a star from the high-degree side, so per-operation
+    // cost must stay flat as n grows (O(log n + s + e_s)).
+    const rows: Array<Record<string, string>> = [];
+    for (const count of [10_000, 40_000, 160_000]) {
+      const path = new DynamicConnectivity();
+      const msf = new DynamicMSF();
+      const star = new DynamicConnectivity();
+      for (let vertex = 0; vertex + 1 < count; vertex++) {
+        path.addEdge(vertex, vertex + 1);
+        msf.addEdge(vertex, vertex + 1, vertex % 5);
+        star.addEdge(0, vertex + 1);
+      }
+      const cycles = 2_000;
+      const pathMs = milliseconds(() => {
+        for (let cycle = 0; cycle < cycles; cycle++) {
+          path.removeEdge(count - 2, count - 1);
+          path.addEdge(count - 2, count - 1);
+        }
+      });
+      const msfMs = milliseconds(() => {
+        for (let cycle = 0; cycle < cycles; cycle++) {
+          msf.removeEdge(count - 2, count - 1);
+          msf.addEdge(count - 2, count - 1, 1);
+        }
+      });
+      const starMs = milliseconds(() => {
+        for (let cycle = 0; cycle < cycles; cycle++) {
+          star.removeEdge(0, count - 1);
+          star.addEdge(0, count - 1);
+        }
+      });
+      sink += path.componentCount + star.componentCount + msf.weight;
+      rows.push({
+        n: String(count),
+        "path cut s=1 us/op": ((pathMs * 1000) / cycles).toFixed(2),
+        "MSF cut s=1 us/op": ((msfMs * 1000) / cycles).toFixed(2),
+        "star removeEdge(center, leaf) us/op": ((starMs * 1000) / cycles).toFixed(2),
+      });
+    }
+    console.log(`\nSmaller-side deletion scaling (delete + reinsert), sink=${sink % 7}`);
+    console.table(rows);
+  }
 }
 
 run();

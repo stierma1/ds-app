@@ -7,6 +7,7 @@ export { funnelSort } from "./funnel-sort.ts";
 export type {
   CacheObliviousBTreeOptions,
   CacheObliviousMap,
+  FunnelSortOptions,
   FunnelPriorityQueue,
   PackedMemoryArray as PackedMemoryArrayContract,
   PackedMemoryArrayOptions,

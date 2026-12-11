@@ -11,6 +11,16 @@ const options: DynamicTreeOptions<number, number> = {
   identity: 0,
   inverse: (value) => -value,
   apply: (aggregate, delta, count) => aggregate + delta * count,
+  compose: (first, second) => first + second,
+};
+
+/** A non-invertible monoid: subtree aggregates use the per-node virtual splay trees. */
+const minOptions: DynamicTreeOptions<number, number> = {
+  measure: (value) => value,
+  combine: (a, b) => Math.min(a, b),
+  identity: Infinity,
+  apply: (aggregate, delta) => aggregate + delta,
+  compose: (first, second) => first + second,
 };
 
 function seeded(seed: number): () => number {
@@ -163,6 +173,38 @@ function run(): void {
     "subtree ms": topSubtreeMs.toFixed(1),
     "reroot ms": topUpdateMs.toFixed(1) + " (update)",
     validate: String(top.validate()),
+  });
+
+  const minTop = new TopTree<number, number>(minOptions);
+  const minBuild = buildChain(minTop, count);
+  const minPairs = Array.from({ length: queries }, () => randomPair(random, minBuild.ids));
+  const minPathMs = milliseconds(() => {
+    for (const [a, b] of minPairs) {
+      minTop.pathAggregate(a, b);
+    }
+  });
+  const minSubtreeMs = milliseconds(() => {
+    for (const [a] of minPairs) {
+      minTop.subtreeAggregate(a);
+      minTop.subtreeSize(a);
+    }
+  });
+  const minUpdateMs = milliseconds(() => {
+    for (const [a, b] of minPairs) {
+      minTop.pathUpdate(a, b, 1);
+    }
+  });
+  if (minTop.validate() !== true) {
+    throw new Error("TopTree (min) failed validation");
+  }
+  rows.push({
+    structure: "TopTree (min, no inverse)",
+    "build ms": minBuild.buildMs.toFixed(1),
+    "path ms": minPathMs.toFixed(1),
+    "lca ms": "-",
+    "subtree ms": minSubtreeMs.toFixed(1),
+    "reroot ms": minUpdateMs.toFixed(1) + " (update)",
+    validate: String(minTop.validate()),
   });
 
   console.table(rows);

@@ -102,16 +102,20 @@ or the new key is not strictly smaller.
   leaves are threaded in sorted order. A predecessor/successor lookup binary
   searches the levels for the deepest existing prefix and then uses the thread
   or the subtree endpoint.
-- **y-fast trie:** bucket representatives live in an x-fast trie. A bucket splits
-  at twice the target size and merges with a neighbour while the merged bucket
-  fits, keeping `Θ(bits)` keys per bucket and linear space.
+- **y-fast trie:** bucket representatives live in an x-fast trie. A
+  representative is a lower boundary (the first bucket's is `0`), so ordinary
+  inserts and deletes never re-key the x-fast trie. A bucket splits above twice
+  the target size; a bucket below half the target merges with a neighbour (or
+  rebalances with it when the merge would exceed 1.5× the target), keeping
+  `Θ(bits)` keys per bucket, linear space, and `O(1)` amortized x-fast updates.
 - **Serialization:** every structure emits `{ type, version, bits, entries }`
   (the priority queue emits sorted `values`). Deserialization validates the type,
   version, bit width, key range, strict ordering, and rejects `undefined`
   values with `TypeError`.
 - **Validation:** vEB checks summary/cluster consistency and leaf bitmasks;
   x-fast checks level tables, parent/child pointers, descendant bounds, and the
-  threaded leaf list; y-fast checks bucket bounds and global ordering; the
+  threaded leaf list; y-fast checks minimum and maximum bucket sizes,
+  representative boundaries, and global ordering; the
   priority queue checks that positive counts sum to `size`.
 
 ## Tests and benchmarks

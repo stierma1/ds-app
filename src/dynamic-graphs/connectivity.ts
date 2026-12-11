@@ -82,10 +82,8 @@ export class IncrementalConnectivity
     for (const vertex of this._vertices) {
       model.makeSet(vertex);
     }
-    for (const record of this._edges) {
-      if (record.active) {
-        model.union(record.from, record.to);
-      }
+    for (const record of this._edges.values()) {
+      model.union(record.from, record.to);
     }
     if (model.setCount !== this.componentCount) {
       return `componentCount is ${this.componentCount} but the graph has ${model.setCount}`;
@@ -211,17 +209,20 @@ abstract class ForestConnectivityBase
     return best;
   }
 
-  /** O(size of smaller component): enumerates one side of the just-removed cut. */
+  /**
+   * O(log n + s): sizes both sides through the tree aggregate, then walks only
+   * the smaller side of the just-removed cut.
+   */
   protected smallerSide(removed: StoredEdge): Vertex[] {
-    const fromSide = this.collectComponent(removed.from);
-    const otherSize = this._forest.treeAggregate(this.nodeId(removed.to));
-    if (fromSide.length <= otherSize) {
-      return fromSide;
-    }
-    return this.collectComponent(removed.to);
+    const fromSize = this._forest.treeAggregate(this.nodeId(removed.from));
+    const toSize = this._forest.treeAggregate(this.nodeId(removed.to));
+    return this.collectComponent(
+      fromSize <= toSize ? removed.from : removed.to,
+    );
   }
 
-  /** O(size of component): breadth-first walk over maintained tree edges. */
+
+  /** O(size of component): iterative depth-first walk over maintained tree edges. */
   protected collectComponent(start: Vertex): Vertex[] {
     const seen = new Set<Vertex>([start]);
     const stack: Vertex[] = [start];
@@ -269,7 +270,7 @@ abstract class ForestConnectivityBase
       }
     }
     for (const id of this._treeEdgeIds) {
-      const edge = this._edges[id];
+      const edge = this._edges.get(id);
       if (edge === undefined || !edge.active) {
         return `tree edge ${id} is not live`;
       }
@@ -278,6 +279,14 @@ abstract class ForestConnectivityBase
         !(this._forestIncident.get(edge.to) as Set<number>).has(id)
       ) {
         return `tree edge ${id} is missing from the forest incidence`;
+      }
+      const fromNode = this.nodeId(edge.from);
+      const toNode = this.nodeId(edge.to);
+      if (
+        this._forest.parent(fromNode) !== toNode &&
+        this._forest.parent(toNode) !== fromNode
+      ) {
+        return `tree edge ${id} is not an edge of the Euler-tour forest`;
       }
     }
     if (this._treeEdgeIds.size !== this.order - this.componentCount) {
@@ -288,10 +297,8 @@ abstract class ForestConnectivityBase
     for (const vertex of this._vertices) {
       model.makeSet(vertex);
     }
-    for (const record of this._edges) {
-      if (record.active) {
-        model.union(record.from, record.to);
-      }
+    for (const record of this._edges.values()) {
+      model.union(record.from, record.to);
     }
     if (model.setCount !== this.componentCount) {
       return `componentCount is ${this.componentCount} but the graph has ${model.setCount}`;

@@ -1,5 +1,8 @@
 import { assertInteger } from "../core/index.ts";
 
+/** Largest supported alphabet: symbols are unsigned 32-bit integers. */
+export const MAX_ALPHABET_SIZE = 0x1_0000_0000;
+
 function isArrayLike(value: unknown): value is ArrayLike<number> {
   return (
     value !== null &&
@@ -8,46 +11,37 @@ function isArrayLike(value: unknown): value is ArrayLike<number> {
   );
 }
 
-/** O(n): validates and copies the input symbols. */
-export function resolveSequence(
-  sequence: ArrayLike<number> | Iterable<number>,
-  alphabetSize: number,
-): Int32Array {
+/** O(1): checks `alphabetSize` is an integer in `[1, 2^32]`. */
+export function assertAlphabetSize(alphabetSize: number): void {
   assertInteger(alphabetSize, "alphabetSize");
   if (alphabetSize <= 0) {
     throw new RangeError("alphabetSize must be positive");
   }
-  const length = isArrayLike(sequence) ? sequence.length : undefined;
-  const values = new Int32Array(length ?? 0);
-  let index = 0;
-  if (isArrayLike(sequence)) {
-    for (; index < sequence.length; index++) {
-      values[index] = sequence[index] as number;
-    }
-  } else {
-    const collected: number[] = [];
-    for (const value of sequence) {
-      collected.push(value);
-    }
-    const expanded = new Int32Array(collected.length);
-    for (let cursor = 0; cursor < collected.length; cursor++) {
-      expanded[cursor] = collected[cursor] as number;
-    }
-    for (let cursor = 0; cursor < expanded.length; cursor++) {
-      const value = expanded[cursor] as number;
-      assertInteger(value, `sequence[${cursor}]`);
-      if (value < 0 || value >= alphabetSize) {
-        throw new RangeError("symbol is outside [0, alphabetSize)");
-      }
-    }
-    return expanded;
+  if (alphabetSize > MAX_ALPHABET_SIZE) {
+    throw new RangeError("alphabetSize must be at most 2^32");
   }
-  for (let cursor = 0; cursor < values.length; cursor++) {
-    const value = values[cursor] as number;
-    assertInteger(value, `sequence[${cursor}]`);
+}
+
+/**
+ * O(n): validates every symbol (an integer in `[0, alphabetSize)`) before copying it,
+ * so out-of-range or fractional input is rejected rather than truncated.
+ */
+export function resolveSequence(
+  sequence: ArrayLike<number> | Iterable<number>,
+  alphabetSize: number,
+): Uint32Array {
+  assertAlphabetSize(alphabetSize);
+  const source: ArrayLike<number> = isArrayLike(sequence)
+    ? sequence
+    : Array.from(sequence);
+  const values = new Uint32Array(source.length);
+  for (let index = 0; index < source.length; index++) {
+    const value = source[index] as number;
+    assertInteger(value, `sequence[${index}]`);
     if (value < 0 || value >= alphabetSize) {
       throw new RangeError("symbol is outside [0, alphabetSize)");
     }
+    values[index] = value;
   }
   return values;
 }

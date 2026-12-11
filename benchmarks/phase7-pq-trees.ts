@@ -240,6 +240,51 @@ function run(): void {
       planar: String(wheelPlanar),
     },
   ]);
+
+  // Degree scaling: a hub of degree 10^5 used to cost Θ(deg²) in the rotation
+  // builder; it should now track the 1000-rim wheel linearly.
+  const bigWheel = wheel(100_000);
+  let bigWheelPlanar = false;
+  const bigWheelMs = milliseconds(() => {
+    bigWheelPlanar = testPlanarity(bigWheel).planar;
+  });
+  console.log(`
+testPlanarity wheel V=${bigWheel.order}, E=${bigWheel.size}`);
+  console.table([
+    {
+      "time ms": bigWheelMs.toFixed(2),
+      planar: String(bigWheelPlanar),
+    },
+  ]);
+
+  // Many small components: 4096 disjoint copies of K8 used to
+  // cost Θ(V²) in Bron-Kerbosch; maximum cardinality search is O(V + E).
+  const cliqueGraph = new AdjacencyList();
+  const cliqueSize = 8;
+  const cliqueCopies = 4096;
+  for (let vertex = 0; vertex < cliqueSize * cliqueCopies; vertex++) {
+    cliqueGraph.addVertex(vertex);
+  }
+  for (let copy = 0; copy < cliqueCopies; copy++) {
+    for (let a = 0; a < cliqueSize; a++) {
+      for (let b = a + 1; b < cliqueSize; b++) {
+        cliqueGraph.addEdge(copy * cliqueSize + a, copy * cliqueSize + b);
+      }
+    }
+  }
+  let cliqueInterval = false;
+  const cliqueMs = milliseconds(() => {
+    cliqueInterval = isIntervalGraph(cliqueGraph);
+  });
+  console.log(
+    `\nisIntervalGraph ${cliqueCopies} × K${cliqueSize}, V=${cliqueGraph.order}, E=${cliqueGraph.size}`,
+  );
+  console.table([
+    {
+      "time ms": cliqueMs.toFixed(2),
+      interval: String(cliqueInterval),
+    },
+  ]);
 }
 
 run();

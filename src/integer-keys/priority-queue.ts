@@ -96,8 +96,8 @@ export class IntegerPriorityQueue
 
   /**
    * O(log log U): moves one occurrence of `oldKey` to `newKey`. Returns false
-   * when `oldKey` is absent, `newKey` is not strictly smaller, or a key is out
-   * of range.
+   * when `oldKey` is absent or `newKey` is not strictly smaller; a key that is
+   * not an integer in `[0, 2^bits)` throws `RangeError`.
    */
   decreaseKey(oldKey: number, newKey: number): boolean {
     assertIntegerKey(oldKey, this._bits, "oldKey");

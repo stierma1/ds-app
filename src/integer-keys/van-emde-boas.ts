@@ -103,6 +103,11 @@ class VebNode {
     return cluster !== undefined && cluster.contains(this.low(key));
   }
 
+  /**
+   * O(log log U): inserts an absent key. The caller guarantees absence (the
+   * map checks its value table first), so no membership test is repeated at
+   * every level, which would cost O((log log U)^2).
+   */
   insert(key: number): void {
     if (this.min === -1) {
       this.min = key;
@@ -110,9 +115,6 @@ class VebNode {
       if (this.isLeaf) {
         this.setLeafBit(key);
       }
-      return;
-    }
-    if (this.contains(key)) {
       return;
     }
     if (this.isLeaf) {
@@ -147,6 +149,7 @@ class VebNode {
     }
   }
 
+  /** O(log log U): removes `key` and reports whether it was present. */
   delete(key: number): boolean {
     if (this.min === -1 || key < this.min || key > this.max) {
       return false;
@@ -155,14 +158,11 @@ class VebNode {
       if (key !== this.min) {
         return false;
       }
+      // A single-key internal node is lazy: its summary and clusters are
+      // already empty, so emptying it is O(1) (no recursive clear).
       this.min = -1;
       this.max = -1;
-      if (this.isLeaf) {
-        this.leafMask = 0;
-      } else {
-        (this.summary as VebNode).clear();
-        (this.clusters as Map<number, VebNode>).clear();
-      }
+      this.leafMask = 0;
       return true;
     }
     if (this.isLeaf) {

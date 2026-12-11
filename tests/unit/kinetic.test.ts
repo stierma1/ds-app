@@ -510,3 +510,130 @@ test("every kinetic structure rejects malformed trajectories and shared options"
     assert.equal(id, 0);
   }
 });
+
+test("BUG: quadratic certificate roots lose precision to cancellation", () => {
+  // a(t) = 1 - 1e8·t + t² crosses zero at t ≈ 1e-8; the textbook quadratic
+  // formula returned 7.45e-9 and the real crossing was never processed.
+  const list = new KineticSortedList<string>({ dimensions: 1, degree: 2 });
+  const a = list.insert("a", [[1, -1e8, 1]]);
+  const b = list.insert("b", [[0]]);
+  assert.deepEqual(list.order(), [b, a]);
+  list.advance(1e-7);
+  assert.deepEqual(list.order(), [a, b]);
+  assert.equal(list.validate(), true);
+  // A vanishing leading coefficient must not turn the root at t ≈ 1 into 0.
+  const tiny = new KineticSortedList<string>({ dimensions: 1, degree: 2 });
+  const c = tiny.insert("c", [[1, -1, 1e-20]]);
+  const d = tiny.insert("d", [[0]]);
+  assert.ok(Math.abs(tiny.nextEventTime() - 1) < 1e-12);
+  tiny.advance(2);
+  assert.deepEqual(tiny.order(), [c, d]);
+});
+
+test("BUG: a quadratic crossing computed too early is dropped for good", () => {
+  // The roots are about -8.1e5 and 0.2973209803934; the textbook formula put
+  // the small one at 0.29732098036539, where the order had not changed yet,
+  // and the certificate was then rescheduled past the real crossing.
+  const list = new KineticSortedList<string>({ dimensions: 1, degree: 2 });
+  const a = list.insert("a", [[-20760.727860033512, 0.27694845106452703, 0.09385485500097275]]);
+  const b = list.insert("b", [[-45.6251482013613, -69672.21996746957, 0.0076291150553151965]]);
+  assert.deepEqual(list.order(), [a, b]);
+  assert.ok(Math.abs(list.nextEventTime() - 0.29732098039339) < 1e-12);
+  assert.equal(list.advance(1), 1);
+  assert.deepEqual(list.order(), [b, a]);
+  assert.equal(list.validate(), true);
+});
+
+test("BUG: comparisons near a tangency use a 1e-12 window instead of the real sign", () => {
+  // At t = 0.5 - 1e-7, a(t) = (t - 0.5)² = 1e-14 > 0 = b(t).
+  const list = new KineticSortedList<string>({ dimensions: 1, degree: 2 });
+  const b = list.insert("b", [[0]]);
+  const a = list.insert("a", [[0.25, -1, 1]]);
+  list.advance(0.5 - 1e-7);
+  assert.deepEqual(list.order(), [b, a]);
+  assert.equal(list.validate(), true);
+  // Inserting at that time must not lock in the wrong order forever.
+  const late = new KineticSortedList<string>({ dimensions: 1, degree: 2 });
+  late.advance(0.5 - 1e-7);
+  const lb = late.insert("b", [[0]]);
+  const la = late.insert("a", [[0.25, -1, 1]]);
+  assert.deepEqual(late.order(), [lb, la]);
+  late.advance(10);
+  assert.deepEqual(late.order(), [lb, la]);
+});
+
+test("BUG: higher-degree roots in a wide bracket are bisected only 90 times", () => {
+  // a(t) = 1e-30·t³ - 1 crosses zero at t = 1e10; it was scheduled at
+  // 1e10 + 86, so at 1e10 + 50 the order was stale.
+  const list = new KineticSortedList<string>({ dimensions: 1, degree: 3 });
+  const a = list.insert("a", [[-1, 0, 0, 1e-30]]);
+  const b = list.insert("b", [[0]]);
+  list.advance(1e10 + 50);
+  assert.deepEqual(list.order(), [b, a]);
+  assert.equal(list.validate(), true);
+});
+
+test("BUG: hull keeps a different duplicate than a from-scratch build", () => {
+  // Points 2 and 4 share a trajectory. Which duplicate survived depended on
+  // whether the vertex was reached on the lower or the upper chain.
+  const hull = new KineticConvexHull<number>({ dimensions: 2, degree: 2 });
+  const trajectories: [number[], number[]][] = [
+    [[-3, 0.5, -0.25], [2.5, -2.75, -0.5]],
+    [[9.25, 0.5], [-4.25, -1.25]],
+    [[7.5, 3], [-2.25]],
+    [[-2.75, -1.5, -0.5], [-3.5]],
+    [[7.5, 3], [-2.25]],
+  ];
+  trajectories.forEach((trajectory, id) => hull.insert(id, trajectory));
+  for (const t of [0.5, 0.8550391907338053, 2, 5]) {
+    hull.advance(t);
+    assert.equal(hull.validate(), true, `t=${t}`);
+    assert.ok(!hull.hull().includes(4), `t=${t}: ${hull.hull()}`);
+  }
+});
+
+test("BUG: tournament capacity never shrinks after deletions", () => {
+  const tournament = new KineticTournament<number>({ dimensions: 1 });
+  const ids: number[] = [];
+  for (let index = 0; index < 1024; index++) {
+    ids.push(tournament.insert(index, [[index, (index % 7) - 3]]));
+  }
+  for (const id of ids.slice(4)) {
+    tournament.delete(id);
+  }
+  const raw = tournament as unknown as { _capacity: number; _tree: number[] };
+  assert.ok(raw._capacity <= 16, `capacity ${raw._capacity} for 4 objects`);
+  assert.ok(raw._tree.length <= 64);
+  assert.equal(tournament.validate(), true);
+  tournament.advance(100);
+  assert.equal(tournament.validate(), true);
+});
+
+test("BUG: validate throws instead of reporting a stray id", () => {
+  const tournament = new KineticTournament<number>({ dimensions: 1 });
+  tournament.insert(1, [[0, 1]]);
+  tournament.insert(2, [[1, 0]]);
+  tournament.insert(3, [[2, -1]]);
+  const rawTournament = tournament as unknown as { _tree: number[]; _base: number };
+  rawTournament._tree[rawTournament._base + 3] = 99;
+  assert.match(String(tournament.validate()), /99/);
+  const hull = new KineticConvexHull<number>({ dimensions: 2 });
+  for (let id = 0; id < 4; id++) {
+    hull.insert(id, [[id % 2, 1], [id >> 1, 0]]);
+  }
+  (hull as unknown as { _hull: number[] })._hull[1] = 99;
+  assert.match(String(hull.validate()), /99/);
+});
+
+test("BUG: rescheduled certificates leave stale event-queue entries forever", () => {
+  const list = new KineticSortedList<string>({ dimensions: 1 });
+  list.insert("a", [[0, 1]]);
+  const b = list.insert("b", [[1e9, 0]]);
+  for (let round = 0; round < 5000; round++) {
+    list.setTrajectory(b, [[1e9 + round, 0]]);
+  }
+  const queue = (list as unknown as { _events: { _heap: unknown[] } })._events;
+  assert.equal(list.pendingEvents, 1);
+  assert.ok(queue._heap.length <= 64, `${queue._heap.length} heap entries`);
+  assert.equal(list.validate(), true);
+});

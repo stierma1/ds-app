@@ -27,11 +27,13 @@ export interface ConsecutiveTree {
   validate(): true | string;
 }
 
-/** Options for `PQTree`. `fixedExtreme` is used internally by `PCTree`. */
+/** Options for `PQTree`. */
 export interface PQTreeOptions {
   /**
-   * Pins one element to an extreme of every frontier. This is an internal
-   * construction detail: public callers should omit it.
+   * Restricts the initial family to the permutations that start or end with
+   * this element (the tree starts as `P(fixedExtreme, P(others))`); later
+   * reductions keep it at an extreme. Omit it for the full symmetric family.
+   * `PCTree` does not use this option.
    */
   fixedExtreme?: number;
 }

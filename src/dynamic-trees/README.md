@@ -7,7 +7,10 @@ addressed by stable integer handles, and are never copied. The module ships:
 - `LinkCutTree` — preferred-path splay trees with path aggregates, `evert`,
   `lca`, and lazy path updates.
 - `EulerTourTree` — the subtree/reroot interface with logarithmic subtree and
-  whole-tree aggregates; path queries are rejected.
+  whole-tree aggregates; path queries are rejected. It reuses the link-cut
+  machinery rather than a treap over an Euler tour, so its bounds are amortized
+  and `seed` is ignored (see `docs/api/25-dynamic-trees.md`, which still
+  describes a treap with expected bounds).
 - `TopTree` — the path and subtree interface over the link-cut machinery,
   following Tarjan and Werneck.
 
@@ -60,13 +63,28 @@ interface SubtreeForest<T, A> extends DynamicForest<T> {
 ```
 
 Constructors take `DynamicTreeOptions<T, A>`, which extends `AggregateOptions`
-with an optional `seed`, an optional `equals` used by `validate()` to compare
-aggregates, and an optional `inverse` used by the virtual-subtree augmentation.
-A numeric monoid with `identity === 0` defaults `inverse` to negation; a monoid
-without an inverse still answers subtree queries with an O(size) reference walk.
+with:
+
+- `equals` — used by `validate()` to compare cached aggregates with their
+  recomputation; defaults to SameValueZero (`-0` equals `0`, `NaN` equals
+  `NaN`). Pass a tolerance for floating-point monoids.
+- `compose(first, second)` — merges two pending lazy deltas into one whose
+  `apply` equals applying `first` then `second`. Supply it with `apply`: it
+  keeps at most one pending delta per node, which is what makes `pathUpdate`
+  (and every later operation) O(log n) amortized. Without it deltas are queued
+  per node and those queues grow with the number of updates.
+- `inverse` — optional shortcut for the hanging-subtree summaries (O(1)
+  `combine`/`inverse` bookkeeping instead of a per-node splay tree). Nothing is
+  inferred: without it the per-node splay trees are used. With a floating-point
+  inverse the summaries accumulate rounding error.
+- `seed` — accepted and ignored; the forests are deterministic.
 
 ```js
-new LinkCutTree({ measure: (w) => w, combine: (a, b) => a + b, identity: 0 });
+new LinkCutTree({
+  measure: (w) => w, combine: (a, b) => a + b, identity: 0,
+  apply: (sum, delta, count) => sum + delta * count,
+  compose: (first, second) => first + second,
+});
 new EulerTourTree({ measure: (w) => w, combine: (a, b) => a + b, identity: 0, seed: 7 });
 new TopTree({ measure: (w) => w, combine: (a, b) => a + b, identity: 0 });
 ```
@@ -85,11 +103,19 @@ new TopTree({ measure: (w) => w, combine: (a, b) => a + b, identity: 0 });
   different trees.
 - `deleteNode(v)` returns `false` and changes nothing unless `v` is isolated.
 - `pathUpdate` requires `apply`; without it, `pathUpdate` throws
-  `UnsupportedError`.
+  `UnsupportedError`. Path updates change node measures, not stored values:
+  `get(v)` still returns the stored value, `set(v, value)` reprices `v` from
+  `measure(value)` and drops the updates `v` had accumulated, and
+  `serialize()` writes stored values only, so accumulated path updates do not
+  survive a round trip.
+- `subtreeAggregate` and `treeAggregate` combine nodes in an unspecified order,
+  so they are meaningful for commutative monoids. `pathAggregate` respects path
+  order (from `a` to `b`).
 - `validate()` checks node counts, adjacency symmetry and acyclicity, auxiliary
-  splay invariants (parent links, sizes, path and virtual aggregates,
-  path-parent pointers), and the rooted orientation. It never changes values or
-  edges.
+  splay invariants (parent links, sizes, path and hanging-subtree aggregates),
+  that preferred paths and path-parent pointers represent exactly the forest's
+  edges, and the per-node hanging-subtree sizes, aggregates, and virtual splay
+  trees. It never mutates.
 - Values must not be `undefined`; invalid or dead handles throw `RangeError`.
   Aggregate callbacks and options are validated in the constructor.
 
@@ -110,28 +136,33 @@ orientation.
 | `connected` / `findRoot` / `parent` | O(log n) amortized | O(log n) amortized | O(log n) amortized |
 | `evert` / `reroot` | O(log n) amortized | O(log n) amortized | O(log n) amortized |
 | `lca` | O(log n) amortized | — | O(log n) amortized |
-| `pathAggregate` / `pathUpdate` / `pathLength` | O(log n) amortized | — | O(log n) amortized |
-| `subtreeAggregate` / `subtreeSize` | O(log n) amortized, invertible monoids | O(log n) amortized, invertible monoids | O(log n) amortized, invertible monoids |
-| `treeAggregate` | O(log n) amortized, invertible monoids | O(log n) amortized, invertible monoids | O(log n) amortized, invertible monoids |
+| `pathAggregate` / `pathLength` | O(log n) amortized | — | O(log n) amortized |
+| `pathUpdate` | O(log n) amortized with `compose` | — | O(log n) amortized with `compose` |
+| `subtreeAggregate` / `subtreeSize` | O(log n) amortized | O(log n) amortized | O(log n) amortized |
+| `treeAggregate` | O(log n) amortized | O(log n) amortized | O(log n) amortized |
 | Space | O(n) | O(n) | O(n) |
 
 All three structures share the preferred-path splay machinery, so their bounds
-are amortized. The virtual-subtree augmentation behind `subtreeAggregate` and
-`treeAggregate` is enabled when the monoid has an inverse (supplied through
-`inverse`, or inferred by negation for a numeric identity of zero). Without an
-inverse those two aggregate queries fall back to an O(size) reference walk while
-`subtreeSize` remains logarithmic.
+are amortized. Every node also summarizes the subtrees hanging below it through
+path-parent pointers (the virtual-subtree augmentation). With an `inverse` the
+summary is kept by `combine`/`inverse`; otherwise each node keeps its hanging
+paths in a splay tree of their totals (the rake trees of Tarjan and Werneck's
+self-adjusting top trees), so subtree and tree aggregates are logarithmic for
+any monoid.
 
-The link-cut `pathUpdate` callback applies the delta to each path aggregate and
-defers it to children. Subtree and tree aggregates account for path updates
-through the same aggregate action; the stored node values are not rewritten.
+`pathUpdate` applies the delta to the path aggregates of the accessed path and
+defers it to the children; the hanging-subtree summaries are kept separately,
+so subtree and tree aggregates see the updated measures for any `apply`.
 
 ## Validation details
 
 - `LinkCutTree`/`TopTree`: each auxiliary splay tree is checked for parent
   consistency, cached sizes, forward and reverse aggregates (including pending
-  lazy deltas and reversal flags), and a path-parent pointer that does not point
-  inside its own auxiliary tree.
+  lazy deltas and reversal flags) and hanging-subtree totals; consecutive nodes
+  of each preferred path (in lazy-reversal-aware order) and each path-parent
+  pointer must be forest edges, covering every edge exactly once; each node's
+  hanging size, hanging aggregate, and virtual splay tree must match the paths
+  that hang below it.
 - `EulerTourTree` uses the same link-cut validation; its path-query methods throw
   `UnsupportedError`, so only the forest and subtree surface is reachable.
 - Every forest also checks that the adjacency is symmetric, acyclic, and has
@@ -181,6 +212,7 @@ tours.validate();           // true
 `tests/unit/dynamic-trees.test.ts` runs differential tests against a naive
 rooted forest after every random `link`, `cut`, `evert`, `reroot`, `set`,
 `pathAggregate`, `lca`, subtree, and tree query; it also checks lazy path
-updates, serialization round trips, corruption detection, and a 100,000-node
-path built without recursion. Run `npm run benchmark:phase7-dynamic-trees` for
+updates (including non-additive `apply` callbacks and non-invertible monoids),
+serialization round trips, corruption detection, timing guards for the
+amortized bounds, and a 100,000-node path built without recursion. Run `npm run benchmark:phase7-dynamic-trees` for
 construction, path, LCA, subtree, and reroot measurements.

@@ -7,67 +7,25 @@ import {
   serializeRecord,
 } from "../core/index.ts";
 import { RankSelectBitVector } from "./bit-vector.ts";
+import { rebuildFromPayload } from "./payload.ts";
 import { levelCount, resolveSequence } from "./wavelet-common.ts";
 import type { WaveletIndex } from "./types.ts";
 
 
-function reversedBits(value: number, levels: number): number {
-  let result = 0;
-  for (let bit = 0; bit < levels; bit++) {
-    result = (result << 1) | ((value >>> bit) & 1);
-  }
-  return result >>> 0;
-}
-
-function matrixStarts(
-  values: Int32Array,
-  alphabetSize: number,
-  levels: number,
-): { starts: Uint32Array; freq: Uint32Array } {
-  const freq = new Uint32Array(alphabetSize);
-  for (let index = 0; index < values.length; index++) {
-    freq[values[index] as number] = (freq[values[index] as number] as number) + 1;
-  }
-  return {
-    starts: matrixStartsFromFrequencies(freq, alphabetSize, levels),
-    freq,
-  };
-}
-
-function matrixStartsFromFrequencies(
-  freq: Uint32Array,
-  alphabetSize: number,
-  levels: number,
-): Uint32Array {
-  const order = new Array<number>(alphabetSize);
-  for (let symbol = 0; symbol < alphabetSize; symbol++) {
-    order[symbol] = symbol;
-  }
-  order.sort((left, right) =>
-    reversedBits(left, levels) - reversedBits(right, levels));
-  const starts = new Uint32Array(alphabetSize);
-  let running = 0;
-  for (const symbol of order) {
-    starts[symbol] = running;
-    running += freq[symbol] as number;
-  }
-  return starts;
-}
-
 /**
  * Wavelet matrix: an array of `log σ` rank/select bit vectors whose levels are stored
- * contiguously. Queries map a position through each level in O(1), so `access`,
- * `rank`, `select`, `quantile`, and `rangeCount` are all O(log σ); the contiguous
- * layout avoids per-node object overhead and is the preferred form for large
- * alphabets.
+ * contiguously. Level `l` holds bit `l` (most significant first) of every symbol, with
+ * the sequence stably partitioned by the previous level's bit (zeros first). Queries
+ * map a position through each level in O(1), so `access`, `rank`, `select`,
+ * `quantile`, and `rangeCount` are all O(log σ). Space is `n ⌈log σ⌉` bits plus the
+ * bit-vector directories and one zero count per level; nothing is stored per symbol,
+ * so build time and space do not depend on σ beyond `log σ`.
  */
 export class WaveletMatrix implements WaveletIndex {
   private readonly _length: number;
   private readonly _alphabetSize: number;
   private readonly _levels: RankSelectBitVector[];
   private readonly _zeros: Uint32Array;
-  private readonly _starts: Uint32Array;
-  private readonly _freq: Uint32Array;
   private readonly _bits: number;
 
   private constructor(
@@ -75,20 +33,16 @@ export class WaveletMatrix implements WaveletIndex {
     alphabetSize: number,
     levels: RankSelectBitVector[],
     zeros: Uint32Array,
-    starts: Uint32Array,
-    freq: Uint32Array,
   ) {
     this._length = length;
     this._alphabetSize = alphabetSize;
     this._levels = levels;
     this._zeros = zeros;
-    this._starts = starts;
-    this._freq = freq;
     let bits = 0;
     for (const level of levels) {
       bits += level.bitSize;
     }
-    bits += zeros.length * 32 + starts.length * 32 + freq.length * 32;
+    bits += zeros.length * 32;
     this._bits = bits;
   }
 
@@ -115,7 +69,7 @@ export class WaveletMatrix implements WaveletIndex {
         }
       }
       const bitVector = RankSelectBitVector.fromBits(marks);
-      const next = new Int32Array(length);
+      const next = new Uint32Array(length);
       let left = 0;
       let right = zeroCount;
       for (let index = 0; index < length; index++) {
@@ -130,15 +84,7 @@ export class WaveletMatrix implements WaveletIndex {
       zeros[level] = zeroCount;
       current = next;
     }
-    const { starts, freq } = matrixStarts(original, alphabetSize, levels);
-    return new WaveletMatrix(
-      length,
-      alphabetSize,
-      bits,
-      zeros,
-      starts,
-      freq,
-    );
+    return new WaveletMatrix(length, alphabetSize, bits, zeros);
   }
 
   /** O(1): sequence length. */
@@ -165,7 +111,7 @@ export class WaveletMatrix implements WaveletIndex {
     for (let level = 0; level < this._levels.length; level++) {
       const bitVector = this._levels[level] as RankSelectBitVector;
       const bit = bitVector.get(position);
-      value = (value << 1) | bit;
+      value = value * 2 + bit;
       const ones = bitVector.rank(position, 1);
       position = bit === 1
         ? (this._zeros[level] as number) + ones
@@ -212,11 +158,25 @@ export class WaveletMatrix implements WaveletIndex {
     if (symbol < 0 || symbol >= this._alphabetSize) {
       return undefined;
     }
-    const count = this._freq[symbol] as number;
-    if (k >= count) {
+    let low = 0;
+    let high = this._length;
+    for (let level = 0; level < this._levels.length && high > low; level++) {
+      const bitVector = this._levels[level] as RankSelectBitVector;
+      const target = (symbol >>> (this._levels.length - 1 - level)) & 1;
+      const lowOnes = bitVector.rank(low, 1);
+      const highOnes = bitVector.rank(high, 1);
+      if (target === 0) {
+        low -= lowOnes;
+        high -= highOnes;
+      } else {
+        low = (this._zeros[level] as number) + lowOnes;
+        high = (this._zeros[level] as number) + highOnes;
+      }
+    }
+    if (k >= high - low) {
       return undefined;
     }
-    let position = (this._starts[symbol] as number) + k;
+    let position = low + k;
     for (let level = this._levels.length - 1; level >= 0; level--) {
       const bitVector = this._levels[level] as RankSelectBitVector;
       const zeroCount = this._zeros[level] as number;
@@ -249,12 +209,12 @@ export class WaveletMatrix implements WaveletIndex {
       const highZeros = high - highOnes;
       const zeroCount = highZeros - lowZeros;
       if (k < zeroCount) {
-        value <<= 1;
+        value *= 2;
         low = lowZeros;
         high = highZeros;
       } else {
         k -= zeroCount;
-        value = (value << 1) | 1;
+        value = value * 2 + 1;
         low = (this._zeros[level] as number) + lowOnes;
         high = (this._zeros[level] as number) + highOnes;
       }
@@ -297,7 +257,7 @@ export class WaveletMatrix implements WaveletIndex {
     return result;
   }
 
-  /** O(1): serializes the source sequence for reconstruction. */
+  /** O(n log σ): serializes the source sequence for reconstruction. */
   serialize(): string {
     return serializeRecord("WaveletMatrix", {
       alphabetSize: this._alphabetSize,
@@ -305,7 +265,7 @@ export class WaveletMatrix implements WaveletIndex {
     });
   }
 
-  /** O(n log σ): rebuilds the matrix. */
+  /** O(n log σ): rebuilds the matrix; an invalid payload throws `TypeError`. */
   static deserialize(json: unknown): WaveletMatrix {
     const record = parseSerialized(json, "WaveletMatrix");
     const alphabetSize = readInteger(record, "alphabetSize");
@@ -314,22 +274,19 @@ export class WaveletMatrix implements WaveletIndex {
     for (let index = 0; index < raw.length; index++) {
       values[index] = readInteger({ values: raw[index] }, "values");
     }
-    return WaveletMatrix.fromSequence(values, alphabetSize);
+    return rebuildFromPayload(() => WaveletMatrix.fromSequence(values, alphabetSize));
   }
 
-  /** O(n log σ): checks every level directory and each symbol's rank/select pair. */
+  /**
+   * O(n log σ): checks every level directory, length, and zero count, and that every
+   * position decodes to a symbol below `alphabetSize`.
+   */
   validate(): true | string {
     if (this._levels.length !== levelCount(this._alphabetSize)) {
       return "wavelet matrix has the wrong number of levels";
     }
     if (this._zeros.length !== this._levels.length) {
       return "zero directory has the wrong length";
-    }
-    if (this._starts.length !== this._alphabetSize) {
-      return "symbol start directory has the wrong length";
-    }
-    if (this._freq.length !== this._alphabetSize) {
-      return "symbol frequency directory has the wrong length";
     }
     for (let level = 0; level < this._levels.length; level++) {
       const bitVector = this._levels[level] as RankSelectBitVector;
@@ -344,32 +301,10 @@ export class WaveletMatrix implements WaveletIndex {
         return `level ${level} has a stale zero count`;
       }
     }
-    const expected = matrixStartsFromFrequencies(
-      this._freq,
-      this._alphabetSize,
-      this._levels.length,
-    );
-    let seen = 0;
-    for (let symbol = 0; symbol < this._alphabetSize; symbol++) {
-      const frequency = this._freq[symbol] as number;
-      seen += frequency;
-      if ((this._starts[symbol] as number) !== (expected[symbol] as number)) {
-        return `symbol ${symbol} has a stale start position`;
+    for (let index = 0; index < this._length; index++) {
+      if (this.access(index) >= this._alphabetSize) {
+        return `position ${index} decodes to a symbol outside the alphabet`;
       }
-      if (this.rank(symbol, this._length) !== frequency) {
-        return `symbol ${symbol} has a stale frequency`;
-      }
-      if (frequency > 0) {
-        const position = this.select(symbol, 0) as number;
-        if (position >= this._length || this.access(position) !== symbol) {
-          return `symbol ${symbol} does not round-trip through select/access`;
-        }
-      } else if (this.select(symbol, 0) !== undefined) {
-        return `absent symbol ${symbol} has a selected position`;
-      }
-    }
-    if (seen !== this._length) {
-      return "symbol frequencies do not add up to the length";
     }
     return true;
   }

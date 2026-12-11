@@ -576,3 +576,193 @@ test("succinct tree bit sizes stay linear", () => {
   assert.ok(braces.bitSize <= size * 6, `BP bitSize ${braces.bitSize}`);
   assert.ok(louds.bitSize <= size * 4, `LOUDS bitSize ${louds.bitSize}`);
 });
+
+function serialized(type: string, payload: Record<string, unknown>): string {
+  return JSON.stringify({ type, version: 1, ...payload });
+}
+
+test("BUG: RankSelectBitVector select does not scan the gap between sparse samples", () => {
+  const length = 1 << 23;
+  const words = new Uint32Array(length / 32);
+  words[0] = 1;
+  words[words.length - 1] = 0x8000_0000;
+  const vector = RankSelectBitVector.fromWords(words, length);
+  const start = performance.now();
+  for (let trial = 0; trial < 2000; trial++) {
+    assert.equal(vector.select(1), length - 1);
+  }
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < 250, `2000 sparse selects took ${elapsed.toFixed(0)} ms`);
+});
+
+test("BUG: RankSelectBitVector bitSize is n + o(n) (directory under n/8)", () => {
+  const length = 10_000_000;
+  const words = new Uint32Array(Math.ceil(length / 32));
+  let state = 0x2026_0026;
+  for (let index = 0; index < words.length; index++) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    words[index] = state;
+  }
+  const vector = RankSelectBitVector.fromWords(words, length);
+  assert.ok(
+    vector.bitSize <= length + length / 8,
+    `bitSize ${vector.bitSize} exceeds n + n/8`,
+  );
+});
+
+test("BUG: RankSelectBitVector.deserialize rejects malformed payloads with TypeError", () => {
+  const bad: Array<Record<string, unknown>> = [
+    { length: -1, words: [] },
+    { length: 64, words: [1] },
+    { length: 1, words: [1, 2] },
+    { length: 1, words: [3] },
+    { length: 32, words: [2 ** 40 + 1] },
+    { length: 32, words: [-1] },
+  ];
+  for (const payload of bad) {
+    assert.throws(
+      () => RankSelectBitVector.deserialize(serialized("RankSelectBitVector", payload)),
+      TypeError,
+      JSON.stringify(payload),
+    );
+  }
+});
+
+test("BUG: RankSelectBitVector rank/select reject a bit other than 0 or 1", () => {
+  const vector = RankSelectBitVector.fromBits([1, 0, 1]);
+  assert.throws(() => vector.rank(1, 2 as 0), TypeError);
+  assert.throws(() => vector.select(0, 5 as 0), TypeError);
+});
+
+test("BUG: succinct deserializers throw TypeError for invalid payloads", () => {
+  const cases: Array<[string, () => unknown]> = [
+    ["EliasFano decreasing", () =>
+      EliasFanoSequence.deserialize(serialized("EliasFanoSequence", { universe: 10, values: [3, 2] }))],
+    ["EliasFano universe", () =>
+      EliasFanoSequence.deserialize(serialized("EliasFanoSequence", { universe: 2, values: [3] }))],
+    ["WaveletTree symbol", () =>
+      WaveletTree.deserialize(serialized("WaveletTree", { alphabetSize: 3, values: [5] }))],
+    ["WaveletMatrix alphabet", () =>
+      WaveletMatrix.deserialize(serialized("WaveletMatrix", { alphabetSize: 0, values: [] }))],
+    ["BP unbalanced", () =>
+      BalancedParenthesesTree.deserialize(serialized("BalancedParenthesesTree", { bits: [1, 1] }))],
+    ["BP odd", () =>
+      BalancedParenthesesTree.deserialize(serialized("BalancedParenthesesTree", { bits: [1, 0, 1] }))],
+    ["LOUDS counts", () =>
+      LoudsTree.deserialize(serialized("LoudsTree", { bits: [1, 1, 0] }))],
+    ["LOUDS order", () =>
+      LoudsTree.deserialize(serialized("LoudsTree", { bits: [0, 1, 0] }))],
+  ];
+  for (const [name, run] of cases) {
+    assert.throws(run, TypeError, name);
+  }
+});
+
+test("BUG: wavelet builders reject non-integer and wrapped symbols instead of truncating", () => {
+  for (const Constructor of [WaveletTree, WaveletMatrix]) {
+    assert.throws(() => Constructor.fromSequence([1.5], 3), TypeError, Constructor.name);
+    assert.throws(() => Constructor.fromSequence([2 ** 32 + 1], 3), RangeError, Constructor.name);
+    assert.throws(() => Constructor.fromSequence([-(2 ** 32)], 3), RangeError, Constructor.name);
+    assert.throws(() => Constructor.fromSequence(new Set([1.5]), 3), TypeError, Constructor.name);
+  }
+});
+
+test("BUG: wavelet structures support symbols up to 2^32 - 1 and reject larger alphabets", () => {
+  const top = 2 ** 32 - 1;
+  const sequence = [top, 0, 2 ** 31, top - 1, 2 ** 31 + 7, top];
+  for (const Constructor of [WaveletTree, WaveletMatrix]) {
+    const wavelet = Constructor.fromSequence(sequence, 2 ** 32);
+    assert.deepEqual(wavelet.toArray(), sequence, Constructor.name);
+    assert.equal(wavelet.rank(top, sequence.length), 2, Constructor.name);
+    assert.equal(wavelet.select(top, 1), 5, Constructor.name);
+    assert.equal(wavelet.quantile(0, 6, 5), top, Constructor.name);
+    assert.equal(wavelet.quantile(0, 6, 1), 2 ** 31, Constructor.name);
+    assert.equal(wavelet.rangeCount(0, 6, 2 ** 31, top - 1), 3, Constructor.name);
+    assert.equal(wavelet.validate(), true, Constructor.name);
+    assert.throws(() => Constructor.fromSequence([5], 2 ** 40), RangeError, Constructor.name);
+  }
+});
+
+test("BUG: WaveletMatrix build time and space do not depend on the alphabet size", () => {
+  const start = performance.now();
+  const matrix = WaveletMatrix.fromSequence([1, 2, 3, 2 ** 26 - 1], 2 ** 26);
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < 200, `build took ${elapsed.toFixed(0)} ms`);
+  assert.ok(matrix.bitSize < 10_000, `bitSize ${matrix.bitSize}`);
+  assert.equal(matrix.validate(), true);
+  assert.equal(matrix.select(2 ** 26 - 1, 0), 3);
+});
+
+test("BUG: wavelet bitSize stays n log σ + o(n log σ) for large sparse alphabets", () => {
+  const length = 20_000;
+  const alphabetSize = 1 << 20;
+  const random = seeded(0x26_0006);
+  const sequence = Array.from({ length }, () => randomInt(random, 0, alphabetSize - 1));
+  for (const Constructor of [WaveletTree, WaveletMatrix]) {
+    const wavelet = Constructor.fromSequence(sequence, alphabetSize);
+    const budget = length * 20;
+    assert.ok(
+      wavelet.bitSize <= budget * 1.25,
+      `${Constructor.name} bitSize ${wavelet.bitSize} vs n log σ = ${budget}`,
+    );
+  }
+});
+
+test("BUG: EliasFanoSequence bitSize is m log(U/m) + 2m + o(m)", () => {
+  const count = 100_000;
+  for (const gap of [1, 2, 10, 1000, 1500]) {
+    const values = Array.from({ length: count }, (_, index) => index * gap + 1);
+    const sequence = EliasFanoSequence.fromSequence(values);
+    const budget = count * Math.log2(sequence.universe / count) + 2 * count;
+    assert.ok(
+      sequence.bitSize <= budget + count / 4,
+      `gap ${gap}: bitSize ${sequence.bitSize} vs ${budget.toFixed(0)}`,
+    );
+  }
+});
+
+test("BUG: BalancedParenthesesTree rejects a forest of parentheses", () => {
+  assert.throws(() => BalancedParenthesesTree.fromBits([1, 1, 0, 0, 1, 0]), RangeError);
+  assert.throws(() => BalancedParenthesesTree.fromBits([1, 0, 1, 0]), RangeError);
+  const tree = BalancedParenthesesTree.fromBits([1, 1, 0, 1, 0, 0]);
+  assert.equal(tree.validate(), true);
+});
+
+test("BUG: succinct trees use 2n + o(n) bits", () => {
+  const random = seeded(0x26_0008);
+  const size = 100_000;
+  const parents = new Array<number>(size);
+  parents[0] = -1;
+  for (let node = 1; node < size; node++) {
+    parents[node] = randomInt(random, 0, node - 1);
+  }
+  const star = Array.from({ length: size }, (_, index) => index === 0 ? -1 : 0);
+  for (const shape of [parents, star]) {
+    const braces = BalancedParenthesesTree.fromParentArray(shape);
+    const louds = LoudsTree.fromParentArray(shape);
+    assert.ok(braces.bitSize <= size * 2.5, `BP bitSize ${braces.bitSize}`);
+    assert.ok(louds.bitSize <= size * 2.25, `LOUDS bitSize ${louds.bitSize}`);
+  }
+});
+
+test("wavelet and balanced-parentheses validate detect corrupted directories", () => {
+  const sequence = [5, 0, 3, 3, 1, 6, 2, 4, 0, 6];
+  const tree = WaveletTree.fromSequence(sequence, 7);
+  const treeRaw = tree as unknown as { _levels: RankSelectBitVector[] };
+  assert.equal(tree.validate(), true);
+  // Symbol 0 is the leaf [0, 1) at depth 2, so its positions on level 2 must hold 0
+  // bits; an otherwise consistent all-ones level breaks that layout.
+  treeRaw._levels[2] = RankSelectBitVector.fromBits(new Array<number>(sequence.length).fill(1));
+  assert.notEqual(tree.validate(), true);
+
+  const matrix = WaveletMatrix.fromSequence(sequence, 7);
+  const matrixRaw = matrix as unknown as { _zeros: Uint32Array };
+  matrixRaw._zeros[1] = (matrixRaw._zeros[1] as number) + 1;
+  assert.notEqual(matrix.validate(), true);
+
+  const parents = Array.from({ length: 3000 }, (_, index) => index - 1);
+  const braces = BalancedParenthesesTree.fromParentArray(parents);
+  const bracesRaw = braces as unknown as { _treeMin: Int32Array };
+  bracesRaw._treeMin[bracesRaw._treeMin.length - 1] = -5;
+  assert.notEqual(braces.validate(), true);
+});

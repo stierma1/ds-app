@@ -1,11 +1,6 @@
-import { KineticBase, TIME_EPSILON } from "./base.ts";
+import { KineticBase } from "./base.ts";
 import type { KineticItem } from "./base.ts";
 import type { KineticEvent } from "./event-queue.ts";
-import {
-  firstRootWithRightSign,
-  rightSign,
-  subtractPolynomials,
-} from "./polynomial.ts";
 import type {
   KineticMaximum,
   KineticOptions,
@@ -37,14 +32,9 @@ export class KineticHeap<T>
     super(options);
   }
 
-  /** O(degree) right-limit comparison along coordinate 0, ties by id. */
+  /** Exact right-limit comparison along coordinate 0, ties by id. */
   private compareIds(left: number, right: number): number {
-    const difference = subtractPolynomials(
-      this.polynomial(left, 0),
-      this.polynomial(right, 0),
-    );
-    const position = rightSign(difference, this._now);
-    return position !== 0 ? position : left - right;
+    return this.compareAlongFirst(left, right);
   }
 
   /** O(1): id of the current maximum, or `undefined`. */
@@ -53,14 +43,7 @@ export class KineticHeap<T>
   }
 
   private pairTime(challenger: number, parent: number): number {
-    if (this.compareIds(challenger, parent) > 0) {
-      return this._now;
-    }
-    const difference = subtractPolynomials(
-      this.polynomial(challenger, 0),
-      this.polynomial(parent, 0),
-    );
-    return firstRootWithRightSign(difference, this._now, TIME_EPSILON, 1);
+    return this.overtakeTime(challenger, parent);
   }
 
   private swap(left: number, right: number): void {

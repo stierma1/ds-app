@@ -30,7 +30,9 @@ class XNode {
  * x-fast trie over `[0, 2^bits)`: a binary trie whose nodes are indexed in one
  * hash table per level, with the leaves threaded in sorted order. A lookup
  * binary-searches the `bits + 1` levels for the deepest matching prefix, so
- * `get` is expected `O(1)` and predecessor/successor expected `O(log U)`.
+ * `get` is expected `O(1)`, predecessor/successor are expected
+ * `O(log log U)`, and `set`/`delete` are expected `O(log U)` (one node per
+ * level).
  */
 export class XFastTrie<V = number>
   extends IntegerMapBase<V> {
@@ -74,7 +76,7 @@ export class XFastTrie<V = number>
     return (key >>> (this._bits - level)) >>> 0;
   }
 
-  /** O(log U): deepest node on `key`'s root-to-leaf path that exists. */
+  /** Expected O(log log U): deepest existing node on `key`'s root-to-leaf path (binary search over the `bits + 1` levels). */
   private deepestNode(key: number): XNode {
     let low = 0;
     let high = this._bits;

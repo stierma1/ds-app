@@ -4,7 +4,9 @@
  * increasing token, so rescheduling or cancelling a certificate invalidates any
  * older heap entry for the same key. The heap is only the search structure —
  * `pending` is derived from the live token table, so it counts current
- * certificates rather than stale heap entries.
+ * certificates rather than stale heap entries. Once stale entries outnumber
+ * live ones the heap is rebuilt from the live entries, so space stays
+ * O(pending) and the O(heap) rebuild is amortized over the stale pushes.
  */
 export interface KineticEvent<T> {
   readonly time: number;
@@ -49,13 +51,45 @@ export class EventQueue<T> {
     this._pending.set(key, time);
     const event: KineticEvent<T> = { time, key, token, tie, data };
     this.push(event);
+    this.compactIfSparse();
   }
 
   /** Cancels any scheduled event for `key`. */
   cancel(key: string): void {
-    const token = (this._tokens.get(key) ?? 0) + 1;
-    this._tokens.set(key, token);
+    const token = this._tokens.get(key);
+    if (token === undefined || !this._pending.has(key)) {
+      // No live event; any heap entry for the key is already stale.
+      return;
+    }
+    this._tokens.set(key, token + 1);
     this._pending.delete(key);
+    this.compactIfSparse();
+  }
+
+  private isLive(event: KineticEvent<T>): boolean {
+    return (
+      this._tokens.get(event.key) === event.token &&
+      this._pending.get(event.key) === event.time
+    );
+  }
+
+  /** Rebuilds the heap from live entries once stale ones dominate. */
+  private compactIfSparse(): void {
+    if (this._heap.length <= 2 * this._pending.size + 32) {
+      return;
+    }
+    const live = this._heap.filter((event) => this.isLive(event));
+    this._heap.length = 0;
+    for (const event of live) {
+      this.push(event);
+    }
+    // Every remaining heap entry is live, so tokens of keys without a pending
+    // event can be forgotten without reviving a stale entry.
+    for (const key of [...this._tokens.keys()]) {
+      if (!this._pending.has(key)) {
+        this._tokens.delete(key);
+      }
+    }
   }
 
   /** Earliest live event without removing it. */

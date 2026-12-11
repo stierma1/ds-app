@@ -29,7 +29,7 @@ wt.quantile(0, 5, 2);  // 3, the third smallest symbol
 wt.rangeCount(0, 5, 2, 4); // 2
 
 const tree = BalancedParenthesesTree.fromParentArray([-1, 0, 0, 1]);
-tree.parent(3);        // 1
+tree.parent(2);        // 1 (preorder handle 2 is input node 3)
 tree.lca(2, 3);        // 0
 tree.subtreeSize(1);   // 2
 
@@ -41,7 +41,8 @@ louds.firstChild(1);   // 3
 ## Common API
 
 - `BitVector`: `length`, `ones`, `zeros`, `bitSize`, `get`, `rank`, `select`,
-  `validate`, `serialize`.
+  `validate`, `serialize`. `RankSelectBitVector` also has `fromBits`, `fromWords`,
+  `word(i)` (the raw packed 32-bit word, least significant bit first), and `toArray`.
 - `WaveletIndex`: `length`, `alphabetSize`, `bitSize`, `access`, `rank`,
   `select`, `quantile`, `rangeCount`, `validate`, `serialize`.
 - `SuccinctTree`: `size`, `root`, `bitSize`, `parent`, `firstChild`,
@@ -58,12 +59,12 @@ level-order indices (`LoudsTree`).
 
 | Structure | Build | `rank` | `select` | Other queries | Space (bits) |
 |-----------|-------|--------|----------|---------------|--------------|
-| `RankSelectBitVector` | O(n) | O(1) | O(1) | `get` O(1) | n + o(n) |
+| `RankSelectBitVector` | O(n) | O(1) | O(log n) worst, O(1) on dense occurrences | `get` O(1) | n + o(n) (≈ 1.07n) |
 | `EliasFanoSequence` | O(n) | O(log(U/m)) | O(1) | `get` O(1), `lowerBound` O(log(U/m)) | m log(U/m) + 2m + o(m) |
 | `WaveletTree` | O(n log σ) | O(log σ) | O(log σ) | `access`, `quantile`, `rangeCount` O(log σ) | n log σ + o(n log σ) |
 | `WaveletMatrix` | O(n log σ) | O(log σ) | O(log σ) | same as the tree with a contiguous layout | n log σ + o(n log σ) |
-| `BalancedParenthesesTree` | O(n) | — | — | `depth` O(1); `parent`, `firstChild`, `nextSibling` O(1); `subtreeSize`, `lca`, matching parentheses O(log n); `degree` O(deg(v)) | 2n + O((n / 256) log n) |
-| `LoudsTree` | O(n) | — | — | `parent`, `firstChild`, `nextSibling`, `degree` O(1); `depth` O(depth(v)) | 2n + o(n) |
+| `BalancedParenthesesTree` | O(n) | — | — | `depth`, `firstChild` O(1); `parent`, `nextSibling`, `subtreeSize`, `lca`, matching parentheses O(log n); `degree` O(deg(v) log n) | 2n + o(n) (≈ 2.3n) |
+| `LoudsTree` | O(n) | — | — | `parent`, `firstChild`, `nextSibling`, `degree` O(1); `depth` O(depth(v)) | 2n + o(n) (≈ 2.14n) |
 
 Definitions: `n` is the bit-vector length, sequence length, or node count; `m` is
 the number of stored Elias-Fano values; `U` is the universe (`max + 1` by
@@ -71,22 +72,34 @@ default); `σ` is the alphabet size. Bits are packed into `Uint32Array` words.
 
 ## Notes
 
-- **Rank/select:** a 512-bit superblock directory, a 64-bit block directory (16-bit
-  relative counts), and per-word popcount give O(1) `rank`; `select` samples every
-  512th occurrence and scans a bounded neighbourhood, so it is O(1) in the word
-  model. `bitSize` includes every directory.
+- **Rank/select:** a 65536-bit superblock directory (32-bit absolute counts), a
+  256-bit block directory (16-bit counts relative to the superblock), and at most
+  eight word popcounts give O(1) `rank`. `select` samples the position of every
+  8192nd occurrence of each bit value; the samples bracket the answer, a binary
+  search over the rank blocks between them finds its block, and at most eight words
+  are scanned. That is O(1) when occurrences are dense and O(log n) in the worst
+  case (long runs of the other bit between samples). The directories add about 7%,
+  and `bitSize` includes every one. Lengths are limited to `2^32 - 1` bits.
 - **Elias-Fano:** values are split into a unary high part stored in a
   `RankSelectBitVector` and a packed fixed-width low part. `select` is O(1) through
   the high bit vector; `rank`/`lowerBound` locate the high bucket in O(1) and
   binary-search only that bucket, which holds at most `2^l = O(U/m)` values.
-- **Wavelet tree / matrix:** each level is a rank/select bit vector over the current
-  partition. The tree stores one vector per node and prunes empty branches; the
-  matrix stores all levels contiguously and maps positions with `zeros + rank1`.
+- **Wavelet tree / matrix:** both store `⌈log σ⌉` rank/select bit vectors of length
+  `n` and nothing per node or per symbol, so space is `n log σ + o(n log σ)` and build
+  time does not depend on σ beyond `log σ`. The tree splits each symbol range at its
+  midpoint and concatenates the nodes of each depth left to right, so a node is an
+  interval of its level found with `rank` (positions already in a shallower leaf carry
+  0 bits); the matrix orders each level by the previous level's bit and maps positions
+  with `zeros + rank1`. Symbols are unsigned 32-bit integers: `alphabetSize` is at
+  most `2^32`.
 - **Balanced parentheses:** the DFS is stored as 2n bits. A rank/select vector
-  answers depth and node lookups; block minima/maxima plus a segment tree answer
+  answers depth and node lookups; the minimum excess of each 1024-position block,
+  kept in a segment tree, plus byte-at-a-time scans inside blocks answer
   matching-parenthesis and range-minimum queries. This is the documented O(log n)
-  simple variant; the directories are O((n / 256) log n) bits.
+  simple variant; the block directory is at most four 32-bit words per 1024
+  positions. `fromBits` accepts only a single tree (no forests such as `()()`).
 - **LOUDS:** writes each level-order degree in unary. Parent, first child, next
   sibling, and degree are rank/select formulas over the 2n-bit sequence.
 - All builders validate their input: bits must be 0/1, Elias-Fano values strictly
-  increasing, wavelet symbols in range, and trees single-rooted and acyclic.
+  increasing, wavelet symbols integers in range (never truncated), and trees
+  single-rooted and acyclic. `deserialize` reports any invalid payload as `TypeError`.

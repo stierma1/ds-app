@@ -216,7 +216,7 @@ fusion-tree reference, and duplicate-aware pop-min with `decreaseKey`, and Part
 28 `persistent` is complete with `PersistentList`, `PersistentVector`,
 `PersistentDeque`, `PersistentMap`, `PartiallyPersistentMap`, and
 `FullyPersistentMap`, covering shared cons lists, a 32-ary path-copied vector,
-a two-half deque, a path-copied treap, and node-copying version stores with
+a real-time deque, a path-copied AVL tree, and path-copied version stores with
 partial-persistence enforcement and full-persistence branching, and Part 29
 `dynamic-graphs` is complete with `IncrementalConnectivity`,
 `DecrementalForestConnectivity`, `DynamicConnectivity`, `DynamicMSF`,
@@ -620,10 +620,10 @@ priority queue's duplicate and `decreaseKey` behavior and count invariants. Run
 `npm run benchmark:phase7-integer-keys` for build, lookup, predecessor,
 successor, deletion, validation, fusion-tree, and priority-queue measurements.
 Part 28 `persistent` is done. It ships `PersistentList` (shared cons cells),
-`PersistentVector` (32-ary trie with a tail buffer), `PersistentDeque` (two
-shared halves with split-on-empty rebalancing), `PersistentMap` (path-copied
-treap), and the `PartiallyPersistentMap`/`FullyPersistentMap` version stores
-that share versioned treap roots, reject partial-persistence branching, and
+`PersistentVector` (32-ary trie with a tail buffer), `PersistentDeque` (Okasaki
+real-time deque, O(1) worst case), `PersistentMap` (path-copied
+AVL tree), and the `PartiallyPersistentMap`/`FullyPersistentMap` version stores
+that share version-stamped AVL roots, reject partial-persistence branching, and
 validate version parents and node timestamps. `tests/unit/persistent.test.ts`
 differential-tests every structure against array/`Map` snapshots, verifies
 old versions never change, crosses the vector trie boundaries, branches fully
@@ -644,9 +644,9 @@ delete-only sealing and the documented exceptions. Run
 shortest-path, validation, and deferred-rebuild measurements. Part 30
 `cache-oblivious` is done. It ships `VebLayoutTree` (static van Emde Boas
 layout), `PackedMemoryArray` (gapped sorted array with a density hierarchy),
-`CacheObliviousBTree` (van Emde Boas index over the packed array, implementing
+`CacheObliviousBTree` (van Emde Boas router tree over the packed-array segments, implementing
 `OrderedMap`), `FunnelHeap` (portable priority-queue reference), `funnelSort`
-(a `k`-way tournament funnel sort), and `SimulatedBlockModel` (ideal-cache
+(lazy funnelsort with recursively laid-out buffers), and `SimulatedBlockModel` (ideal-cache
 transfer counting under configurable `B` and `M`). `transfers` reports the
 simulated count and is `0` without a model. `tests/unit/cache-oblivious.test.ts`
 differential-tests the static tree, packed array, and B-tree against sorted
@@ -667,7 +667,7 @@ against from-scratch recomputation over randomized operations, including exact
 ties, simultaneous crossings, collinear and duplicate hull points, insertion and
 deletion, and flight-plan updates. Run `npm run benchmark:phase7-kinetic` for
 insertion, advancement, validation, event-count, and hull-size measurements.
-Part 32 `pq-trees` is done. It ships `PQTree` (Booth-Lueker P/Q reduction),
+Part 32 `pq-trees` is done. It ships `PQTree` (Booth-Lueker template reduction, O(U) per reduce),
 `PCTree` (circular orders via one cut-tree per element), `hasConsecutiveOnes`,
 `isIntervalGraph` (maximal-clique matrix recognition), and `testPlanarity`
 (Brandes' left-right test) returning a rotation-system embedding through a new

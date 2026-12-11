@@ -6,8 +6,8 @@
 
 Structures whose old versions remain readable (partial persistence) or
 updatable (full persistence) after changes: structurally shared lists and
-deques, path-copied vectors and maps, and fat-node/node-copying versions of the
-Part 9 trees. Every persistent operation returns a new structure and leaves the
+deques, path-copied vectors and maps, and versioned (partially and fully
+persistent) search trees that keep every version in one object. Every persistent operation returns a new structure and leaves the
 receiver unchanged.
 
 ## Common API
@@ -88,25 +88,29 @@ by `VersionId`.
 |-----------|-----------|--------|------|------------------------|
 | `PersistentList` | shared cons cells | O(1) | `peek` O(1), `get(i)` O(i) | O(1) |
 | `PersistentVector` | path copying in a 32-ary trie | O(log₃₂ n) | O(log₃₂ n) | O(log₃₂ n) nodes |
-| `PersistentDeque` | two shared halves, split on empty | push O(1), pop O(1) amortized | O(1) | O(1), plus one O(n) rebuild per emptying half |
-| `PersistentMap` | path-copied treap | O(log n) | O(log n) | O(log n) nodes |
-| `PartiallyPersistentMap` | shared-root node copying | O(log n) | O(log n) at any version | O(log n) nodes per version |
-| `FullyPersistentMap` | shared-root node copying plus a version tree | O(log n) | O(log n) at any version | O(log n) nodes per version |
+| `PersistentDeque` | real-time deque: two lazy halves with scheduled rotation | O(1) | O(1) | O(1) |
+| `PersistentMap` | path-copied AVL tree | O(log n) | O(log n) | O(log n) nodes |
+| `PartiallyPersistentMap` | path copying with version-stamped nodes | O(log n) | O(log n) at any version | O(log n) nodes per version |
+| `FullyPersistentMap` | path copying with version-stamped nodes plus a version tree | O(log n) | O(log n) at any version | O(log n) nodes per version |
 
 Definitions: `n` elements in the version being updated. All bounds are worst
 case unless marked amortized.
 
 ### Notes
 
-- **Shared lists and deques:** the simplest persistence. The deque keeps two
-  cons halves and rebuilds them by splitting when a pop empties one side, so
-  pushes and endpoint reads are O(1) and pops are O(1) amortized.
+- **Shared lists and deques:** the simplest persistence. The deque is
+  Okasaki's real-time deque: two memoized lazy halves, rebalanced when one
+  exceeds three times the other plus one by a lazy rotation that each
+  operation advances by a constant number of steps. Every operation is O(1)
+  worst case, also when an old version is updated again (a split-on-empty
+  deque is only O(1) amortized for single-threaded use).
 - **Path copying:** copies the O(log n) nodes on the root-to-leaf path; old
   versions stay reachable from their old roots and are garbage-collected when
   unreferenced.
-- **Node copying:** a version is a shared treap root plus its parent id. An
-  update copies the O(log n) nodes on the modified path and appends the new
-  root, so earlier versions stay immutable while the version list only grows.
+- **Versioned maps:** a version is a shared AVL root plus its parent id. An
+  update copies the O(log n) nodes on the modified path, stamps them with the
+  new version id, and appends the new root, so earlier versions stay immutable
+  while the version list only grows.
 - **Full persistence:** versions form a tree; ids are creation order, so a
   parent always has a smaller id than its child and version handles compare in
   O(1) without a separate order-maintenance structure.

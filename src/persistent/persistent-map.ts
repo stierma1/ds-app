@@ -19,39 +19,32 @@ import {
   rangeOf,
   removeNode,
   validateTree,
-  widePriorityFor,
 } from "./tree.ts";
 import type { PersistentNode } from "./tree.ts";
 import type { PersistentMap as PersistentMapContract } from "./types.ts";
 
 /**
- * Persistent ordered map backed by a path-copied treap. `set` and `delete`
- * copy only the O(log n) nodes on the search path (plus a rotation), so every
- * old map remains valid and shares all untouched subtrees. Balance is
- * expected over the deterministic priority stream; no balance invariant is
- * stored, only BST order, heap order, and cached sizes.
+ * Persistent ordered map backed by a path-copied AVL tree. `set` and `delete`
+ * copy only the O(log n) nodes on the search path (plus the O(1) nodes a
+ * rotation touches), so every old map remains valid and shares all untouched
+ * subtrees. Every bound is worst case: the AVL height is at most ~1.44 log2 n
+ * whatever the key order.
  */
 export class PersistentMap<K, V = K> implements PersistentMapContract<K, V> {
   readonly compare: Comparator<K>;
   private readonly _root: PersistentNode<K, V> | null;
-  private readonly _counter: number;
 
-  private constructor(
-    compare: Comparator<K>,
-    root: PersistentNode<K, V> | null,
-    counter: number,
-  ) {
+  private constructor(compare: Comparator<K>, root: PersistentNode<K, V> | null) {
     this.compare = compare;
     this._root = root;
-    this._counter = counter;
   }
 
   /** O(1): the empty map with the resolved comparator. */
   static empty<K, V = K>(compare?: Comparator<K>): PersistentMap<K, V> {
-    return new PersistentMap<K, V>(resolveComparator(compare), null, 0);
+    return new PersistentMap<K, V>(resolveComparator(compare), null);
   }
 
-  /** O(n log n) expected: inserts each entry in iteration order. */
+  /** O(n log n): inserts each entry in iteration order; later duplicates win. */
   static fromEntries<K, V = K>(
     entries: Iterable<readonly [K, V]>,
     compare?: Comparator<K>,
@@ -63,7 +56,7 @@ export class PersistentMap<K, V = K> implements PersistentMapContract<K, V> {
     return map;
   }
 
-  /** O(size of json log n): restores a map serialized by {@link serialize}. */
+  /** O(size of json): restores a map serialized by {@link serialize}, rebuilt balanced. */
   static deserialize<K, V = K>(
     json: unknown,
     compare?: Comparator<K>,
@@ -83,8 +76,7 @@ export class PersistentMap<K, V = K> implements PersistentMapContract<K, V> {
     }
     const resolved = resolveComparator(compare);
     assertSortedEntries(entries, resolved);
-    const built = buildRootFromEntries(resolved, entries, 0, 0);
-    return new PersistentMap<K, V>(resolved, built.root, built.nextCounter);
+    return new PersistentMap<K, V>(resolved, buildRootFromEntries(entries, 0));
   }
 
   /** O(1). */
@@ -97,54 +89,43 @@ export class PersistentMap<K, V = K> implements PersistentMapContract<K, V> {
     return this._root === null;
   }
 
-  /** O(log n) expected: the value for `key`, or undefined when absent. */
+  /** O(log n): the value for `key`, or undefined when absent. */
   get(key: K): V | undefined {
     assertDefined(key, "key");
     return findNode(this.compare, this._root, key)?.value;
   }
 
-  /** O(log n) expected: membership test. */
+  /** O(log n): membership test. */
   has(key: K): boolean {
     assertDefined(key, "key");
     return findNode(this.compare, this._root, key) !== null;
   }
 
-  /** O(log n) expected: a new map with `key` replaced or inserted. */
+  /** O(log n): a new map with `key` replaced or inserted. */
   set(key: K, value: V): PersistentMap<K, V> {
     assertDefined(key, "key");
     assertDefined(value, "value");
-    const inserted = insertNode(
-      this.compare,
-      this._root,
-      key,
-      value,
-      widePriorityFor(this._counter),
-      0,
-    );
-    return new PersistentMap<K, V>(
-      this.compare,
-      inserted.root,
-      inserted.added ? this._counter + 1 : this._counter,
-    );
+    const inserted = insertNode(this.compare, this._root, key, value, 0);
+    return new PersistentMap<K, V>(this.compare, inserted.root);
   }
 
-  /** O(log n) expected: a new map without `key`; the receiver is returned when absent. */
+  /** O(log n): a new map without `key`; the receiver is returned when absent. */
   delete(key: K): PersistentMap<K, V> {
     assertDefined(key, "key");
     const removed = removeNode(this.compare, this._root, key, 0);
     if (!removed.deleted) {
       return this;
     }
-    return new PersistentMap<K, V>(this.compare, removed.root, this._counter);
+    return new PersistentMap<K, V>(this.compare, removed.root);
   }
 
-  /** O(log n) expected: the least entry. */
+  /** O(log n): the least entry. */
   min(): [K, V] | undefined {
     const node = minNode(this._root);
     return node === null ? undefined : [node.key, node.value];
   }
 
-  /** O(log n) expected: the greatest entry. */
+  /** O(log n): the greatest entry. */
   max(): [K, V] | undefined {
     const node = maxNode(this._root);
     return node === null ? undefined : [node.key, node.value];
@@ -169,12 +150,12 @@ export class PersistentMap<K, V = K> implements PersistentMapContract<K, V> {
     }
   }
 
-  /** O(n): ascending entries. */
+  /** O(n) total, O(log n) extra space: ascending entries. */
   entries(): IterableIterator<[K, V]> {
     return entriesOf(this._root);
   }
 
-  /** O(n) snapshot in ascending key order; the map is immutable. */
+  /** O(n) in ascending key order; the map is immutable, so iteration is never invalidated. */
   [Symbol.iterator](): IterableIterator<[K, V]> {
     return this.entries();
   }
@@ -184,7 +165,7 @@ export class PersistentMap<K, V = K> implements PersistentMapContract<K, V> {
     return Array.from(this.entries());
   }
 
-  /** O(n): BST order, heap order, cached sizes, and timestamps. */
+  /** O(n): BST order, AVL balance, cached heights and sizes, and timestamps. */
   validate(): true | string {
     return validateTree(this.compare, this._root);
   }

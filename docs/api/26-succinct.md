@@ -12,9 +12,10 @@ parentheses and LOUDS). Part 23's FM-index is built from these.
 ## Common API
 
 ```ts
-export interface BitVector {
+export interface BitVector extends Serializable {
   readonly length: number;
   readonly ones: number;
+  readonly zeros: number;
   readonly bitSize: number;
   get(i: number): 0 | 1;
   rank(i: number, bit?: 0 | 1): number;
@@ -22,7 +23,8 @@ export interface BitVector {
   validate(): true | string;
 }
 
-export interface WaveletTree {
+// Implemented by the WaveletTree and WaveletMatrix classes.
+export interface WaveletIndex extends Serializable {
   readonly length: number;
   readonly alphabetSize: number;
   readonly bitSize: number;
@@ -34,7 +36,7 @@ export interface WaveletTree {
   validate(): true | string;
 }
 
-export interface SuccinctTree {
+export interface SuccinctTree extends Serializable {
   readonly size: number;
   readonly root: number;
   readonly bitSize: number;
@@ -80,15 +82,16 @@ usual sense; each exposes its own counts, `bitSize`, and `validate()`.
 | `BalancedParenthesesTree` | O(n) | — | — | `parent`, `firstChild`, `nextSibling`, `subtreeSize`, `depth`, `lca` O(1) with a range min-max tree, O(log n) in the simple variant | 2n + o(n) |
 | `LoudsTree` | O(n) | — | — | `parent`, `firstChild`, `nextSibling`, `degree` O(1) | 2n + o(n) |
 
-Definitions: `n` = bit-vector length, sequence length, or node count; `m` =
-number of one bits; `σ` = alphabet size. Bits are packed into `Uint32Array`
+Definitions: `n` = bit-vector length, sequence length, or node count (for
+Elias-Fano, the universe size `U`, i.e. the length of the implied bit vector); `m` =
+number of one bits (Elias-Fano: number of stored values); `σ` = alphabet size. Bits are packed into `Uint32Array`
 words; the `o(n)` term is the rank/select directory.
 
 ### Notes
 
 - **Rank/select bit vector:** a two-level directory (superblocks and blocks)
   plus per-word popcount gives O(1) `rank`; `select` uses a sampled position
-  table and a bounded scan.
+  table and a binary search over the rank blocks between consecutive samples.
 - **Elias-Fano:** stores a sparse increasing sequence as high and low parts;
   `select` on ones is O(1), which makes it the preferred encoding for sorted
   integer sequences and posting lists.

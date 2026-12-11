@@ -18,7 +18,7 @@ export type Trajectory = readonly number[];   // polynomial coefficients, low de
 export interface KineticOptions {
   dimensions: number;
   degree?: number;        // maximum trajectory degree, default 1
-  epsilon?: number;       // root-finding tolerance
+  epsilon?: number;       // validate() event-time tolerance
 }
 
 export interface KineticStructure<T> {
@@ -93,8 +93,10 @@ O(log n).
   comparisons; its event count matches the tournament for linear motion.
 - **Kinetic convex hull:** the structure of Basch, Guibas, and Hershberger,
   built on kinetic tournaments over the dual envelope.
-- Event times are roots of polynomial differences; the solver uses closed forms
-  for degree 1 and 2 and bracketed Newton iteration above that.
+- Event times are roots of polynomial certificates; each is reported as the
+  first double at which the certificate's exact sign changes. Root estimates use
+  closed forms for degree 1 and 2 and derivative isolation with bisection above
+  that, and are then refined with exact sign tests.
 
 ## Example
 
@@ -142,12 +144,15 @@ in `O(nh)` per event instead of the `O(log² n)` tournament update of the fully
 optimized structure. That trade keeps correctness for arbitrary polynomial
 motion and is documented in `src/kinetic/README.md`.
 
-Certificates are generic polynomial differences. Degree 1 and 2 roots use closed
-forms; higher degrees are isolated by recursively finding derivative roots,
-bracketing monotone pieces, and bisecting. The right sign of a root is the sign
-of its lowest-order non-zero derivative, so tangencies are skipped and genuine
-sign changes are scheduled. Sign tests use a relative tolerance so roots found
-to within rounding error still apply the event they represent.
+Certificates are polynomials built exactly from trajectory coefficients. Sign
+tests are floating-point filtered and fall back to exact `BigInt` arithmetic, so
+every comparison is exact at double times. An event is the first double after
+`now` at which a certificate's exact right-limit sign fails; the solver isolates
+monotone runs through the derivative's sign changes, seeds each search with a
+floating-point root (cancellation-free quadratic formula, bisection above degree
+2), and bisects over the doubles with exact signs. Tangencies that do not change
+the exact sign produce no event, and a certificate re-checked at its failure
+time always sees the failure, so no tolerance is involved.
 
 `tests/unit/kinetic.test.ts` differential-tests all four structures against
 from-scratch recomputation over randomized operations, including flight-plan

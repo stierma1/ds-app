@@ -6,6 +6,7 @@ import {
   serializeRecord,
 } from "../core/index.ts";
 import { RankSelectBitVector } from "./bit-vector.ts";
+import { rebuildFromPayload } from "./payload.ts";
 
 function isArrayLike(value: unknown): value is ArrayLike<number> {
   return (
@@ -24,8 +25,12 @@ const MAX_UNIVERSE = 0x1_0000_0000;
  *
  * - `get(i)` is O(1) (`select` on the high bit vector plus a packed-low read),
  * - `select(k)` is O(1),
- * - `rank(x)` and `lowerBound(x)` are O(log m) through binary search, and
- * - space is `m log(U/m) + 2m + o(m)` bits, reported by {@link bitSize}.
+ * - `rank(x)` and `lowerBound(x)` are O(log(U/m)): the high part locates the bucket
+ *   of `x` in O(1) and only that bucket (at most `2^l` values) is binary-searched, and
+ * - space is `m log(U/m) + 2m + o(m)` bits, reported by {@link bitSize}: with
+ *   `l = floor(log2(U/m))` the low part is `m l` bits and the high part at most
+ *   `m + U / 2^l` bits, which together never exceed `m log(U/m) + 2m`; the `o(m)` term
+ *   is the high bit vector's rank/select directory.
  *
  * Values must fit in an unsigned 32-bit integer. `universe` defaults to
  * `last + 1` and must be strictly greater than every value.
@@ -58,7 +63,7 @@ export class EliasFanoSequence {
     this._lowValues = lowValues;
   }
 
-  /** O(n): builds the encoding; the input must be strictly increasing. */
+  /** O(m + U/2^l) = O(m): builds the encoding; the input must be strictly increasing. */
   static fromSequence(
     sequence: ArrayLike<number> | Iterable<number>,
     universe?: number,
@@ -264,19 +269,19 @@ export class EliasFanoSequence {
     return low;
   }
 
-  /** O(log m): largest stored value at most `value`, or `undefined`. */
+  /** O(log(U/m)): largest stored value at most `value`, or `undefined`. */
   predecessor(value: number): number | undefined {
     const count = this.rank(value);
     return count === 0 ? undefined : this.get(count - 1);
   }
 
-  /** O(log m): smallest stored value at least `value`, or `undefined`. */
+  /** O(log(U/m)): smallest stored value at least `value`, or `undefined`. */
   successor(value: number): number | undefined {
     const index = this.lowerBound(value);
     return index >= this._length ? undefined : this.get(index);
   }
 
-  /** O(n): a fresh array of the stored values. */
+  /** O(m): a fresh array of the stored values. */
   toArray(): number[] {
     const result = new Array<number>(this._length);
     for (let index = 0; index < this._length; index++) {
@@ -285,7 +290,7 @@ export class EliasFanoSequence {
     return result;
   }
 
-  /** O(n): serializes the values and the declared universe. */
+  /** O(m): serializes the values and the declared universe. */
   serialize(): string {
     return serializeRecord("EliasFanoSequence", {
       universe: this._universe,
@@ -293,7 +298,7 @@ export class EliasFanoSequence {
     });
   }
 
-  /** O(n): rebuilds and validates the encoding. */
+  /** O(m): rebuilds and validates the encoding; an invalid payload throws `TypeError`. */
   static deserialize(json: unknown): EliasFanoSequence {
     const record = parseSerialized(json, "EliasFanoSequence");
     const universe = readInteger(record, "universe");
@@ -302,10 +307,10 @@ export class EliasFanoSequence {
     for (let index = 0; index < raw.length; index++) {
       values[index] = readInteger({ values: raw[index] }, "values");
     }
-    return EliasFanoSequence.fromSequence(values, universe);
+    return rebuildFromPayload(() => EliasFanoSequence.fromSequence(values, universe));
   }
 
-  /** O(n): recomputes the high/low split and checks every value. */
+  /** O(m): recomputes the high/low split and checks every value. */
   validate(): true | string {
     const highStatus = this._high.validate();
     if (highStatus !== true) {
@@ -316,6 +321,18 @@ export class EliasFanoSequence {
     }
     if (this._high.length !== this._highLength) {
       return "high bit-vector length is stale";
+    }
+    if (this._length > 0) {
+      const expectedLowBits = Math.max(
+        0,
+        Math.min(31, Math.floor(Math.log2(this._universe / this._length))),
+      );
+      if (this._lowBits !== expectedLowBits || this._scale !== 2 ** this._lowBits) {
+        return "low-bit width does not match the universe and length";
+      }
+      if (this._highLength !== Math.floor(this._universe / this._scale) + this._length) {
+        return "high bit-vector length does not match the universe";
+      }
     }
     if (this._lowValues.length !== Math.ceil((this._length * this._lowBits) / 32)) {
       return "packed low words have the wrong length";

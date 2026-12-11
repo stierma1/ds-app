@@ -41,7 +41,7 @@ export abstract class DynamicForestBase<T> implements DynamicForest<T> {
   /** O(1): discards a node that `deleteNode` has already proven isolated. */
   protected abstract removeNode(id: NodeId): void;
 
-  /** O(log n) or O(1): updates the subclass aggregate after `set`. */
+  /** O(log n) amortized: updates the subclass aggregate after `set`. */
   protected abstract onValueChanged(id: NodeId): void;
 
   /** O(1): allocates a stable integer handle and stores `value`. */
@@ -147,7 +147,7 @@ export abstract class DynamicForestBase<T> implements DynamicForest<T> {
     this._treeCount = nodes - edges.length;
   }
 
-  /** O(n log n): serializes live nodes and the current rooted orientation. */
+  /** O(n log n) amortized: serializes live nodes and the current rooted orientation. */
   serialize(): string {
     const nodes: Array<[NodeId, T]> = [];
     for (const [id, value] of this._values) {

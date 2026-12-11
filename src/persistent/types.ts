@@ -25,9 +25,8 @@ export interface PersistentVector<T> extends Container<T> {
 }
 
 /**
- * Immutable double-ended queue. Endpoint reads and pushes are O(1); pops are
- * O(1) amortized because the two half-lists rebalance by splitting when one
- * side empties.
+ * Immutable double-ended queue (Okasaki's real-time deque). Every push, pop,
+ * and endpoint read is O(1) worst case, including on old versions.
  */
 export interface PersistentDeque<T> extends Container<T> {
   pushFront(value: T): PersistentDeque<T>;
@@ -39,8 +38,9 @@ export interface PersistentDeque<T> extends Container<T> {
 }
 
 /**
- * Immutable ordered map (path-copied treap). `set` and `delete` return a new
- * map that shares every untouched subtree with the receiver.
+ * Immutable ordered map (path-copied AVL tree). `set` and `delete` return a
+ * new map that shares every untouched subtree with the receiver; every
+ * operation is O(log n) worst case.
  */
 export interface PersistentMap<K, V = K> extends Container<[K, V]> {
   readonly compare: Comparator<K>;
@@ -60,8 +60,8 @@ export interface PersistentMap<K, V = K> extends Container<[K, V]> {
 export type VersionId = number;
 
 /**
- * Fat-node/node-copying ordered map: one object holds every version, each
- * addressed by a `VersionId`. Old versions stay readable and, for fully
+ * Versioned ordered map: one object holds every version, each addressed by a
+ * `VersionId` and stored as a path-copied AVL root. Old versions stay readable and, for fully
  * persistent implementations, updatable as the parent of a new version.
  */
 export interface VersionedMap<K, V = K> {

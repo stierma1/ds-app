@@ -1,11 +1,6 @@
-import { KineticBase, TIME_EPSILON } from "./base.ts";
+import { KineticBase } from "./base.ts";
 import type { KineticItem } from "./base.ts";
 import type { KineticEvent } from "./event-queue.ts";
-import {
-  firstRootWithRightSign,
-  rightSign,
-  subtractPolynomials,
-} from "./polynomial.ts";
 import type {
   KineticOptions,
   KineticSortedList as KineticSortedListContract,
@@ -46,32 +41,15 @@ export class KineticSortedList<T>
   }
 
   /**
-   * O(degree) right-limit comparison of two objects along coordinate 0, with
+   * Exact right-limit comparison of two objects along coordinate 0, with
    * identical trajectories ordered by ascending id.
    */
   private compareIds(left: number, right: number): number {
-    const difference = subtractPolynomials(
-      this.polynomial(left, 0),
-      this.polynomial(right, 0),
-    );
-    const position = rightSign(difference, this._now);
-    return position !== 0 ? position : left - right;
+    return this.compareAlongFirst(left, right);
   }
 
   private pairTime(left: number, right: number): number {
-    if (this.compareIds(left, right) > 0) {
-      return this._now;
-    }
-    const difference = subtractPolynomials(
-      this.polynomial(left, 0),
-      this.polynomial(right, 0),
-    );
-    return firstRootWithRightSign(
-      difference,
-      this._now,
-      TIME_EPSILON,
-      1,
-    );
+    return this.overtakeTime(left, right);
   }
 
   private schedulePair(left: number, right: number): void {
@@ -140,20 +118,13 @@ export class KineticSortedList<T>
     }
   }
 
+  /**
+   * Removes the object from the order and binary-searches it back in under the
+   * new trajectory: O(n) array shifting and O(1) certificate updates.
+   */
   protected onSetTrajectory(item: KineticItem<T>): void {
-    for (let index = 0; index + 1 < this._order.length; index++) {
-      this._events.cancel(
-        pairKey(this._order[index] as number, this._order[index + 1] as number),
-      );
-    }
-    this._order.sort((left, right) => this.compareIds(left, right));
-    this._order.forEach((id, index) => this._positions.set(id, index));
-    for (let index = 0; index + 1 < this._order.length; index++) {
-      this.schedulePair(
-        this._order[index] as number,
-        this._order[index + 1] as number,
-      );
-    }
+    this.onDelete(item);
+    this.onInsert(item.id);
   }
 
   protected processEvent(event: KineticEvent<SortedEvent>): boolean {
@@ -234,7 +205,6 @@ export class KineticSortedList<T>
       if (!expectedTimes.has(key)) {
         return `unexpected certificate ${key}`;
       }
-      void this._events.timeFor(key);
     }
     return true;
   }

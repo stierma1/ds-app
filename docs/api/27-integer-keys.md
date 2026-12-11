@@ -27,6 +27,7 @@ export interface IntegerMap<V = number> extends OrderedMap<number, V> {
 
 export interface IntegerPriorityQueue extends PriorityQueue<number> {
   readonly bits: number;
+  readonly universe: number;
   decreaseKey(oldKey: number, newKey: number): boolean;
 }
 ```

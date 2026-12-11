@@ -11,7 +11,11 @@ export interface KineticOptions {
   dimensions: number;
   /** Maximum polynomial degree of a trajectory; defaults to `1` (linear). */
   degree?: number;
-  /** Root-finding and event-comparison tolerance; defaults to `1e-9`. */
+  /**
+   * Relative tolerance `validate()` allows between a scheduled and a recomputed
+   * event time; defaults to `1e-9`. Event times themselves are exact: the first
+   * double at which a certificate's exact right-limit sign changes.
+   */
   epsilon?: number;
 }
 

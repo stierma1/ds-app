@@ -352,15 +352,21 @@ export class PlanarGraph {
    * coordinates are placeholders on the unit circle; the combinatorial
    * embedding (half-edges, faces, and Euler characteristic) is exact.
    *
-   * Throws `RangeError` when the rotation system is not symmetric or contains
-   * an invalid neighbour.
+   * O(V + E) expected. Throws `TypeError` when `vertexCount` or a neighbour is
+   * not an integer, and `RangeError` when `vertexCount` is negative, a
+   * neighbour is out of range, repeated, or the vertex itself, the rotation
+   * system is not symmetric, or it is not planar (some connected component
+   * violates Euler's formula `V - E + F = 2`).
    */
   static fromRotationSystem(
     vertexCount: number,
     rotation: ReadonlyArray<ReadonlyArray<number>>,
   ): PlanarGraph {
-    if (!Number.isInteger(vertexCount) || vertexCount < 0) {
-      throw new RangeError("vertexCount must be a non-negative integer");
+    if (typeof vertexCount !== "number" || !Number.isInteger(vertexCount)) {
+      throw new TypeError("vertexCount must be an integer");
+    }
+    if (vertexCount < 0) {
+      throw new RangeError("vertexCount must be non-negative");
     }
     if (rotation.length !== vertexCount) {
       throw new RangeError("rotation must have one entry per vertex");
@@ -382,12 +388,11 @@ export class PlanarGraph {
       const order = rotation[vertex] as ReadonlyArray<number>;
       const seen = new Set<number>();
       for (const neighbour of order) {
-        if (
-          !Number.isInteger(neighbour) ||
-          neighbour < 0 ||
-          neighbour >= vertexCount
-        ) {
-          throw new RangeError("rotation contains an invalid neighbour");
+        if (typeof neighbour !== "number" || !Number.isInteger(neighbour)) {
+          throw new TypeError("rotation neighbours must be integers");
+        }
+        if (neighbour < 0 || neighbour >= vertexCount) {
+          throw new RangeError("rotation contains an out-of-range neighbour");
         }
         if (neighbour === vertex) {
           throw new RangeError("rotation may not contain self-loops");
@@ -419,44 +424,52 @@ export class PlanarGraph {
       graph._outgoing.push([]);
     }
 
-    const undirected = new Map<string, [number, number]>();
-    for (let vertex = 0; vertex < vertexCount; vertex++) {
-      for (const neighbour of neighbourSets[vertex] as Set<number>) {
-        const lo = Math.min(vertex, neighbour);
-        const hi = Math.max(vertex, neighbour);
-        undirected.set(edgeKey(lo, hi), [lo, hi]);
+    // One half-edge pair per undirected edge, created when the lower endpoint
+    // lists it; `dart[v]` maps a neighbour w to the half-edge v -> w.
+    const undirected: Array<[number, number]> = [];
+    const dart: Array<Map<number, HalfEdgeId>> = Array.from(
+      { length: vertexCount },
+      () => new Map(),
+    );
+    for (let u = 0; u < vertexCount; u++) {
+      for (const v of neighbourSets[u] as Set<number>) {
+        if (v < u) {
+          continue;
+        }
+        const base = graph._halfEdges.length;
+        graph._halfEdges.push(
+          { origin: u, twin: base + 1, next: -1, prev: -1, face: -1, active: true },
+          { origin: v, twin: base, next: -1, prev: -1, face: -1, active: true },
+        );
+        graph._halfEdgeCount += 2;
+        (dart[u] as Map<number, HalfEdgeId>).set(v, base);
+        (dart[v] as Map<number, HalfEdgeId>).set(u, base + 1);
+        graph._edgeLookup.set(edgeKey(u, v), base);
+        undirected.push([u, v]);
       }
-    }
-
-    const dart = new Map<string, HalfEdgeId>();
-    for (const [u, v] of undirected.values()) {
-      const base = graph._halfEdges.length;
-      graph._halfEdges.push(
-        { origin: u, twin: base + 1, next: -1, prev: -1, face: -1, active: true },
-        { origin: v, twin: base, next: -1, prev: -1, face: -1, active: true },
-      );
-      graph._halfEdgeCount += 2;
-      dart.set(`${u},${v}`, base);
-      dart.set(`${v},${u}`, base + 1);
-      graph._edgeLookup.set(edgeKey(u, v), base);
     }
 
     for (let vertex = 0; vertex < vertexCount; vertex++) {
       const outgoing: HalfEdgeId[] = [];
+      const own = dart[vertex] as Map<number, HalfEdgeId>;
       for (const neighbour of rotation[vertex] as ReadonlyArray<number>) {
-        outgoing.push(dart.get(`${vertex},${neighbour}`) as HalfEdgeId);
+        outgoing.push(own.get(neighbour) as HalfEdgeId);
       }
       graph._outgoing[vertex] = outgoing;
       (graph._vertices[vertex] as VertexRecord).halfEdge = outgoing[0] ?? -1;
     }
 
-    for (let edge = 0; edge < graph._halfEdges.length; edge++) {
-      const record = graph._halfEdges[edge] as HalfEdgeRecord;
-      const target = (graph._halfEdges[record.twin] as HalfEdgeRecord).origin;
-      const order = rotation[target] as ReadonlyArray<number>;
-      const at = order.indexOf(record.origin);
-      const previous = order[(at - 1 + order.length) % order.length] as number;
-      record.next = dart.get(`${target},${previous}`) as HalfEdgeId;
+    // The half-edge u -> v continues with v -> w, where w precedes u in the
+    // rotation at v. Walking each rotation once keeps this O(V + E) (an
+    // `indexOf` per half-edge would be Θ(deg²) at a high-degree vertex).
+    for (let vertex = 0; vertex < vertexCount; vertex++) {
+      const outgoing = graph._outgoing[vertex] as HalfEdgeId[];
+      for (let at = 0; at < outgoing.length; at++) {
+        const leaving = outgoing[at] as HalfEdgeId;
+        const previous = outgoing[(at - 1 + outgoing.length) % outgoing.length] as HalfEdgeId;
+        const arriving = (graph._halfEdges[leaving] as HalfEdgeRecord).twin;
+        (graph._halfEdges[arriving] as HalfEdgeRecord).next = previous;
+      }
     }
     for (let edge = 0; edge < graph._halfEdges.length; edge++) {
       const next = (graph._halfEdges[edge] as HalfEdgeRecord).next;
@@ -480,7 +493,7 @@ export class PlanarGraph {
       }
       return root;
     };
-    for (const [u, v] of undirected.values()) {
+    for (const [u, v] of undirected) {
       const rootU = find(u);
       const rootV = find(v);
       if (rootU !== rootV) {
@@ -510,6 +523,31 @@ export class PlanarGraph {
       } while (current !== start);
       const origin = (graph._halfEdges[start] as HalfEdgeRecord).origin;
       cycles.push({ start, component: find(origin) });
+    }
+
+    // Euler's formula per component: a connected rotation system is planar
+    // exactly when V - E + F = 2. Reject higher-genus rotation systems instead
+    // of returning a PlanarGraph that fails its own validate().
+    const componentVertices = new Map<number, number>();
+    const componentEdges = new Map<number, number>();
+    const componentFaces = new Map<number, number>();
+    for (let vertex = 0; vertex < vertexCount; vertex++) {
+      const root = find(vertex);
+      componentVertices.set(root, (componentVertices.get(root) ?? 0) + 1);
+    }
+    for (const [u] of undirected) {
+      const root = find(u);
+      componentEdges.set(root, (componentEdges.get(root) ?? 0) + 1);
+    }
+    for (const cycle of cycles) {
+      componentFaces.set(cycle.component, (componentFaces.get(cycle.component) ?? 0) + 1);
+    }
+    for (const [root, edges] of componentEdges) {
+      const vertices = componentVertices.get(root) as number;
+      const facesOfComponent = componentFaces.get(root) ?? 0;
+      if (vertices - edges + facesOfComponent !== 2) {
+        throw new RangeError("rotation system is not planar (Euler's formula fails)");
+      }
     }
 
     const outerByComponent = new Set<number>();

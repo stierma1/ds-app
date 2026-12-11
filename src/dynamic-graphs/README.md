@@ -117,7 +117,7 @@ Notes:
 
 - **Connectivity:** the maintained spanning forest is stored in an Euler-tour
   tree. An insertion that joins two components becomes a forest edge. Deleting
-  a non-forest edge is O(1). Deleting a forest edge cuts the Euler-tour tree
+  a non-forest edge is O(1) expected. Deleting a forest edge cuts the Euler-tour tree
   and scans the smaller resulting side for a crossing edge; if one exists it
   becomes the replacement forest edge, otherwise the component splits.
 - **MSF:** each forest edge is represented by an auxiliary link-cut node whose
@@ -126,10 +126,12 @@ Notes:
   lighter. A tree-edge deletion scans the smaller side for the lightest crossing
   edge. A second Euler-tour tree tracks component sizes without mixing them
   into the weight aggregate.
-- **Incremental SSSP:** distances start from a Dijkstra table. An insertion
-  only lowers distances, so the affected rows are re-relaxed from the inserted
-  endpoints with a decrease-only heap; cost is proportional to the vertices
-  whose distance changes, not to the whole graph.
+- **Incremental SSSP:** distances start from a Dijkstra table built by the
+  first query. An insertion only lowers distances, so the affected rows are
+  re-relaxed from the inserted endpoints with a decrease-only heap; cost is
+  proportional to the vertices whose distance changes (and their incident
+  edges), not to the whole graph. A new endpoint extends the table in O(n)
+  instead of retiring it.
 - **Dynamic APSP:** a deletion can raise distances, so updates retire the
   table and the next query rebuilds every row by Dijkstra. Query-heavy
   workloads amortize the rebuild across all updates since the last query.
@@ -139,20 +141,25 @@ Notes:
 
 ## Validation details
 
-`validate()` checks the base multigraph first: vertex and incidence registries,
-live-edge symmetries, active counts, and stale incidence entries. Then each
-structure checks its own invariants:
+`validate()` checks the base multigraph first: vertex, incidence, and
+endpoint-pair registries, live-edge symmetries, active counts, and stale
+incidence or pair entries. Then each structure checks its own invariants:
 
 - `IncrementalConnectivity` rebuilds a union-find and compares the component
   count and every component size.
 - `DecrementalForestConnectivity` and `DynamicConnectivity` run the Euler-tour
-  forest's own validation, verify that the maintained edges are live and
-  acyclic, check the forest edge count `n - componentCount`, and compare every
-  component membership and size with a from-scratch union-find.
+  forest's own validation, verify that the maintained edges are live and are
+  exactly the edges of the Euler-tour forest, check the forest edge count
+  `n - componentCount`, and compare every component membership and size with
+  a from-scratch union-find.
 - `DynamicMSF` validates the link-cut forest and the auxiliary size forest,
-  checks that forest edges are live, acyclic, and span every component, and
+  checks that forest edges are live, acyclic, linked in both forests with
+  current edge-node values, and span every component of the graph, and
   compares the maintained weight with a from-scratch Kruskal reference.
-- `IncrementalSSSP` and `DynamicAPSP` rebuild all rows and compare every
+  Weights are summed exactly (a floating-point expansion), so `weight` never
+  drifts across insert/delete cycles and the comparisons are bit-exact.
+- `IncrementalSSSP` and `DynamicAPSP` rebuild all rows (without caching the
+  rebuild, so a retired table stays retired) and compare every
   distance, then verify that every reconstructed path has the correct
   endpoints and achieves its distance.
 

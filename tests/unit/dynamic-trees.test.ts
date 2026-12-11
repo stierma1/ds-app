@@ -5,11 +5,11 @@ import {
   EulerTourTree,
   LinkCutTree,
   TopTree,
-} from "../../src/index.ts";
+} from "../../src/dynamic-trees/index.ts";
 import type {
   DynamicTreeOptions,
   NodeId,
-} from "../../src/index.ts";
+} from "../../src/dynamic-trees/index.ts";
 
 const numericOptions: DynamicTreeOptions<number, number> = {
   measure: (value) => value,
@@ -600,7 +600,7 @@ test("validate reports stale aggregates and inconsistent parent pointers", () =>
   assert.notEqual(ett.validate(), true);
 });
 
-test("EulerTourTree rejects path queries and non-invertible monoids fall back", () => {
+test("EulerTourTree rejects path queries and non-invertible monoids answer subtree queries", () => {
   const ett = new EulerTourTree<number, number>({
     ...numericOptions,
     seed: 8,
@@ -643,4 +643,260 @@ test("long link-cut paths are built and queried without recursion", () => {
   forest.evert(previous);
   assert.equal(forest.pathAggregate(first, previous), count);
   assert.equal(forest.validate(), true);
+});
+
+type AnyForest = LinkCutTree<number, number> | TopTree<number, number>;
+
+/** Random link/cut/evert/pathUpdate log checked against effective values tracked by the model. */
+function fuzzLazySubtrees(
+  make: () => AnyForest,
+  fold: (values: readonly number[]) => number,
+  update: (value: number, delta: number) => number,
+  deltas: readonly number[],
+  seed: number,
+): void {
+  const random = seeded(seed);
+  const forest = make();
+  const model = new ModelForest();
+  for (let value = 1; value <= 9; value++) {
+    const id = forest.makeNode(value);
+    model.add(id, value);
+  }
+  const ids = [...model.values.keys()];
+  const effective = (nodes: readonly NodeId[]): number[] =>
+    nodes.map((id) => model.values.get(id) as number);
+  for (let step = 0; step < 250; step++) {
+    const operation = randomInt(random, 0, 99);
+    if (operation < 30) {
+      const child = choose(random, ids);
+      const parent = choose(random, ids);
+      assert.equal(forest.link(child, parent), model.link(child, parent));
+    } else if (operation < 40) {
+      const child = choose(random, ids);
+      assert.equal(forest.cut(child), model.cut(child));
+    } else if (operation < 50) {
+      const v = choose(random, ids);
+      forest.evert(v);
+      model.evert(v);
+    } else if (operation < 75) {
+      const a = choose(random, ids);
+      const b = choose(random, ids);
+      if (!model.connected(a, b)) {
+        continue;
+      }
+      const delta = choose(random, deltas);
+      forest.pathUpdate(a, b, delta);
+      for (const id of model.pathNodes(a, b)) {
+        model.set(id, update(model.values.get(id) as number, delta));
+      }
+    } else {
+      const v = choose(random, ids);
+      assert.equal(
+        forest.subtreeAggregate(v),
+        fold(effective(model.subtreeNodes(v))),
+        `subtree ${v} at step ${step}`,
+      );
+      assert.equal(
+        forest.treeAggregate(v),
+        fold(effective(model.treeNodes(v))),
+        `tree ${v} at step ${step}`,
+      );
+    }
+    assert.equal(forest.validate(), true, `validate at step ${step}`);
+  }
+}
+
+test("BUG: subtree and tree aggregates of a non-invertible monoid include lazy path updates", () => {
+  const minOptions: DynamicTreeOptions<number, number> = {
+    measure: (value) => value,
+    combine: (a, b) => Math.min(a, b),
+    identity: Infinity,
+    apply: (aggregate, delta) => aggregate + delta,
+  };
+  const min = (values: readonly number[]): number => Math.min(Infinity, ...values);
+  for (const seed of [1, 2, 3]) {
+    fuzzLazySubtrees(
+      () => new LinkCutTree<number, number>(minOptions),
+      min,
+      (value, delta) => value + delta,
+      [-3, -1, 2, 5],
+      seed,
+    );
+    fuzzLazySubtrees(
+      () => new TopTree<number, number>(minOptions),
+      min,
+      (value, delta) => value + delta,
+      [-3, -1, 2, 5],
+      seed + 10,
+    );
+  }
+});
+
+test("BUG: subtree aggregates stay exact under a non-additive lazy path update", () => {
+  const scaleOptions: DynamicTreeOptions<number, number> = {
+    ...numericOptions,
+    inverse: (value) => -value,
+    apply: (aggregate, delta) => aggregate * delta,
+  };
+  const sum = (values: readonly number[]): number =>
+    values.reduce((total, value) => total + value, 0);
+  for (const seed of [4, 5, 6]) {
+    fuzzLazySubtrees(
+      () => new LinkCutTree<number, number>(scaleOptions),
+      sum,
+      (value, delta) => value * delta,
+      [-1, 2],
+      seed,
+    );
+    fuzzLazySubtrees(
+      () => new TopTree<number, number>({ ...scaleOptions, inverse: undefined }),
+      sum,
+      (value, delta) => value * delta,
+      [-1, 2],
+      seed + 10,
+    );
+  }
+});
+
+test("BUG: pathUpdate composes pending deltas instead of queueing one per update", () => {
+  const forest = new LinkCutTree<number, number>({
+    ...numericOptions,
+    apply: (aggregate, delta, count) => aggregate + delta * count,
+    compose: (first, second) => first + second,
+  });
+  const ids: NodeId[] = [];
+  for (let index = 0; index < 512; index++) {
+    ids.push(forest.makeNode(1));
+    if (index > 0) {
+      forest.link(ids[index] as NodeId, ids[index - 1] as NodeId);
+    }
+  }
+  forest.pathAggregate(ids[0] as NodeId, ids[256] as NodeId);
+  for (let round = 0; round < 1000; round++) {
+    forest.pathUpdate(ids[0] as NodeId, ids[511] as NodeId, 1);
+  }
+  let longest = 0;
+  for (const node of (
+    forest as unknown as { nodes: Map<NodeId, { pending: unknown[] }> }
+  ).nodes.values()) {
+    longest = Math.max(longest, node.pending.length);
+  }
+  assert.ok(longest <= 1, `a node queues ${longest} pending deltas`);
+  assert.equal(forest.pathAggregate(ids[0] as NodeId, ids[511] as NodeId), 512 * 1001);
+  assert.equal(forest.validate(), true);
+});
+
+test("BUG: validate detects a wrong path-parent pointer", () => {
+  const forest = new LinkCutTree<number, number>(numericOptions);
+  const a = forest.makeNode(1);
+  const b = forest.makeNode(2);
+  const c = forest.makeNode(3);
+  const stray = forest.makeNode(4);
+  forest.link(b, a);
+  forest.link(c, a);
+  forest.findRoot(b); // b's path is preferred, so c hangs off a by a path-parent pointer
+  type Raw = { parent: unknown; left: unknown; right: unknown };
+  const nodes = (forest as unknown as { nodes: Map<NodeId, Raw> }).nodes;
+  const cNode = nodes.get(c) as Raw;
+  const owner = cNode.parent as Raw;
+  assert.equal(owner, nodes.get(a));
+  assert.ok(owner.left !== cNode && owner.right !== cNode, "c is a hanging path");
+  assert.equal(forest.validate(), true);
+  cNode.parent = nodes.get(b);
+  assert.notEqual(forest.validate(), true, "path-parent to the wrong node of the same tree");
+  cNode.parent = nodes.get(stray);
+  assert.notEqual(forest.validate(), true, "path-parent into another tree");
+});
+
+test("BUG: validate detects a stale virtual subtree size and aggregate", () => {
+  const forest = new TopTree<number, number>(numericOptions);
+  const a = forest.makeNode(1);
+  const b = forest.makeNode(2);
+  const c = forest.makeNode(3);
+  forest.link(b, a);
+  forest.link(c, a);
+  forest.findRoot(b);
+  type Raw = { virtualSize: number; fullSize: number; virtualAggregate: number };
+  const aNode = (forest as unknown as { nodes: Map<NodeId, Raw> }).nodes.get(a) as Raw;
+  assert.equal(forest.validate(), true);
+  aNode.virtualSize += 1;
+  aNode.fullSize += 1;
+  assert.notEqual(forest.validate(), true, "stale virtual size");
+  aNode.virtualSize -= 1;
+  aNode.fullSize -= 1;
+  assert.equal(forest.validate(), true);
+  aNode.virtualAggregate += 5;
+  assert.notEqual(forest.validate(), true, "stale virtual aggregate");
+});
+
+test("BUG: repeated parent() on a deep node is amortized logarithmic", () => {
+  const count = 60_000;
+  const forest = new LinkCutTree<number, number>(numericOptions);
+  const ids: NodeId[] = [];
+  for (let index = 0; index < count; index++) {
+    ids.push(forest.makeNode(1));
+  }
+  for (let index = count - 1; index > 0; index--) {
+    forest.link(ids[index] as NodeId, ids[index - 1] as NodeId);
+  }
+  const deepest = ids[count - 1] as NodeId;
+  const start = performance.now();
+  for (let round = 0; round < 4000; round++) {
+    assert.equal(forest.parent(deepest), ids[count - 2]);
+  }
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < 150, `4000 parent() calls took ${elapsed.toFixed(0)} ms`);
+});
+
+test("BUG: subtree aggregates of a non-invertible monoid are logarithmic", () => {
+  const count = 20_000;
+  const minOptions: DynamicTreeOptions<number, number> = {
+    measure: (value) => value,
+    combine: (a, b) => Math.min(a, b),
+    identity: Infinity,
+  };
+  for (const forest of [
+    new EulerTourTree<number, number>(minOptions),
+    new TopTree<number, number>(minOptions),
+  ]) {
+    const ids: NodeId[] = [];
+    for (let index = 0; index < count; index++) {
+      ids.push(forest.makeNode(index));
+      if (index > 0) {
+        forest.link(ids[index] as NodeId, ids[index - 1] as NodeId);
+      }
+    }
+    const start = performance.now();
+    for (let round = 0; round < 1000; round++) {
+      assert.equal(forest.subtreeAggregate(ids[1] as NodeId), 1);
+      assert.equal(forest.treeAggregate(ids[count - 1] as NodeId), 0);
+    }
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 150, `2000 aggregate queries took ${elapsed.toFixed(0)} ms`);
+  }
+});
+
+test("BUG: validate does not false-fail on a signed-zero aggregate", () => {
+  // A lazy scale by -1 leaves -0 in a cached aggregate whose recomputation is +0.
+  const forest = new LinkCutTree<number, number>({
+    ...numericOptions,
+    apply: (aggregate, delta) => aggregate * delta,
+  });
+  for (let value = 1; value <= 7; value++) {
+    forest.makeNode(value);
+  }
+  const log =
+    "L2,1 L0,1 L5,0 E4 E4 L1,0 U2,2,-1 E1 L1,0 L2,3 L0,1 U2,0,2 L5,1 L0,1 " +
+    "L3,3 L3,0 E2 L2,0 E5 L4,2 E3 L0,3 U2,3,-1";
+  for (const entry of log.split(" ")) {
+    const [x, y, z] = entry.slice(1).split(",").map(Number) as [number, number, number];
+    if (entry[0] === "L") {
+      forest.link(x, y);
+    } else if (entry[0] === "E") {
+      forest.evert(x);
+    } else {
+      forest.pathUpdate(x, y, z);
+    }
+    assert.equal(forest.validate(), true, entry);
+  }
 });

@@ -2,7 +2,8 @@ import type { Serializable } from "../core/index.ts";
 
 /**
  * Rank/select bit vector: a static sequence of bits with constant-time rank and
- * constant-time (or directory-bounded) select. Positions are 0-based; `rank(i)` counts
+ * select that is O(1) with a select directory or O(log n) by binary search over rank
+ * blocks. Positions are 0-based; `rank(i)` counts
  * bits in the half-open prefix `[0, i)` and `select(k)` returns the position of the
  * k-th occurrence (0-based) or `undefined` past the end.
  */

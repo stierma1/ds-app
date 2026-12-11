@@ -75,21 +75,29 @@ function topOfStack(stack: ConflictPair[]): ConflictPair | undefined {
   return stack.length === 0 ? undefined : stack[stack.length - 1];
 }
 
-/** Cyclic neighbour order in counterclockwise direction. */
+/**
+ * Cyclic neighbour order in counterclockwise direction. Each vertex keeps a
+ * circular doubly linked list keyed by neighbour, so every insertion is O(1)
+ * expected (an array `indexOf` + `splice` would cost O(deg) per insertion and
+ * Θ(deg²) on a high-degree vertex).
+ */
 class RotationBuilder {
-  readonly orders: number[][];
+  private readonly after: Array<Map<number, number>>;
+  private readonly before: Array<Map<number, number>>;
   private readonly leftmost: Array<number | null>;
 
   constructor(vertexCount: number) {
-    this.orders = Array.from({ length: vertexCount }, () => []);
+    this.after = Array.from({ length: vertexCount }, () => new Map());
+    this.before = Array.from({ length: vertexCount }, () => new Map());
     this.leftmost = new Array<number | null>(vertexCount).fill(null);
   }
 
   /** Mirrors `add_half_edge(..., cw=leftmost)`: inserts counterclockwise after it. */
   addFirst(vertex: number, neighbour: number): void {
-    const order = this.orders[vertex] as number[];
-    if (order.length === 0) {
-      order.push(neighbour);
+    const after = this.after[vertex] as Map<number, number>;
+    if (after.size === 0) {
+      after.set(neighbour, neighbour);
+      (this.before[vertex] as Map<number, number>).set(neighbour, neighbour);
       this.leftmost[vertex] = neighbour;
       return;
     }
@@ -99,12 +107,16 @@ class RotationBuilder {
 
   /** `cw=reference` in the reference implementation. */
   insertAfter(vertex: number, reference: number, neighbour: number): void {
-    const order = this.orders[vertex] as number[];
-    const at = order.indexOf(reference);
-    if (at < 0) {
+    const after = this.after[vertex] as Map<number, number>;
+    const before = this.before[vertex] as Map<number, number>;
+    const successor = after.get(reference);
+    if (successor === undefined) {
       throw new Error("invalid rotation reference");
     }
-    order.splice(at + 1, 0, neighbour);
+    after.set(reference, neighbour);
+    before.set(neighbour, reference);
+    after.set(neighbour, successor);
+    before.set(successor, neighbour);
     if (this.leftmost[vertex] === reference) {
       this.leftmost[vertex] = neighbour;
     }
@@ -112,12 +124,35 @@ class RotationBuilder {
 
   /** `ccw=reference` in the reference implementation. */
   insertBefore(vertex: number, reference: number, neighbour: number): void {
-    const order = this.orders[vertex] as number[];
-    const at = order.indexOf(reference);
-    if (at < 0) {
+    const before = this.before[vertex] as Map<number, number>;
+    const predecessor = before.get(reference);
+    if (predecessor === undefined) {
       throw new Error("invalid rotation reference");
     }
-    order.splice(at, 0, neighbour);
+    const after = this.after[vertex] as Map<number, number>;
+    after.set(predecessor, neighbour);
+    before.set(neighbour, predecessor);
+    after.set(neighbour, reference);
+    before.set(reference, neighbour);
+  }
+
+  /** The cyclic orders as arrays, in O(V + E). */
+  orders(): number[][] {
+    const result: number[][] = [];
+    for (let vertex = 0; vertex < this.after.length; vertex++) {
+      const after = this.after[vertex] as Map<number, number>;
+      const order: number[] = [];
+      const start = this.leftmost[vertex];
+      if (start !== null) {
+        let current = start;
+        do {
+          order.push(current);
+          current = after.get(current) as number;
+        } while (current !== start && order.length <= after.size);
+      }
+      result.push(order);
+    }
+    return result;
   }
 }
 
@@ -555,15 +590,19 @@ function runPlanarity(
   for (const root of state.roots) {
     embedDepthFirst(state, root, rotation);
   }
-  return rotation.orders;
+  return rotation.orders();
 }
 
 const OBSTRUCTION_EDGE_LIMIT = 500;
 
 /**
- * Tests planarity with the linear-time left-right algorithm of Brandes. A
- * planar result carries a rotation system; a non-planar result carries a
- * minimal Kuratowski subdivision when the graph is small enough to extract one.
+ * Tests planarity with the left-right algorithm of Brandes: O((V + E) log V)
+ * (the log factor is the nesting-depth sort) after rejecting
+ * simple graphs with E > 3V − 6. The graph is treated as undirected;
+ * self-loops and parallel edges are ignored. A planar result carries the
+ * rotation system as a `PlanarGraph`; a non-planar result carries a minimal
+ * Kuratowski subdivision (found by greedy edge deletion) when the simple graph
+ * has at most 500 edges.
  */
 export function testPlanarity(graph: Graph): PlanarityResult {
   const vertices = [...graph.vertices()];

@@ -2,12 +2,12 @@ import { LinkCutTree } from "./link-cut-tree.ts";
 import type { DynamicTreeOptions, NodeId, PathForest, SubtreeForest } from "./types.ts";
 
 /**
- * Top tree reference built over the preferred-path machinery of `LinkCutTree`, following Tarjan and
- * Werneck. It exposes both the path interface (`pathAggregate`, `pathUpdate`, `lca`, `evert`) and
- * the subtree interface (`reroot`, `subtreeAggregate`, `treeAggregate`, `subtreeSize`).
- *
- * Path aggregates retain amortized O(log n) bounds. Subtree and tree aggregates use the explicit
- * adjacency walk inherited from the link-cut base and are exact for stored values.
+ * Top tree built over the preferred-path machinery of `LinkCutTree`, following Tarjan and Werneck:
+ * preferred paths are the compress trees and each node's hanging subtrees form its rake tree (a
+ * splay tree of subtree totals, or a `combine`/`inverse` summary when an inverse is supplied). It
+ * exposes both the path interface (`pathAggregate`, `pathUpdate`, `lca`, `evert`) and the subtree
+ * interface (`reroot`, `subtreeAggregate`, `treeAggregate`, `subtreeSize`), all O(log n) amortized
+ * for any monoid; subtree and tree aggregates combine nodes in an unspecified order.
  */
 export class TopTree<T, A>
   extends LinkCutTree<T, A>
@@ -18,7 +18,7 @@ export class TopTree<T, A>
     super(options);
   }
 
-  /** O(n log n): restores a serialized top tree. */
+  /** O(n log n) amortized: restores a serialized top tree. */
   static override deserialize<T, A>(
     json: unknown,
     options: DynamicTreeOptions<T, A>,

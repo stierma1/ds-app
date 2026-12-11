@@ -25,7 +25,7 @@ type Trajectory = readonly number[]; // coefficients, low degree first
 interface KineticOptions {
   dimensions: number;
   degree?: number;    // maximum trajectory degree, default 1
-  epsilon?: number;   // root-finding tolerance, default 1e-9
+  epsilon?: number;   // validate() event-time tolerance, default 1e-9
 }
 
 interface KineticStructure<T> {
@@ -75,9 +75,9 @@ implements `KineticConvexHullContract<T>`.
   identical forever. The tournament and heap choose the larger id as the
   maximum under an exact tie.
 - **Flight plans.** `setTrajectory` replaces an object's motion at the current
-  time and reschedules every affected certificate. The sorted list and the hull
-  repair their full attribute; the tournament and heap repair a single
-  root-to-leaf path.
+  time and reschedules every affected certificate. The sorted list removes the
+  object and binary-searches it back in (O(1) certificates); the tournament and
+  heap repair a single root-to-leaf path; the hull rebuilds.
 - **Determinism.** Every certificate is keyed by the objects it protects, so
   simultaneous events are processed in a stable order and a failure is applied
   at most once.
@@ -144,16 +144,23 @@ structure, but it remains correct for arbitrary polynomial motion.
 - **Event queue.** Certificates live in a binary min-heap keyed by failure time.
   Each key carries a monotonic token, so rescheduling or cancelling invalidates
   older heap entries lazily; `pendingEvents` counts live certificates, not stale
-  heap entries.
-- **Root finding.** A certificate is a polynomial difference. Degree 1 and 2
-  roots use closed forms; higher degrees are isolated by recursively finding the
-  roots of the derivative, bracketing the monotone pieces, and bisecting. The
-  right sign of a root is the sign of its lowest-order non-zero derivative, so
-  tangencies (even multiplicity) are skipped and genuine sign changes are
-  scheduled at the correct time.
-- **Numerical zero.** Sign tests use a relative tolerance, so a root computed to
-  within rounding error is still treated as the event it represents rather than
-  as a tiny counter-sign that would leave a stale attribute.
+  heap entries. When stale entries outnumber live ones the heap is rebuilt from
+  the live entries, keeping its space O(pending).
+- **Exact predicates.** A certificate is a polynomial built from trajectory
+  coefficients by subtraction and multiplication. Every sign test evaluates it
+  in floating point with a rigorous error bound and falls back to exact
+  `BigInt` arithmetic on the dyadic coefficients only when the bound cannot
+  decide, so comparisons are exact at every double time and identical
+  trajectories are recognized exactly.
+- **Event times.** A certificate fails at the first double after `now` where
+  the exact right-limit sign of its polynomial turns to the failing sign. The
+  solver splits time into runs where the polynomial is monotone (between the
+  sign changes of its derivative, found recursively) and locates each change
+  by galloping from a floating-point root estimate (cancellation-free quadratic
+  formula, or derivative isolation plus bisection above degree 2) and then
+  bisecting over the bit patterns of the doubles. Tangencies that do not change
+  the exact sign produce no event, and re-checking a certificate at its own
+  failure time always sees it failed, so no tolerance is needed.
 - **Sorted list.** Binary search inserts by the right-limit comparator; an event
   swaps two neighbors and reschedules the three certificates around them. Newly
   adjacent pairs that are already inverted at the event time are scheduled
@@ -161,18 +168,20 @@ structure, but it remains correct for arbitrary polynomial motion.
 - **Tournament.** Leaves hold ids and internal nodes hold the winning id. A
   failure changes one node and propagates to the root, refreshing one
   certificate per level; the bracket doubles its capacity and relayouts when it
-  fills.
+  fills, and halves it once at most a quarter of the leaves are live.
 - **Heap.** Certificates are indexed by child position. Inserting sifts up,
   deleting replaces the hole with the last element and sifts, and an event
   swaps the parent and child then repairs the local path. Because certificates
   are keyed by position, unaffected subtrees are untouched.
 - **Convex hull.** Points are ordered by the right-limit `(x, y)` comparator and
   the hull is built with Andrew's monotone chain using right-limit orientations,
-  which resolves collinear input deterministically. `hull()` rotates the cycle
+  which resolves collinear input deterministically. Of objects with identical
+  trajectories only the smallest id can be a vertex. `hull()` rotates the cycle
   to the lexicographically smallest vertex at `now` so output is canonical.
 - **Validation.** `validate()` checks the registry and every trajectory, then
   recomputes the attribute from scratch and every certificate at `now`. It also
-  reports certificates that are stale or missing, without mutating anything.
+  reports certificates that are stale or missing, without mutating anything,
+  and reports (rather than throws on) ids that are not registered.
 
 ## Tests and benchmarks
 
@@ -180,7 +189,9 @@ structure, but it remains correct for arbitrary polynomial motion.
 heap, and hull against from-scratch reference models over randomized operations,
 including flight-plan updates, insertion and deletion, exact ties, simultaneous
 crossings, collinear and duplicate hull points, and the degenerate empty and
-single-object cases. It also checks the right-limit tie rules, event counting,
+single-object cases. Regression tests pin the numerical cases: quadratic
+cancellation, near-tangency comparisons, wide root brackets, and tiny leading
+coefficients. It also checks the right-limit tie rules, event counting,
 argument errors, and corruption detection for a stale order, a wrong tournament
 winner, a violated heap, a wrong hull, and a missing certificate.
 

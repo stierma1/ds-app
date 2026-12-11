@@ -14,17 +14,26 @@ export interface AggregateOptions<T, A> {
 }
 
 /**
- * Constructor options shared by the dynamic forests. `seed` fixes the Euler-tour treap
- * priorities; `equals` is used by `validate()` to compare aggregates (defaults to `Object.is`).
+ * Constructor options shared by the dynamic forests.
+ *
+ * - `equals` is used by `validate()` to compare a cached aggregate with its recomputation
+ *   (defaults to SameValueZero; pass a tolerance for floating-point monoids).
+ * - `compose(first, second)` merges two pending lazy deltas into one delta whose `apply` equals
+ *   applying `first` and then `second`. With it every node holds at most one pending delta, which
+ *   is what keeps `pathUpdate` and every later operation within their amortized O(log n) bounds;
+ *   without it deltas are queued per node and a node's queue grows with the number of updates.
+ * - `inverse` is an optional shortcut for the virtual-subtree augmentation: with it a node keeps
+ *   the aggregate of its hanging subtrees by `combine`/`inverse` in O(1); without it the hanging
+ *   subtrees are kept in a per-node splay tree. Either way subtree and tree aggregates are
+ *   O(log n) amortized and combine nodes in an unspecified order, so they are meaningful for
+ *   commutative monoids.
+ * - `seed` is accepted for API symmetry with randomized structures; the forests are deterministic
+ *   and do not use it.
  */
 export interface DynamicTreeOptions<T, A> extends AggregateOptions<T, A> {
   seed?: number;
   equals?: (x: A, y: A) => boolean;
-  /**
-   * Inverse used by the subtree augmentation of the link-cut tree and top tree. When omitted, a
-   * numeric monoid with `identity === 0` defaults to negation; other monoids without an inverse fall
-   * back to a reference walk for subtree queries.
-   */
+  compose?: (first: A, second: A) => A;
   inverse?: (value: A) => A;
 }
 

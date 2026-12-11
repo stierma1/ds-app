@@ -456,3 +456,199 @@ test("versioned map validation detects a stale timestamp and a broken version li
   last.reverse();
   assert.throws(() => FullyPersistentMap.deserialize(unsorted), TypeError);
 });
+
+interface ShapeNode {
+  left: ShapeNode | null;
+  right: ShapeNode | null;
+}
+
+function treeHeight(root: ShapeNode | null): number {
+  let height = 0;
+  const stack: Array<[ShapeNode | null, number]> = [[root, 1]];
+  while (stack.length > 0) {
+    const [node, depth] = stack.pop() as [ShapeNode | null, number];
+    if (node === null) {
+      continue;
+    }
+    height = Math.max(height, depth);
+    stack.push([node.left, depth + 1], [node.right, depth + 1]);
+  }
+  return height;
+}
+
+/** The deterministic SplitMix priority the original treap assigned to insertion `counter`. */
+function legacyTreapPriority(counter: number): number {
+  const round = (input: number): number => {
+    let value = (input + 0x9e37_79b9) >>> 0;
+    value = Math.imul(value ^ (value >>> 16), 0x21f0_aaad) >>> 0;
+    value = Math.imul(value ^ (value >>> 15), 0x735a_2d97) >>> 0;
+    return (value ^ (value >>> 15)) >>> 0;
+  };
+  return round(counter) * 0x20_0000 + (round(counter ^ 0x85eb_ca6b) >>> 11);
+}
+
+test("BUG: persistent maps stay O(log n) deep for keys inserted in priority order", () => {
+  // Keys whose order matches the deterministic treap priority stream turned the
+  // treap into a path: O(n) updates and reads although the table promises a
+  // worst-case O(log n).
+  const n = 2000;
+  const order = Array.from({ length: n }, (_, counter) => counter).sort(
+    (left, right) => legacyTreapPriority(left) - legacyTreapPriority(right),
+  );
+  const rank = new Array<number>(n);
+  order.forEach((counter, position) => {
+    rank[counter] = position;
+  });
+  const bound = Math.ceil(1.45 * Math.log2(n + 2));
+
+  let map = PersistentMap.empty<number, number>((left, right) => left - right);
+  const history = new FullyPersistentMap<number, number>((left, right) => left - right);
+  for (let counter = 0; counter < n; counter++) {
+    map = map.set(rank[counter] as number, counter);
+    history.set(rank[counter] as number, counter);
+  }
+  const mapRoot = (map as unknown as { _root: ShapeNode | null })._root;
+  const historyRoot = (history as unknown as { _roots: Array<ShapeNode | null> })._roots[
+    history.latest
+  ] as ShapeNode | null;
+  assert.ok(treeHeight(mapRoot) <= bound, `PersistentMap height ${treeHeight(mapRoot)} > ${bound}`);
+  assert.ok(
+    treeHeight(historyRoot) <= bound,
+    `FullyPersistentMap height ${treeHeight(historyRoot)} > ${bound}`,
+  );
+  assert.equal(map.validate(), true);
+  assert.equal(history.validate(), true);
+});
+
+test("BUG: PersistentDeque pops stay O(1) when the same old version is popped repeatedly", () => {
+  // Split-on-empty rebalancing is only amortized for single-threaded use: a
+  // version whose popping half is about to empty paid an O(n) rebuild on every
+  // pop, so reusing it (which persistence allows) made pops O(n) each.
+  const n = 100_000;
+  const repeats = 300;
+  let frontOnly = PersistentDeque.empty<number>();
+  let backHeavy = PersistentDeque.empty<number>();
+  for (let value = 0; value < n; value++) {
+    frontOnly = frontOnly.pushFront(value);
+    backHeavy = backHeavy.pushBack(value);
+  }
+  const started = performance.now();
+  for (let attempt = 0; attempt < repeats; attempt++) {
+    assert.equal(frontOnly.popBack().back(), 1);
+    assert.equal(backHeavy.popFront().front(), 1);
+    assert.equal(frontOnly.pushFront(-1).popBack().back(), 1);
+    assert.equal(backHeavy.pushBack(-1).popFront().front(), 1);
+  }
+  const elapsed = performance.now() - started;
+  assert.ok(elapsed < 150, `${4 * repeats} pops took ${elapsed.toFixed(1)} ms`);
+  assert.equal(frontOnly.size, n);
+  assert.equal(backHeavy.toArray()[n - 1], n - 1);
+});
+
+test("BUG: PersistentDeque.validate rejects a non-empty deque whose front half is empty", () => {
+  // popFront dereferences the front half, so a deque with every value in the
+  // back half crashes; validate() must report that state instead of `true`.
+  const source = PersistentDeque.from([1, 2, 3, 4]);
+  assert.equal(source.validate(), true);
+  const empty = PersistentDeque.empty<number>() as unknown as Record<string, unknown>;
+  const corrupt = Object.assign(Object.create(PersistentDeque.prototype), source, {
+    _front: empty._front,
+    _frontSchedule: empty._frontSchedule,
+    _frontSize: 0,
+  }) as PersistentDeque<number>;
+  assert.equal(corrupt.size, 2);
+  assert.equal(typeof corrupt.validate(), "string");
+  const lying = Object.assign(Object.create(PersistentDeque.prototype), source, {
+    _backSize: 5,
+  }) as PersistentDeque<number>;
+  assert.equal(typeof lying.validate(), "string");
+});
+
+test("BUG: versioned map validate() visits each shared node once, not once per version", () => {
+  // Validation re-walked every version's whole tree, O(versions x n) instead of
+  // linear in the stored nodes, so long histories took quadratic time.
+  const history = new PartiallyPersistentMap<number, number>((left, right) => left - right);
+  for (let key = 0; key < 12_000; key++) {
+    history.set(key, key);
+  }
+  const started = performance.now();
+  assert.equal(history.validate(), true);
+  const elapsed = performance.now() - started;
+  assert.ok(elapsed < 150, `validate took ${elapsed.toFixed(1)} ms`);
+});
+
+test("space per update stays within the documented O(log n) node bound", () => {
+  // Versioned maps stamp every node an update creates with the new version id,
+  // so the nodes stamped `v` reachable from version v are exactly its copies.
+  interface StampedNode extends ShapeNode {
+    version: number;
+    left: StampedNode | null;
+    right: StampedNode | null;
+  }
+  const random = seeded(0x28_0009);
+  const history = new FullyPersistentMap<number, number>((left, right) => left - right);
+  const roots = (history as unknown as { _roots: Array<StampedNode | null> })._roots;
+  let worst = 0;
+  for (let step = 0; step < 4000; step++) {
+    const source = random() < 0.2 ? randomInt(random, 0, history.latest) : history.latest;
+    const key = randomInt(random, 0, 3000);
+    const version =
+      random() < 0.7 ? history.set(key, step, source) : history.delete(key, source);
+    const bound = 1.5 * Math.log2(history.size(source) + 2) + 4;
+    let created = 0;
+    const stack: Array<StampedNode | null> = [roots[version] ?? null];
+    while (stack.length > 0) {
+      const node = stack.pop() as StampedNode | null;
+      if (node === null || node.version !== version) {
+        continue;
+      }
+      created++;
+      stack.push(node.left, node.right);
+    }
+    worst = Math.max(worst, created / bound);
+    assert.ok(created <= bound, `version ${version} copied ${created} nodes (bound ${bound})`);
+  }
+  assert.ok(worst > 0);
+
+  // Vector updates copy at most one node per trie level plus the tail.
+  interface TrieNode {
+    array: unknown[];
+  }
+  const reachable = (vector: PersistentVector<number>): Set<unknown> => {
+    const internal = vector as unknown as { _root: TrieNode; _tail: unknown[]; _shift: number };
+    const found = new Set<unknown>([internal._tail]);
+    const stack: Array<[TrieNode, number]> = [[internal._root, internal._shift]];
+    while (stack.length > 0) {
+      const [node, level] = stack.pop() as [TrieNode, number];
+      found.add(node);
+      if (level > 0) {
+        for (const child of node.array) {
+          if (child !== null && child !== undefined) {
+            stack.push([child as TrieNode, level - 5]);
+          }
+        }
+      }
+    }
+    return found;
+  };
+  let vector = PersistentVector.from(Array.from({ length: 33_000 }, (_, index) => index));
+  for (let step = 0; step < 200; step++) {
+    const before = reachable(vector);
+    const choice = step % 3;
+    const next =
+      choice === 0
+        ? vector.set(randomInt(random, 0, vector.size - 1), -step)
+        : choice === 1
+          ? vector.push(step)
+          : vector.pop();
+    let fresh = 0;
+    for (const part of reachable(next)) {
+      if (!before.has(part)) {
+        fresh++;
+      }
+    }
+    const depth = (next as unknown as { _shift: number })._shift / 5 + 1;
+    assert.ok(fresh <= depth + 2, `vector update created ${fresh} nodes at depth ${depth}`);
+    vector = next;
+  }
+});

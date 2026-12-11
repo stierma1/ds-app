@@ -1,7 +1,11 @@
 import { assertInteger } from "../core/container.ts";
 import { EventQueue } from "./event-queue.ts";
 import type { KineticEvent } from "./event-queue.ts";
-import { evaluatePolynomial } from "./polynomial.ts";
+import {
+  CertificatePolynomial,
+  evaluatePolynomial,
+  nextSignTime,
+} from "./polynomial.ts";
 import type { KineticOptions, KineticStructure, Trajectory } from "./types.ts";
 
 /** Internal record for one moving object. */
@@ -9,14 +13,14 @@ export interface KineticItem<T> {
   readonly id: number;
   readonly value: T;
   trajectories: number[][];
+  /** Exact certificate forms of `trajectories`, built on first use. */
+  certificates?: CertificatePolynomial[] | undefined;
 }
 
 /** Default polynomial degree when the caller does not supply one. */
 export const DEFAULT_DEGREE = 1;
-/** Default tolerance for root finding and event comparisons. */
+/** Default relative tolerance `validate()` allows between a scheduled and a recomputed event time. */
 export const DEFAULT_EPSILON = 1e-9;
-/** Absolute slack used when deciding whether a root is strictly after `now`. */
-export const TIME_EPSILON = 1e-12;
 
 function assertTrajectories(
   trajectory: readonly Trajectory[],
@@ -153,7 +157,11 @@ export abstract class KineticBase<T, E> implements KineticStructure<T> {
     return id;
   }
 
-  /** O(1) expected in the registry; subclasses repair their attribute in O(log n) or O(n). */
+  /**
+   * O(1) expected in the registry; the subclass repairs its attribute (sorted
+   * list O(n) array shifting with O(1) certificates, tournament and heap
+   * O(log n), hull an O(nh) rebuild).
+   */
   delete(id: number): boolean {
     assertInteger(id, "id");
     const item = this._items.get(id);
@@ -172,7 +180,10 @@ export abstract class KineticBase<T, E> implements KineticStructure<T> {
     return true;
   }
 
-  /** O(n) in the number of affected certificates. */
+  /**
+   * Flight-plan update at `now`: replaces the object's trajectories and
+   * reschedules the affected certificates (same costs as `delete`).
+   */
   setTrajectory(id: number, trajectory: Trajectory[]): void {
     assertInteger(id, "id");
     const item = this._items.get(id);
@@ -184,6 +195,7 @@ export abstract class KineticBase<T, E> implements KineticStructure<T> {
       this._dimensions,
       this._degree,
     );
+    item.certificates = undefined;
     this.onSetTrajectory(item);
   }
 
@@ -258,6 +270,52 @@ export abstract class KineticBase<T, E> implements KineticStructure<T> {
     return item.trajectories[dimension] as number[];
   }
 
+  /** Exact certificate form of coordinate `dimension` of an object. */
+  protected trajectoryPolynomial(
+    id: number,
+    dimension: number,
+  ): CertificatePolynomial {
+    const item = this._items.get(id);
+    if (item === undefined) {
+      throw new RangeError("unknown object id");
+    }
+    if (item.certificates === undefined) {
+      item.certificates = item.trajectories.map((polynomial) =>
+        CertificatePolynomial.of(polynomial));
+    }
+    return item.certificates[dimension] as CertificatePolynomial;
+  }
+
+  /**
+   * Exact right-limit comparison of two objects along coordinate 0: the sign
+   * of the first non-zero derivative of their difference at `now`, then
+   * ascending id for identical trajectories.
+   */
+  protected compareAlongFirst(left: number, right: number): number {
+    const sign = this.trajectoryPolynomial(left, 0)
+      .minus(this.trajectoryPolynomial(right, 0))
+      .rightSign(this._now);
+    return sign !== 0 ? sign : left - right;
+  }
+
+  /**
+   * Time at which `challenger` first moves above `holder` along coordinate 0
+   * in the right-limit sense: `now` when it already is, otherwise the first
+   * double after `now` where the exact difference turns positive, or
+   * `Infinity`.
+   */
+  protected overtakeTime(challenger: number, holder: number): number {
+    if (this.compareAlongFirst(challenger, holder) > 0) {
+      return this._now;
+    }
+    return nextSignTime(
+      this.trajectoryPolynomial(challenger, 0)
+        .minus(this.trajectoryPolynomial(holder, 0)),
+      this._now,
+      1,
+    );
+  }
+
   /**
    * Tolerance-aware comparison of a recomputed certificate time with the
    * scheduled time. Returns `true` when they describe the same event.
@@ -270,7 +328,7 @@ export abstract class KineticBase<T, E> implements KineticStructure<T> {
       return left === right;
     }
     const scale = Math.max(1, Math.abs(left), Math.abs(right));
-    return Math.abs(left - right) <= Math.max(this._epsilon, 1e-9) * scale;
+    return Math.abs(left - right) <= this._epsilon * scale;
   }
 
   /** Checks the shared registry invariants before subclass validation. */
@@ -298,7 +356,7 @@ export abstract class KineticBase<T, E> implements KineticStructure<T> {
     }
     for (const key of this._events.keys()) {
       const time = this._events.timeFor(key) as number;
-      if (time < this._now - this._epsilon) {
+      if (time < this._now) {
         return `certificate ${key} is scheduled in the past`;
       }
     }

@@ -21,9 +21,9 @@ export interface StaticSearchTree<K, V = K> {
 }
 
 /**
- * Sorted array with gaps. Nodes stay in order while a binary hierarchy of
- * density windows decides where to spread an insertion; `scan` skips gaps and
- * yields values in order. Element `undefined` is reserved as the gap sentinel.
+ * Sorted array with gaps. Elements stay in order while a binary hierarchy of
+ * density windows decides where to spread an update; `scan` skips gaps and
+ * yields values in order. `undefined` is not a valid element.
  */
 export interface PackedMemoryArray<T> {
   readonly size: number;
@@ -36,11 +36,15 @@ export interface PackedMemoryArray<T> {
 }
 
 /**
- * Options for {@link PackedMemoryArray}. `capacity` is rounded up to a power of
- * two of at least four; the array grows and shrinks as elements arrive.
+ * Options for {@link PackedMemoryArray}. `capacity` is the initial slot count,
+ * rounded up to a power of two of at least four; the array grows and shrinks as
+ * elements arrive (the first insertion re-sizes it to the density thresholds).
+ * An optional {@link SimulatedBlockModel} counts the element slots that
+ * operations touch.
  */
 export interface PackedMemoryArrayOptions {
   capacity?: number;
+  blockModel?: SimulatedBlockModel;
 }
 
 /**
@@ -64,11 +68,21 @@ export interface VebLayoutTreeOptions<K, V = K> {
 
 /**
  * Options for {@link CacheObliviousBTree}. The packed-memory array starts at
- * `capacity` elements (rounded up to a power of two of at least four), and an
- * optional block model records transfers made by the van Emde Boas index.
+ * `capacity` slots (rounded up to a power of two of at least four), and an
+ * optional block model records the transfers of the packed array (region 0)
+ * and the van Emde Boas index (region 1).
  */
 export interface CacheObliviousBTreeOptions {
   capacity?: number;
+  blockModel?: SimulatedBlockModel;
+}
+
+/**
+ * Options for {@link funnelSort}. An optional {@link SimulatedBlockModel}
+ * counts the transfers of the working array, the funnel buffers, and the merge
+ * output.
+ */
+export interface FunnelSortOptions {
   blockModel?: SimulatedBlockModel;
 }
 

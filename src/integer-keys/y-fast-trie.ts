@@ -8,7 +8,12 @@ import {
 import type { IntegerOptions } from "./types.ts";
 import { XFastTrie } from "./x-fast-trie.ts";
 
-/** A y-fast bucket, sorted by key; its representative is `keys[0]`. */
+/**
+ * A y-fast bucket of sorted keys. It is indexed in the x-fast trie under a
+ * representative that is a lower boundary, not necessarily a stored key: every
+ * key in the bucket is at least the representative and below the next bucket's
+ * representative. The first bucket's representative is always `0`.
+ */
 class Bucket {
   keys: number[] = [];
 }
@@ -45,9 +50,11 @@ function upperBound(keys: readonly number[], value: number): number {
 
 /**
  * y-fast trie over `[0, 2^bits)`: an x-fast trie over bucket representatives
- * plus sorted buckets of `Theta(bits)` keys. Lookups locate a bucket in
- * expected `O(log log U)` and finish with a binary search inside it; bucket
- * splits and merges keep updates expected `O(log log U)` amortized and space
+ * plus sorted buckets of `Theta(bits)` keys. Representatives are lower
+ * boundaries that change only when buckets split, merge, or rebalance, so the
+ * `O(log U)` x-fast update is paid once per `Theta(bits)` bucket updates.
+ * Lookups locate a bucket in expected `O(log log U)` and finish with a binary
+ * search inside it; updates are expected `O(log log U)` amortized and space is
  * linear in the number of keys.
  */
 export class YFastTrie<V = number>
@@ -66,7 +73,7 @@ export class YFastTrie<V = number>
     this._minBucketSize = Math.max(1, this._targetBucketSize >>> 1);
   }
 
-  /** O(n log log U): restores a serialized trie. */
+  /** Expected O(n log log U) for sorted input: restores a serialized trie. */
   static deserialize<V>(json: unknown): YFastTrie<V> {
     const record = parseSerialized(json, "YFastTrie");
     const bits = readSerializedBits(record);
@@ -82,21 +89,20 @@ export class YFastTrie<V = number>
     return "YFastTrie";
   }
 
-  /** Expected O(log log U): the bucket whose representative is closest below `key`. */
+  /**
+   * Expected O(log log U): the bucket whose representative is the largest one
+   * at most `key`. Because the first representative is `0`, every key has one
+   * whenever the trie is non-empty.
+   */
   private locate(key: number): { rep: number; bucket: Bucket } | undefined {
     const direct = this._index.get(key);
     if (direct !== undefined) {
       return { rep: key, bucket: direct };
     }
     const previous = this._index.predecessor(key);
-    if (previous !== undefined) {
-      return { rep: previous[0], bucket: previous[1] };
-    }
-    const first = this._index.min();
-    if (first !== undefined) {
-      return { rep: first[0], bucket: first[1] };
-    }
-    return undefined;
+    return previous === undefined
+      ? undefined
+      : { rep: previous[0], bucket: previous[1] };
   }
 
   protected override insertKey(key: number): void {
@@ -104,7 +110,7 @@ export class YFastTrie<V = number>
     if (location === undefined) {
       const bucket = new Bucket();
       bucket.keys.push(key);
-      this._index.set(key, bucket);
+      this._index.set(0, bucket);
       return;
     }
     const bucket = location.bucket;
@@ -113,12 +119,8 @@ export class YFastTrie<V = number>
       return;
     }
     bucket.keys.splice(position, 0, key);
-    if (position === 0) {
-      this._index.delete(location.rep);
-      this._index.set(key, bucket);
-    }
     if (bucket.keys.length > this._maxBucketSize) {
-      this.splitBucket(bucket.keys[0] as number, bucket);
+      this.splitBucket(bucket);
     }
   }
 
@@ -132,67 +134,75 @@ export class YFastTrie<V = number>
     if (bucket.keys[position] !== key) {
       return false;
     }
-    const oldRep = bucket.keys[0] as number;
     bucket.keys.splice(position, 1);
-    if (bucket.keys.length === 0) {
-      this._index.delete(oldRep);
-      return true;
-    }
-    const newRep = bucket.keys[0] as number;
-    if (newRep !== oldRep) {
-      this._index.delete(oldRep);
-      this._index.set(newRep, bucket);
-    }
     if (bucket.keys.length < this._minBucketSize) {
-      this.mergeBucket(bucket);
+      this.repairUnderflow(location.rep, bucket);
     }
     return true;
   }
 
-  /** Splits an overfull bucket in half under two representatives. */
-  private splitBucket(rep: number, bucket: Bucket): void {
+  /**
+   * Amortized O(1) x-fast updates: splits an overfull bucket in half; the right
+   * half is indexed under its own minimum.
+   */
+  private splitBucket(bucket: Bucket): void {
     const middle = bucket.keys.length >>> 1;
-    const rightKeys = bucket.keys.splice(middle);
     const right = new Bucket();
-    right.keys = rightKeys;
-    this._index.delete(rep);
-    this._index.set(bucket.keys[0] as number, bucket);
+    right.keys = bucket.keys.splice(middle);
     this._index.set(right.keys[0] as number, right);
   }
 
-  /** Merges an underfull bucket with a neighbour when the result fits a bucket. */
-  private mergeBucket(bucket: Bucket): void {
-    const rep = bucket.keys[0] as number;
+  /**
+   * Repairs a bucket below the minimum size. A lone bucket may shrink to one
+   * key (and is dropped when empty). Otherwise it is joined with a neighbour:
+   * the pair is merged when the result is at most `1.5 * target`, and evenly
+   * redistributed otherwise, so every resulting bucket is `Omega(bits)` keys
+   * away from both thresholds and the x-fast updates amortize to O(1).
+   */
+  private repairUnderflow(rep: number, bucket: Bucket): void {
     const next = this._index.successor(rep);
-    if (
-      next !== undefined &&
-      next[1].keys.length + bucket.keys.length <= this._maxBucketSize
-    ) {
-      const nextRep = next[0];
-      const nextBucket = next[1];
-      this._index.delete(rep);
-      this._index.delete(nextRep);
-      bucket.keys.push(...nextBucket.keys);
-      this._index.set(bucket.keys[0] as number, bucket);
+    let left: Bucket;
+    let rightRep: number;
+    let right: Bucket;
+    if (next !== undefined) {
+      left = bucket;
+      rightRep = next[0];
+      right = next[1];
+    } else {
+      const previous = this._index.predecessor(rep);
+      if (previous === undefined) {
+        if (bucket.keys.length === 0) {
+          this._index.delete(rep);
+        }
+        return;
+      }
+      left = previous[1];
+      rightRep = rep;
+      right = bucket;
+    }
+    const combined = left.keys.length + right.keys.length;
+    const mergeLimit = this._targetBucketSize + (this._targetBucketSize >>> 1);
+    if (combined <= mergeLimit) {
+      for (const key of right.keys) {
+        left.keys.push(key);
+      }
+      this._index.delete(rightRep);
       return;
     }
-    const previous = this._index.predecessor(rep);
-    if (
-      previous !== undefined &&
-      previous[1].keys.length + bucket.keys.length <= this._maxBucketSize
-    ) {
-      const previousRep = previous[0];
-      const previousBucket = previous[1];
-      this._index.delete(previousRep);
-      this._index.delete(rep);
-      previousBucket.keys.push(...bucket.keys);
-      this._index.set(previousBucket.keys[0] as number, previousBucket);
+    const all = left.keys.concat(right.keys);
+    const middle = all.length >>> 1;
+    left.keys = all.slice(0, middle);
+    right.keys = all.slice(middle);
+    const newRightRep = right.keys[0] as number;
+    if (newRightRep !== rightRep) {
+      this._index.delete(rightRep);
+      this._index.set(newRightRep, right);
     }
   }
 
   protected override minKey(): number | undefined {
     const first = this._index.min();
-    return first === undefined ? undefined : first[0];
+    return first === undefined ? undefined : first[1].keys[0];
   }
 
   protected override maxKey(): number | undefined {
@@ -270,11 +280,17 @@ export class YFastTrie<V = number>
       if (keys.length > this._maxBucketSize) {
         return "y-fast trie bucket exceeds its maximum size";
       }
-      if (rep !== keys[0]) {
-        return "y-fast trie representative is not the bucket minimum";
+      if (buckets.length > 1 && keys.length < this._minBucketSize) {
+        return "y-fast trie bucket is below its minimum size";
       }
       if (!isValidIntegerKey(rep, this._bits)) {
         return "y-fast trie representative is outside the universe";
+      }
+      if (index === 0 && rep !== 0) {
+        return "y-fast trie first representative is not 0";
+      }
+      if (rep > (keys[0] as number) || rep <= previousKey) {
+        return "y-fast trie representative does not separate its bucket";
       }
       for (const key of keys) {
         if (!isValidIntegerKey(key, this._bits)) {

@@ -301,11 +301,18 @@ export class PersistentVector<T> implements PersistentVectorContract<T> {
     return new PersistentVector<T>(this._count - 1, shift, root, tail);
   }
 
-  /** O(n): index order. */
+  /** O(n): index order, copying each trie leaf and then the tail. */
   toArray(): T[] {
-    const values: T[] = new Array<T>(this._count);
-    for (let index = 0; index < this._count; index++) {
-      values[index] = this.get(index) as T;
+    const values: T[] = [];
+    const tailOffset = this.tailOffset();
+    for (let index = 0; index < tailOffset; index += BRANCH_WIDTH) {
+      const leaf = this.arrayFor(index) as T[];
+      for (let slot = 0; slot < BRANCH_WIDTH; slot++) {
+        values.push(leaf[slot] as T);
+      }
+    }
+    for (const value of this._tail) {
+      values.push(value);
     }
     return values;
   }

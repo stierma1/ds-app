@@ -6,15 +6,18 @@ size without knowing either. The module ships:
 - `VebLayoutTree` — the static van Emde Boas layout: a complete search tree
   stored by recursively splitting at half height, so every root-to-leaf path
   crosses `O(log_B n)` blocks for every `B`.
-- `PackedMemoryArray` — a sorted array with gaps and a density hierarchy; an
-  overflowing window is spread instead of shifted, keeping density in
-  `[1/4, 3/4]`.
-- `CacheObliviousBTree` — a van Emde Boas index over a packed-memory array,
-  implementing the shared `OrderedMap` contract.
+- `PackedMemoryArray` — a sorted array with gaps, cut into `Θ(log n)`-slot
+  segments under a window hierarchy of density thresholds (`[1/8, 1]` per
+  segment up to `[1/4, 3/4]` for the whole array); an overflowing window is
+  spread evenly instead of shifted.
+- `CacheObliviousBTree` — a van Emde Boas index over the segments of a
+  packed-memory array, patched in place on every rebalance, implementing the
+  shared `OrderedMap` contract.
 - `FunnelHeap` — the portable funnel-heap reference, a `PriorityQueue<T>` with
   duplicate support.
-- `funnelSort` — a `k`-way funnel sort with `k ≈ sqrt(n)` and a tournament
-  merger; matches `Array.prototype.sort` with the same comparator.
+- `funnelSort` — lazy funnelsort: `n^(1/3)` runs merged by an `n^(1/3)`-funnel
+  of binary mergers with recursively laid-out buffers; stable, and matches
+  `Array.prototype.sort` with the same comparator.
 - `SimulatedBlockModel` — ideal-cache bookkeeping: callers report the positions
   they touch and the model counts block misses under a configurable `B` and `M`.
 
@@ -52,13 +55,18 @@ interface FunnelHeap<T> extends PriorityQueue<T> {
   readonly compare: Comparator<T>;
 }
 
-function funnelSort<T>(values: ArrayLike<T>, compare?: Comparator<T>): T[];
+function funnelSort<T>(
+  values: ArrayLike<T>,
+  compare?: Comparator<T>,
+  options?: { blockModel?: SimulatedBlockModel },
+): T[];
 ```
 
 The static tree is built once from sorted input and throws `UnsupportedError`
-on `set`, `delete`, and `clear`. A packed-memory array reserves `undefined` as
-its gap sentinel. `transfers` is the counter of the `SimulatedBlockModel`
-attached to a tree and is `0` when no model is supplied. Every container
+on `set`, `delete`, and `clear`. A packed-memory array rejects `undefined`
+elements and stores numbers in a `Float64Array` (switching to a plain array at
+the first non-number). `transfers` is the counter of the `SimulatedBlockModel`
+attached to a structure and is `0` when no model is supplied. Every container
 serializes to a `{ type, version, ... }` record and offers a static
 `deserialize`.
 
@@ -97,16 +105,20 @@ funnelSort([3, 1, 2]);       // [1, 2, 3]
 
 | Structure | Build | Search | Insert / delete | Range scan of k | Space |
 |-----------|-------|--------|-----------------|-----------------|-------|
-| `VebLayoutTree` | O(n log n) sort + O(n) layout | O(log_B n) | — | O(log_B n + k/B) | O(n) |
-| `PackedMemoryArray` | O(n log n) insertions | O(log n) comparisons | O(log n) comparisons, amortized `O(log n)` moves | O(log n + k) | O(n) |
-| `CacheObliviousBTree` | O(n log n) insertions | O(log_B n) | O(log n + log² n / B) amortized | O(log_B n + k/B) | O(n) |
+| `VebLayoutTree` | O(n) from sorted input (O(n log n) otherwise) | O(log_B n) | — | O(log_B n + k/B) | O(n) |
+| `PackedMemoryArray` | O(n) and O(n/B) from sorted input | O(log n) comparisons and transfers | O(log n) comparisons, O(log² n) amortized moves, O(log n + log² n / B) amortized transfers | O(log n + k/B) | O(n) |
+| `CacheObliviousBTree` | O(n) and O(n/B) from sorted input | O(log_B n) | O(log_B n + log² n / B) amortized | O(log_B n + k/B) | O(n) |
 | `FunnelHeap` | O(n) | `peek` O(1) | O(log n) | — | O(n) |
-| `funnelSort` | — | — | — | O(n log n) comparisons | O(n) |
+| `funnelSort` | — | — | — | O((n/B) log_{M/B}(n/B)) transfers, O(n log n) comparisons | O(n) |
+
+`at` and `indexOf` on the packed array and the B-tree use a Fenwick tree over
+segment counts, `O(log n)`.
 
 The portable `FunnelHeap` keeps a binary heap rather than the Brodal-Fagerberg
-sequence of funnels; its `O(log n)` bounds are those of the reference
-representation, while `funnelSort`, the van Emde Boas layout, and the packed
-array realize the cache-oblivious layouts and transfer counts.
+sequence of funnels, so it does not meet the part document's
+`O((1/B) log_{M/B}(n/B))` amortized bound (an open gap); `funnelSort`, the van
+Emde Boas layout, the packed array, and the B-tree realize the cache-oblivious
+layouts and transfer counts.
 
 ## Notes
 
@@ -115,27 +127,40 @@ array realize the cache-oblivious layouts and transfer counts.
   and each bottom subtree. Search compares at the current slot and follows the
   stored child indices, so the physical addresses walked are contiguous at
   every scale.
-- **Packed-memory array:** elements are stored in a power-of-two array of gaps.
-  An insertion that finds an adjacent gap costs one move; otherwise the
-  enclosing power-of-two window is rebalanced by spreading its elements, and
-  the global density is restored by doubling or halving the array.
-- **Cache-oblivious B-tree:** the packed array is the source of truth and the
-  van Emde Boas index maps keys to ranks. An update rebalances the array and
-  invalidates the index, which is rebuilt on the next read.
+- **Packed-memory array:** a power-of-two array of slots cut into
+  power-of-two segments of at least `max(8, log2 capacity)` slots, each packed
+  to its left end and never empty while the array is not. An insertion or
+  deletion shifts within its segment (`O(log n)` moves); when that breaks the
+  segment's threshold, the smallest enclosing window within its own
+  thresholds is spread evenly, and the root thresholds `[1/4, 3/4]` double or
+  halve the array.
+- **Cache-oblivious B-tree:** the packed array is the source of truth. The van
+  Emde Boas index is a perfect tree over the segments whose internal node
+  splitting at segment `m` stores the key at the head of `m`; a search descends
+  it to one segment, and a rebalance of segments `[lo, hi)` rewrites only
+  their routers.
+- **Funnel sort:** a `k`-funnel's buffers between the top and bottom trees of
+  its van Emde Boas split hold `ceil(k^(3/2))` elements; a merger fills its
+  output buffer completely before returning and refills an input only when it
+  runs dry.
 - **Simulated block model:** `SimulatedBlockModel` keeps an LRU set of block
-  ids and counts a transfer on every miss. Attach one to `VebLayoutTree` or
-  `CacheObliviousBTree`; `transfers` then reflects its counter.
-- **Validation:** the static tree checks slot counts, parent/child links, and
-  in-order ordering; the packed array checks gap bookkeeping, ordering, and the
-  density thresholds; the B-tree checks both layers and index ranks; the heap
-  checks the parent-before-child invariant.
+  ids and counts a transfer on every miss; `access(index, region)` keeps
+  separate arrays in separate address spaces. Attach one to `VebLayoutTree`,
+  `PackedMemoryArray`, `CacheObliviousBTree`, or `funnelSort`.
+- **Validation:** the static tree checks slot counts, occupancy,
+  parent/child links, and in-order ordering; the packed array checks segment
+  counts, the Fenwick tree, non-empty packed segments, ordering, and the root
+  density thresholds; the B-tree checks both layers and every index router; the
+  heap checks the parent-before-child invariant. None of them touches the block
+  model.
 
 ## Tests and benchmarks
 
 `tests/unit/cache-oblivious.test.ts` differential-tests the static tree, the
 packed-memory array, and the B-tree against sorted reference models over
 randomized operations, runs the shared ordered-map conformance suite, checks
-the simulated transfer counts shrink as `B` grows, verifies `funnelSort` on
+comparison counts and simulated transfer counts against the bounds and as `B`
+grows, verifies `funnelSort` on
 random, sorted, reversed, duplicate-heavy, and string input, and exercises
 serialization, corruption detection, and iterator invalidation. Run
 `npm run benchmark:phase7-cache-oblivious` for build, search, range, rebalance,

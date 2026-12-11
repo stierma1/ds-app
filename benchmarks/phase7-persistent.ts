@@ -135,6 +135,32 @@ function run(): void {
     },
   ]);
 
+  // Worst-case checks: popping one old version repeatedly must not repeat an
+  // O(n) rebuild, and ascending keys must not degrade the maps.
+  let oneSided = PersistentDeque.empty<number>();
+  for (let value = 0; value < count; value++) {
+    oneSided = oneSided.pushFront(value);
+  }
+  const reusePops = 10_000;
+  const dequeReuseMs = milliseconds(() => {
+    for (let attempt = 0; attempt < reusePops; attempt++) {
+      sink += oneSided.popBack().size;
+    }
+  });
+  let ascendingMap = PersistentMap.empty<number, number>((left, right) => left - right);
+  const ascendingSetMs = milliseconds(() => {
+    for (let key = 0; key < count; key++) {
+      ascendingMap = ascendingMap.set(key, key);
+    }
+  });
+  console.log(`\nAdversarial patterns n=${count}, sink=${sink % 7}`);
+  console.table([
+    {
+      "deque: popBack of one old version x10k ms": dequeReuseMs.toFixed(1),
+      "map: ascending-key set ms": ascendingSetMs.toFixed(1),
+    },
+  ]);
+
   const keys = Array.from({ length: count }, (_, index) => index * 2 + 1);
   const probes = Array.from({ length: 100_000 }, () =>
     randomInt(random, 0, count * 2));

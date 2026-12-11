@@ -483,3 +483,228 @@ test("DynamicAPSP rebuilds after deletions and matches Floyd-Warshall", () => {
   assert.equal(graph.validate(), true);
   assert.throws(() => graph.addEdge(0, 1, -2), TypeError);
 });
+
+// ---------------------------------------------------------------------------
+// Phase 7 audit regressions
+// ---------------------------------------------------------------------------
+
+test("BUG: removeEdge(v, v) and hasEdge(v, v) must not match an arbitrary incident edge", () => {
+  for (const make of [
+    () => new DynamicConnectivity(),
+    () => new DecrementalForestConnectivity(),
+    () => new DynamicMSF(),
+    () => new DynamicAPSP(),
+  ]) {
+    const graph = make();
+    graph.addEdge(1, 2, 1);
+    graph.addEdge(1, 3, 1);
+    assert.equal(graph.hasEdge(1, 1), false);
+    assert.equal(graph.removeEdge(1, 1), false);
+    assert.equal(graph.size, 2);
+    assert.equal(graph.hasEdge(1, 2), true);
+    assert.equal(graph.hasEdge(1, 3), true);
+    assert.equal(graph.validate(), true);
+  }
+  const incremental = new IncrementalSSSP();
+  incremental.addEdge(1, 2, 1);
+  assert.equal(incremental.hasEdge(1, 1), false);
+  assert.equal(incremental.hasEdge(2, 2), false);
+});
+
+/** Counts how many vertices collectComponent walks during one call of `run`. */
+function walkedVertices(graph: object, run: () => void): number {
+  const target = graph as { collectComponent(start: number): number[] };
+  const original = target.collectComponent;
+  let walked = 0;
+  target.collectComponent = function (this: unknown, start: number): number[] {
+    const result = original.call(this, start);
+    walked += result.length;
+    return result;
+  };
+  try {
+    run();
+  } finally {
+    delete (target as { collectComponent?: unknown }).collectComponent;
+  }
+  return walked;
+}
+
+test("BUG: tree-edge deletion walks only the smaller side of the cut (O(log n + s + e_s))", () => {
+  const n = 3000;
+  for (const make of [
+    () => new DynamicConnectivity(),
+    () => new DecrementalForestConnectivity(),
+    () => new DynamicMSF(),
+  ]) {
+    const graph = make();
+    for (let vertex = 0; vertex + 1 < n; vertex++) {
+      graph.addEdge(vertex, vertex + 1, 1);
+    }
+    // The `from` endpoint sits on the large side; s = 1.
+    const walked = walkedVertices(graph, () => {
+      assert.equal(graph.removeEdge(n - 2, n - 1), true);
+    });
+    assert.ok(walked <= 2, `walked ${walked} vertices for a cut with s = 1`);
+    assert.equal(graph.validate(), true);
+  }
+});
+
+test("BUG: removeEdge(center, leaf) does not scan the high-degree endpoint", () => {
+  const n = 2000;
+  for (const make of [
+    () => new DynamicConnectivity(),
+    () => new DynamicMSF(),
+    () => new DynamicAPSP(),
+  ]) {
+    const graph = make();
+    for (let leaf = 1; leaf < n; leaf++) {
+      graph.addEdge(0, leaf, 1);
+    }
+    const incident = (graph as unknown as { _incident: Map<number, Set<number>> })
+      ._incident.get(0) as Set<number> & { [Symbol.iterator]?: unknown };
+    let scans = 0;
+    Object.defineProperty(incident, Symbol.iterator, {
+      configurable: true,
+      value: function (this: Set<number>) {
+        scans++;
+        return Set.prototype[Symbol.iterator].call(this);
+      },
+    });
+    assert.equal(graph.hasEdge(0, n - 1), true);
+    assert.equal(graph.hasEdge(0, n + 5), false);
+    assert.equal(graph.removeEdge(0, n - 1), true);
+    assert.equal(graph.removeEdge(0, n - 1), false);
+    delete (incident as { [Symbol.iterator]?: unknown })[Symbol.iterator];
+    assert.equal(scans, 0, "the center's incidence list was scanned");
+    assert.equal(graph.validate(), true);
+  }
+});
+
+test("BUG: IncrementalSSSP keeps its table when an insertion creates a vertex", () => {
+  const graph = new IncrementalSSSP();
+  for (let vertex = 0; vertex + 1 < 40; vertex++) {
+    graph.addEdge(vertex, vertex + 1, 1);
+  }
+  assert.equal(graph.distance(0, 39), 39);
+  const target = graph as unknown as { dijkstra(source: number): unknown };
+  const original = target.dijkstra;
+  let rebuilds = 0;
+  target.dijkstra = function (this: unknown, source: number): unknown {
+    rebuilds++;
+    return original.call(this, source);
+  };
+  try {
+    graph.addVertex(100);
+    assert.equal(graph.distance(0, 100), Infinity);
+    assert.equal(graph.distance(100, 100), 0);
+    graph.addEdge(39, 101, 2);
+    graph.addEdge(101, 100, 0);
+    assert.equal(graph.distance(0, 101), 41);
+    assert.equal(graph.distance(100, 0), 41);
+    assert.deepEqual(graph.path(100, 37), [100, 101, 39, 38, 37]);
+    graph.addEdge(0, 100, 5);
+    assert.equal(graph.distance(39, 0), 7);
+    assert.equal(rebuilds, 0, "a vertex insertion discarded the distance table");
+  } finally {
+    delete (target as { dijkstra?: unknown }).dijkstra;
+  }
+  assert.equal(graph.validate(), true);
+});
+
+test("BUG: DynamicMSF weight is exact under cancellation (no running-sum drift)", () => {
+  const drift = new DynamicMSF();
+  drift.addEdge(0, 1, 1);
+  drift.addEdge(1, 2, 1);
+  drift.addEdge(2, 3, 1);
+  drift.addEdge(3, 4, 1e17);
+  drift.removeEdge(3, 4);
+  assert.equal(drift.weight, 3);
+  assert.equal(drift.validate(), true);
+
+  const mixed = new FredericksonMSF();
+  mixed.addEdge(0, 1, -1e17);
+  mixed.addEdge(1, 2, 1);
+  mixed.addEdge(2, 3, 1);
+  mixed.addEdge(3, 4, 1e17);
+  assert.equal(mixed.weight, 2);
+  assert.equal(mixed.validate(), true);
+});
+
+test("BUG: DynamicMSF validate detects a forest that no longer spans a component", () => {
+  const graph = new DynamicMSF();
+  graph.addEdge(0, 1, 0);
+  graph.addEdge(1, 2, 0);
+  const internal = graph as unknown as {
+    _edges: Map<number, unknown> | unknown[];
+    detachTreeEdge(edge: unknown): void;
+  };
+  const store = internal._edges;
+  internal.detachTreeEdge(store instanceof Map ? store.get(1) : store[1]);
+  assert.notEqual(graph.validate(), true);
+});
+
+test("BUG: deleted edge records are released (space O(n + m), not O(history))", () => {
+  for (const make of [
+    () => new DynamicConnectivity(),
+    () => new DecrementalForestConnectivity(),
+    () => new DynamicMSF(),
+    () => new DynamicAPSP(),
+  ]) {
+    const graph = make();
+    graph.addEdge(0, 1, 1);
+    for (let round = 0; round < 1000; round++) {
+      graph.addEdge(1, 2, round % 5);
+      graph.addEdge(0, 2, 3);
+      graph.removeEdge(0, 2);
+      graph.removeEdge(1, 2);
+      if (graph instanceof DecrementalForestConnectivity) {
+        break;
+      }
+    }
+    const store = (graph as unknown as { _edges: { size?: number; length?: number } })
+      ._edges;
+    const retained = store.size ?? store.length ?? 0;
+    assert.ok(retained <= graph.size, `${retained} records kept for ${graph.size} live edges`);
+    assert.equal(graph.validate(), true);
+  }
+});
+
+test("BUG: shortest-path validate() is read-only (does not rebuild the retired table)", () => {
+  for (const graph of [new DynamicAPSP(), new IncrementalSSSP()]) {
+    graph.addEdge(0, 1, 2);
+    graph.addEdge(1, 2, 3);
+    const internal = graph as unknown as { _tables: unknown };
+    assert.equal(internal._tables, null);
+    assert.equal(graph.validate(), true);
+    assert.equal(internal._tables, null, "validate() populated the distance cache");
+    assert.equal(graph.distance(0, 2), 5);
+    assert.equal(graph.validate(), true);
+  }
+});
+
+test("BUG: validate() detects a tree-edge registry that disagrees with the dynamic forest", () => {
+  // Triangle: edges 0 and 1 are forest edges, edge 2 (0-2) is not.
+  for (const graph of [new DynamicConnectivity(), new DynamicMSF()]) {
+    graph.addEdge(0, 1, 1);
+    graph.addEdge(1, 2, 1);
+    graph.addEdge(0, 2, 1);
+    assert.equal(graph.validate(), true);
+    const internal = graph as unknown as {
+      _treeEdgeIds: Set<number>;
+      _forestIncident: Map<number, Set<number>>;
+      _edgeNodeIds?: Map<number, unknown>;
+    };
+    // Claim edge 2 instead of edge 1 without touching the forest itself.
+    internal._treeEdgeIds.delete(1);
+    internal._treeEdgeIds.add(2);
+    internal._forestIncident.get(1)?.delete(1);
+    internal._forestIncident.get(2)?.delete(1);
+    internal._forestIncident.get(0)?.add(2);
+    internal._forestIncident.get(2)?.add(2);
+    if (internal._edgeNodeIds !== undefined) {
+      internal._edgeNodeIds.set(2, internal._edgeNodeIds.get(1));
+      internal._edgeNodeIds.delete(1);
+    }
+    assert.notEqual(graph.validate(), true);
+  }
+});

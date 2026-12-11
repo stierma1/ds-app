@@ -63,7 +63,11 @@ abstract class AllPairsBase
   path(u: Vertex, v: Vertex): Vertex[] {
     this.assertKnownVertex(u);
     this.assertKnownVertex(v);
-    const tables = this.ensureTables();
+    return this.pathIn(this.ensureTables(), u, v);
+  }
+
+  /** O(length of the path): walks the predecessors stored in `tables`. */
+  protected pathIn(tables: DistanceTables, u: Vertex, v: Vertex): Vertex[] {
     if (u === v) {
       return [u];
     }
@@ -160,7 +164,7 @@ abstract class AllPairsBase
     return { dist, prev };
   }
 
-  /** O(m): weight of a vertex sequence using the lightest edge at each step. */
+  /** Weight of a vertex sequence using the lightest edge at each step. */
   protected pathCost(path: readonly Vertex[]): number {
     let total = 0;
     for (let index = 1; index < path.length; index++) {
@@ -173,29 +177,38 @@ abstract class AllPairsBase
     return total;
   }
 
+  /** O(parallel u-v edges) expected: lightest live edge weight, or Infinity. */
   protected lightestEdge(u: Vertex, v: Vertex): number {
     let best = Infinity;
-    for (const id of this.incidentIds(u)) {
-      const edge = this.edgeRecord(id);
-      if (edge.active && this.otherEndpoint(edge, u) === v) {
-        if (edge.weight < best) {
-          best = edge.weight;
-        }
+    for (const id of this.edgeIdsBetween(u, v)) {
+      const weight = this.edgeRecord(id).weight;
+      if (weight < best) {
+        best = weight;
       }
     }
     return best;
   }
 
-  /** O(n^3): checks every distance and reconstructed path against a rebuild. */
+  /**
+   * O(n(m + n) log n + n^2 * path length): checks every distance and
+   * reconstructed path against a rebuild. Read-only: a retired table is not
+   * rebuilt into the cache; the fresh reference is checked instead.
+   */
   override validate(): true | string {
     const base = this.validateBase();
     if (base !== true) {
       return base;
     }
-    const tables = this.ensureTables();
     const reference = this.referenceTables();
+    const tables = this._tables ?? reference;
+    if (tables.rows.size !== this.order) {
+      return `distance table has ${tables.rows.size} rows for ${this.order} vertices`;
+    }
     for (const u of this._vertices) {
-      const row = tables.rows.get(u) as DistanceRow;
+      const row = tables.rows.get(u);
+      if (row === undefined || row.dist.size !== this.order) {
+        return `distance row for ${String(u)} is missing or has the wrong width`;
+      }
       const expected = reference.rows.get(u) as DistanceRow;
       for (const v of this._vertices) {
         const actual = row.dist.get(v) as number;
@@ -210,8 +223,10 @@ abstract class AllPairsBase
     }
     for (const u of this._vertices) {
       for (const v of this._vertices) {
-        const distance = this.distance(u, v);
-        const path = this.path(u, v);
+        const distance = (tables.rows.get(u) as DistanceRow).dist.get(
+          v,
+        ) as number;
+        const path = this.pathIn(tables, u, v);
         if (!Number.isFinite(distance)) {
           if (path.length !== 0) {
             return `unreachable pair ${String(u)}->${String(v)} has a path`;
@@ -259,6 +274,29 @@ export class IncrementalSSSP extends AllPairsBase {
 
   protected override onEdgeRemoved(_edge: StoredEdge): void {
     throw new UnsupportedError("IncrementalSSSP does not support removeEdge");
+  }
+
+  /**
+   * O(n): extends a built table with the isolated vertex instead of retiring
+   * it, so inserting an edge to a new endpoint stays incremental.
+   */
+  protected override onVertexAdded(vertex: Vertex): void {
+    if (this._tables === null) {
+      return;
+    }
+    const rows = this._tables.rows;
+    for (const row of rows.values()) {
+      row.dist.set(vertex, Infinity);
+      row.prev.set(vertex, null);
+    }
+    const dist = new Map<Vertex, number>();
+    const prev = new Map<Vertex, Vertex | null>();
+    for (const other of this._vertices) {
+      dist.set(other, Infinity);
+      prev.set(other, null);
+    }
+    dist.set(vertex, 0);
+    rows.set(vertex, { dist, prev });
   }
 
   private tryImprove(

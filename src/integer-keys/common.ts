@@ -183,10 +183,13 @@ export abstract class IntegerMapBase<V>
   protected abstract validateStructure(): true | string;
   protected abstract get serializationType(): string;
 
-  /** O(1): validates the key and replaces or adds an entry. */
+  /** Validates the key and replaces or adds an entry; adding costs the structure's insert. */
   set(key: number, value: V): this {
     assertIntegerKey(key, this._bits);
     assertDefined(value, "value");
+    if (key === 0) {
+      key = 0; // normalize -0 so stored keys are never negative zero
+    }
     if (this._values.has(key)) {
       this._values.set(key, value);
       this.touch();
@@ -211,7 +214,7 @@ export abstract class IntegerMapBase<V>
     return this._values.has(key);
   }
 
-  /** O(1) after the structure's delete cost; validates the key. */
+  /** Validates the key; costs the structure's delete when the key is present. */
   delete(key: number): boolean {
     assertIntegerKey(key, this._bits);
     if (!this._values.has(key)) {
@@ -242,7 +245,7 @@ export abstract class IntegerMapBase<V>
       : [key, this._values.get(key) as V];
   }
 
-  /** O(1) or O(log log U): the largest entry strictly below `key`. */
+  /** The structure's predecessor bound: the largest entry strictly below `key`. */
   predecessor(key: number): [number, V] | undefined {
     assertIntegerKey(key, this._bits);
     const found = this.predecessorKey(key);
@@ -251,7 +254,7 @@ export abstract class IntegerMapBase<V>
       : [found, this._values.get(found) as V];
   }
 
-  /** O(1) or O(log log U): the smallest entry strictly above `key`. */
+  /** The structure's successor bound: the smallest entry strictly above `key`. */
   successor(key: number): [number, V] | undefined {
     assertIntegerKey(key, this._bits);
     const found = this.successorKey(key);
@@ -272,7 +275,11 @@ export abstract class IntegerMapBase<V>
     throw new UnsupportedError("integer-key maps do not support order statistics");
   }
 
-  /** O(k): entries with keys inside the requested range, ascending. */
+  /**
+   * O(k) successor steps plus one search: entries with keys inside the
+   * requested range, ascending (`O(k log log U)` for vEB and the tries). The
+   * result is a snapshot iterator over the `k` matching entries.
+   */
   range(
     lo?: number,
     hi?: number,
@@ -286,16 +293,43 @@ export abstract class IntegerMapBase<V>
     }
     const loInclusive = readRangeBound(options, "lo");
     const hiInclusive = readRangeBound(options, "hi");
-    const entries = this.toArray().filter(([key]) => {
-      if (lo !== undefined && (loInclusive ? key < lo : key <= lo)) {
-        return false;
-      }
-      if (hi !== undefined && (hiInclusive ? key > hi : key >= hi)) {
-        return false;
-      }
-      return true;
-    });
+    const keys = this.rangeKeys(lo, loInclusive, hi, hiInclusive);
+    const entries: Array<[number, V]> = new Array(keys.length);
+    for (let index = 0; index < keys.length; index++) {
+      const key = keys[index] as number;
+      entries[index] = [key, this._values.get(key) as V];
+    }
     return this.snapshotIterator(entries);
+  }
+
+  /**
+   * Keys in the range, ascending: one search for the first key, then one
+   * `successorKey` step per reported key. Structures with a cheaper
+   * contiguous layout override this.
+   */
+  protected rangeKeys(
+    lo: number | undefined,
+    loInclusive: boolean,
+    hi: number | undefined,
+    hiInclusive: boolean,
+  ): number[] {
+    const keys: number[] = [];
+    let key: number | undefined;
+    if (lo === undefined) {
+      key = this.minKey();
+    } else if (loInclusive && this._values.has(lo)) {
+      key = lo;
+    } else {
+      key = this.successorKey(lo);
+    }
+    while (
+      key !== undefined &&
+      (hi === undefined || (hiInclusive ? key <= hi : key < hi))
+    ) {
+      keys.push(key);
+      key = this.successorKey(key);
+    }
+    return keys;
   }
 
   /** O(n): keys in ascending order. */

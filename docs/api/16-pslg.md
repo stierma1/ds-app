@@ -63,10 +63,12 @@ export function buildTrapezoidalMap(segments: Array<[Point, Point]>, options?: {
 
 `PlanarGraph.fromRotationSystem(vertexCount, rotation)` constructs an
 embedding directly from a rotation system (`rotation[v]` is the
-counterclockwise neighbour order at vertex `v`). The coordinates are
-placeholders on the unit circle; the half-edge, face, and Euler structure is
-exact. This is the entry point used by `ds-app/pq-trees` for planarity
-embeddings.
+counterclockwise neighbour order at vertex `v`) in O(V + E) expected time.
+The coordinates are placeholders on the unit circle; the half-edge, face, and
+Euler structure is exact. A rotation system that is asymmetric, repeats a
+neighbour, contains a self-loop, or is not planar (a component with
+`V − E + F ≠ 2`) throws `RangeError`. This is the entry point used by
+`ds-app/pq-trees` for planarity embeddings.
 
 ### Semantics
 

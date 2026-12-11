@@ -180,9 +180,32 @@ function run(): void {
       "pred ms": btreePredMs.toFixed(1),
       "delete half ms": btreeDeleteMs.toFixed(1),
       "validate ms": btreeValidateMs.toFixed(1),
-      "index transfers": String(btree.transfers),
+      "transfers (array + index)": String(btree.transfers),
     },
   ]);
+
+  console.log("\nSimulated update transfers, 10k random inserts into n=100k");
+  const updateRows: Array<Record<string, string>> = [];
+  for (const blockSize of [16, 64, 256]) {
+    const model = new SimulatedBlockModel({ blockSize, cacheSize: blockSize * blockSize });
+    const array = PackedMemoryArray.from(keys, (a, b) => a - b, { blockModel: model });
+    const tree = CacheObliviousBTree.fromSortedEntries(sortedPairs, (a, b) => a - b, { blockModel: model });
+    model.reset();
+    for (let index = 0; index < 10_000; index++) {
+      array.insert(randomInt(random, 0, 10_000_000));
+    }
+    const arrayTransfers = model.transfers;
+    model.reset();
+    for (let index = 0; index < 10_000; index++) {
+      tree.set(randomInt(random, 0, 10_000_000), index);
+    }
+    updateRows.push({
+      "block size B": String(blockSize),
+      "PMA transfers / insert": (arrayTransfers / 10_000).toFixed(2),
+      "B-tree transfers / set": (model.transfers / 10_000).toFixed(2),
+    });
+  }
+  console.table(updateRows);
 
   const heapCount = 200_000;
   let heap!: FunnelHeap<number>;
@@ -226,6 +249,23 @@ function run(): void {
       "native sort ms": nativeSortMs.toFixed(1),
     },
   ]);
+
+  console.log(`\nfunnelSort simulated transfers, n=${count}`);
+  const sortRows: Array<Record<string, string>> = [];
+  for (const [blockSize, cacheSize] of [[16, 1024], [64, 8192], [256, 65_536]] as const) {
+    const model = new SimulatedBlockModel({ blockSize, cacheSize });
+    funnelSort(sortInput, (a, b) => a - b, { blockModel: model });
+    const bound = (count / blockSize) *
+      Math.max(1, Math.log(count / blockSize) / Math.log(cacheSize / blockSize));
+    sortRows.push({
+      "B": String(blockSize),
+      "M": String(cacheSize),
+      transfers: String(model.transfers),
+      "(n/B) log_{M/B}(n/B)": bound.toFixed(0),
+      ratio: (model.transfers / bound).toFixed(2),
+    });
+  }
+  console.table(sortRows);
 }
 
 run();

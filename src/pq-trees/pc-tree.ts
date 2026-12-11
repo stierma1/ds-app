@@ -50,9 +50,7 @@ export class PCTree implements ConsecutiveTree {
   }
 
   reduce(subset: Iterable<number>): boolean {
-    if (this._null) {
-      return false;
-    }
+    // Arguments are validated before anything else, also on a null tree.
     const inSubset = new Uint8Array(this.universe);
     const chosen: number[] = [];
     for (const element of subset) {
@@ -62,7 +60,12 @@ export class PCTree implements ConsecutiveTree {
         chosen.push(element);
       }
     }
-    if (this.universe === 0 || chosen.length === 0 || chosen.length === this.universe) {
+    if (this._null) {
+      return false;
+    }
+    // A subset, or its complement, with at most one element is a circular arc
+    // in every circular order.
+    if (chosen.length <= 1 || chosen.length >= this.universe - 1) {
       return true;
     }
 

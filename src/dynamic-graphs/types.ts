@@ -21,7 +21,7 @@ export interface DynamicGraph {
   removeEdge(from: Vertex, to: Vertex): boolean;
   hasEdge(from: Vertex, to: Vertex): boolean;
   vertices(): IterableIterator<Vertex>;
-  edges(): Iterable<DynamicEdge>;
+  edges(): IterableIterator<DynamicEdge>;
   validate(): true | string;
 }
 
@@ -35,7 +35,7 @@ export interface DynamicConnectivity extends DynamicGraph {
 /** Minimum-spanning-forest structure over a changing weighted undirected graph. */
 export interface DynamicMSF extends DynamicGraph {
   readonly weight: number;
-  forestEdges(): Iterable<DynamicEdge>;
+  forestEdges(): IterableIterator<DynamicEdge>;
   inForest(u: Vertex, v: Vertex): boolean;
 }
 

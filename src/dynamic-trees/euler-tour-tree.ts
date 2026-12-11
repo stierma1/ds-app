@@ -7,13 +7,13 @@ import type {
 } from "./types.ts";
 
 /**
- * Subtree-oriented dynamic forest. It keeps the same amortized O(log n) link/cut, connectivity,
- * reroot, and subtree-augmentation machinery as the link-cut tree, exposes the `SubtreeForest`
- * surface, and rejects path queries because an Euler-tour tree cannot answer them.
+ * Subtree-oriented dynamic forest exposing the `SubtreeForest` surface; path queries throw
+ * `UnsupportedError` because an Euler-tour tree cannot answer them.
  *
- * Each represented tree is a parenthesis-style Euler tour; the preferred-path splay forest is the
- * concrete balanced-sequence representation and the virtual-subtree augmentation supplies
- * `subtreeAggregate`, `treeAggregate`, and `subtreeSize` in logarithmic time.
+ * Implementation note: this is not a treap over an Euler tour. It reuses the link-cut tree's
+ * preferred-path splay trees and virtual-subtree augmentation, so every bound is O(log n)
+ * amortized (not expected) and the `seed` option is ignored. Subtree and tree aggregates work for
+ * any monoid and combine nodes in an unspecified order.
  */
 export class EulerTourTree<T, A>
   extends LinkCutTree<T, A>
@@ -24,7 +24,7 @@ export class EulerTourTree<T, A>
     super(options);
   }
 
-  /** O(n log n): restores a serialized Euler-tour forest. */
+  /** O(n log n) amortized: restores a serialized Euler-tour forest. */
   static override deserialize<T, A>(
     json: unknown,
     options: DynamicTreeOptions<T, A>,

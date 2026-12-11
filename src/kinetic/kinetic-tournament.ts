@@ -1,11 +1,6 @@
-import { KineticBase, TIME_EPSILON } from "./base.ts";
+import { KineticBase } from "./base.ts";
 import type { KineticItem } from "./base.ts";
 import type { KineticEvent } from "./event-queue.ts";
-import {
-  firstRootWithRightSign,
-  rightSign,
-  subtractPolynomials,
-} from "./polynomial.ts";
 import type {
   KineticMaximum,
   KineticOptions,
@@ -43,14 +38,9 @@ export class KineticTournament<T>
     super(options);
   }
 
-  /** O(degree) right-limit comparison along coordinate 0, ties by id. */
+  /** Exact right-limit comparison along coordinate 0, ties by id. */
   private compareIds(left: number, right: number): number {
-    const difference = subtractPolynomials(
-      this.polynomial(left, 0),
-      this.polynomial(right, 0),
-    );
-    const position = rightSign(difference, this._now);
-    return position !== 0 ? position : left - right;
+    return this.compareAlongFirst(left, right);
   }
 
   /** O(1): id of the current maximum, or `undefined`. */
@@ -63,7 +53,23 @@ export class KineticTournament<T>
     if (this._freeLeaves.length > 0 || this._nextLeaf < this._capacity) {
       return;
     }
-    const base = this._capacity * 2;
+    this.relayout(this._capacity * 2);
+  }
+
+  /**
+   * Halves the bracket once at most a quarter of its leaves are live, so space
+   * stays O(n) after deletions; the O(n) relayout is amortized over the
+   * deletions that emptied the leaves.
+   */
+  private shrinkIfSparse(): void {
+    if (this._capacity > 1 && this._size * 4 <= this._capacity) {
+      this.relayout(Math.max(1, this._capacity / 2));
+    }
+  }
+
+  /** Lays the live objects out on the first leaves of a fresh bracket. */
+  private relayout(capacity: number): void {
+    const base = capacity;
     const tree = new Array<number>(base * 2).fill(-1);
     const items = [...this._leafOf.keys()];
     this._leafOf.clear();
@@ -93,14 +99,7 @@ export class KineticTournament<T>
   }
 
   private pairTime(challenger: number, winner: number): number {
-    if (this.compareIds(challenger, winner) > 0) {
-      return this._now;
-    }
-    const difference = subtractPolynomials(
-      this.polynomial(challenger, 0),
-      this.polynomial(winner, 0),
-    );
-    return firstRootWithRightSign(difference, this._now, TIME_EPSILON, 1);
+    return this.overtakeTime(challenger, winner);
   }
 
   /** Recomputes one node's winner and certificate from its children. */
@@ -160,6 +159,7 @@ export class KineticTournament<T>
     this._leafOf.delete(item.id);
     this._freeLeaves.push(leaf);
     this.refreshPath(leaf);
+    this.shrinkIfSparse();
   }
 
   protected onSetTrajectory(item: KineticItem<T>): void {
@@ -206,6 +206,15 @@ export class KineticTournament<T>
       if (this._tree[leaf] !== id) {
         return `object ${id} is not stored at its leaf`;
       }
+    }
+    for (let leaf = this._base; leaf < this._base + this._capacity; leaf++) {
+      const id = this._tree[leaf] ?? -1;
+      if (id >= 0 && this._leafOf.get(id) !== leaf) {
+        return `leaf ${leaf} holds unregistered object ${id}`;
+      }
+    }
+    if (this._tree.length !== this._base * 2) {
+      return `tournament array has ${this._tree.length} slots for base ${this._base}`;
     }
     const expected = new Array<number>(this._tree.length).fill(-1);
     for (let leaf = this._base; leaf < this._base + this._capacity; leaf++) {

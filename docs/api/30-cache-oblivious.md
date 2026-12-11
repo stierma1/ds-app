@@ -21,7 +21,7 @@ export interface StaticSearchTree<K, V = K> {
   get(key: K): V | undefined;
   predecessor(key: K): [K, V] | undefined;
   successor(key: K): [K, V] | undefined;
-  range(lo: K, hi: K): IterableIterator<[K, V]>;
+  range(lo?: K, hi?: K): IterableIterator<[K, V]>;
   validate(): true | string;
 }
 
@@ -43,7 +43,11 @@ export interface FunnelHeap<T> extends PriorityQueue<T> {
   readonly compare: Comparator<T>;
 }
 
-export function funnelSort<T>(values: ArrayLike<T>, compare?: Comparator<T>): T[];
+export function funnelSort<T>(
+  values: ArrayLike<T>,
+  compare?: Comparator<T>,
+  options?: { blockModel?: SimulatedBlockModel },
+): T[];
 ```
 
 `CacheObliviousBTree` implements the shared
@@ -61,7 +65,11 @@ read-mostly structures.
 - Element storage uses typed arrays where the element type allows, so the
   layout actually controls memory locality in JavaScript engines.
 - `transfers` is a count from the simulated block model used in tests and
-  benchmarks (see notes); it is `0` outside simulation.
+  benchmarks (see notes); it is `0` outside simulation. `VebLayoutTree`,
+  `PackedMemoryArray`, and `CacheObliviousBTree` accept a `blockModel` option
+  and `funnelSort` a `{ blockModel }` third argument; the model is told about
+  every element slot the operation touches (`validate`, `toArray`, iteration,
+  and serialization are not counted).
 - `validate()` checks layout order, density thresholds (PMA), and tree index
   consistency.
 
@@ -124,21 +132,27 @@ funnelSort([3, 1, 2]);    // [1, 2, 3]
 
 ## Status
 
-Part 30 is done. `VebLayoutTree` implements the static van Emde Boas layout,
-`PackedMemoryArray` keeps a gapped array with a `[1/4, 3/4]` density hierarchy,
-`CacheObliviousBTree` couples the two into the shared ordered-map contract, and
-`FunnelHeap` and `funnelSort` provide the portable funnel reference and a
-`k`-way tournament merge. `SimulatedBlockModel` counts ideal-cache transfers
-for the static tree and the B-tree index, and `transfers` is `0` when no model
-is attached. The portable `FunnelHeap` keeps a binary heap, so its operation
-costs are `O(log n)`; the funnel layouts realize the cache-oblivious transfer
-bounds in `funnelSort` and the van Emde Boas structures.
+Part 30 is done. `VebLayoutTree` implements the static van Emde Boas layout.
+`PackedMemoryArray` keeps `Θ(log n)`-slot segments packed left under a window
+hierarchy whose density thresholds run from `[1/8, 1]` at a segment to
+`[1/4, 3/4]` at the root, with a Fenwick tree over segment counts for rank
+queries. `CacheObliviousBTree` adds a van Emde Boas index over the segment
+heads that is patched (not rebuilt) when a window is rebalanced, and is
+rebuilt only when the array doubles or halves. `funnelSort` is lazy
+funnelsort: `n^(1/3)` runs merged by an `n^(1/3)`-funnel with
+recursively laid-out buffers. `SimulatedBlockModel` counts ideal-cache
+transfers in separate address regions per array, and `transfers` is `0` when no
+model is attached. The portable `FunnelHeap` keeps a binary heap, so its
+operation costs are `O(log n)` rather than the funnel-heap bound in the table
+above; this is an open gap, not part of the contract.
 
 `tests/unit/cache-oblivious.test.ts` differential-tests the static tree, the
 packed-memory array, and the B-tree against sorted reference models over
 randomized operations, runs the shared ordered-map conformance suite, checks
-that transfer counts fall as `B` grows, compares `funnelSort` on random,
-sorted, reversed, duplicate-heavy, and string input, and covers serialization,
+comparison counts for searches, ranges, and sorted builds, measures simulated
+transfers of searches, PMA and B-tree updates, and `funnelSort` against their
+bounds and across block sizes, compares `funnelSort` on random, sorted,
+reversed, duplicate-heavy, and string input, and covers serialization,
 corruption detection, and iterator invalidation. Run
 `npm run benchmark:phase7-cache-oblivious` for build, search, range, rebalance,
 heap, and sort timings plus transfer counts across block sizes.

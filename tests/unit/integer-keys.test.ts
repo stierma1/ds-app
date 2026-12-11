@@ -375,3 +375,163 @@ test("IntegerPriorityQueue serializes and validates counts", () => {
   raw._counts._values.set(1, 0);
   assert.notEqual(queue.validate(), true);
 });
+
+const rangeTypes = [
+  ["VanEmdeBoasTree", (keys: number[]) => {
+    const map = new VanEmdeBoasTree<number>({ bits: 16 });
+    keys.forEach((key) => map.set(key, key));
+    return map;
+  }],
+  ["XFastTrie", (keys: number[]) => {
+    const map = new XFastTrie<number>({ bits: 16 });
+    keys.forEach((key) => map.set(key, key));
+    return map;
+  }],
+  ["YFastTrie", (keys: number[]) => {
+    const map = new YFastTrie<number>({ bits: 16 });
+    keys.forEach((key) => map.set(key, key));
+    return map;
+  }],
+  ["FusionTree", (keys: number[]) => FusionTree.fromKeys(keys, { bits: 16 })],
+] as const;
+
+for (const [name, build] of rangeTypes) {
+  test(`BUG: ${name} range is output-sensitive instead of scanning every key`, () => {
+    const keys = Array.from({ length: 2000 }, (_, index) => index * 3);
+    const map = build(keys);
+    const raw = map as unknown as { collectKeys: (limit: number) => number[] };
+    raw.collectKeys = () => {
+      throw new Error("range enumerated the whole map");
+    };
+    assert.deepEqual([...map.range(300, 309)].map(([key]) => key), [300, 303, 306, 309]);
+    assert.deepEqual(
+      [...map.range(300, 309, { lo: "exclusive", hi: "exclusive" })].map(([key]) => key),
+      [303, 306],
+    );
+    assert.deepEqual([...map.range(301, 302)].map(([key]) => key), []);
+    assert.deepEqual([...map.range(undefined, 4)].map(([key]) => key), [0, 3]);
+    assert.deepEqual([...map.range(5994)].map(([key]) => key), [5994, 5997]);
+    assert.deepEqual([...map.range(6000, 1)].map(([key]) => key), []);
+  });
+}
+
+test("BUG: YFastTrie does not re-key its x-fast index on every bucket-minimum update", () => {
+  const bits = 32;
+  const count = 4096;
+  const trie = new YFastTrie<number>({ bits });
+  const index = (trie as unknown as {
+    _index: { set(key: number, value: unknown): unknown; delete(key: number): boolean };
+  })._index;
+  let updates = 0;
+  const set = index.set.bind(index);
+  const remove = index.delete.bind(index);
+  index.set = (key, value) => {
+    updates++;
+    return set(key, value);
+  };
+  index.delete = (key) => {
+    updates++;
+    return remove(key);
+  };
+  for (let key = count; key > 0; key--) {
+    trie.set(key * 7, key);
+  }
+  assert.equal(trie.validate(), true);
+  // O(n / w) representative changes, not one O(w) x-fast update per key.
+  assert.ok(updates <= (4 * count) / bits, `descending inserts made ${updates} index updates`);
+  updates = 0;
+  for (let key = 1; key <= count; key++) {
+    trie.delete(key * 7);
+  }
+  assert.equal(trie.size, 0);
+  assert.equal(trie.validate(), true);
+  assert.ok(updates <= (4 * count) / bits, `ascending deletes made ${updates} index updates`);
+});
+
+test("BUG: integer maps normalize the key -0 to 0", () => {
+  for (const map of [
+    new VanEmdeBoasTree<string>({ bits: 8 }),
+    new XFastTrie<string>({ bits: 8 }),
+    new YFastTrie<string>({ bits: 8 }),
+  ]) {
+    map.set(-0, "zero");
+    assert.ok(Object.is(map.min()?.[0], 0));
+    assert.ok(Object.is(map.toArray()[0]?.[0], 0));
+  }
+  const tree = FusionTree.fromSortedEntries([[-0, "zero"]], { bits: 8 });
+  assert.ok(Object.is(tree.min()?.[0], 0));
+  const queue = new IntegerPriorityQueue({ bits: 8 });
+  queue.push(-0);
+  assert.ok(Object.is(queue.peek(), 0));
+});
+
+test("BUG: VanEmdeBoasTree set/delete make one recursive call per level, not O((log log U)^2)", () => {
+  const tree = new VanEmdeBoasTree<number>({ bits: 32 });
+  tree.set(0, 0);
+  const proto = Object.getPrototypeOf(
+    (tree as unknown as { _root: object })._root,
+  ) as Record<string, (...args: unknown[]) => unknown>;
+  const names = ["insert", "delete", "contains", "clear", "successor", "predecessor"];
+  const originals = names.map((name) => proto[name] as (...args: unknown[]) => unknown);
+  let calls = 0;
+  names.forEach((name, index) => {
+    const original = originals[index] as (...args: unknown[]) => unknown;
+    proto[name] = function (this: unknown, ...args: unknown[]): unknown {
+      calls++;
+      return original.apply(this, args);
+    };
+  });
+  try {
+    // bits 32 -> 16 -> 8 -> 4-bit leaves: three internal levels, each doing
+    // at most one deep recursive call plus one O(1) call into an empty
+    // cluster, plus the root call.
+    const bound = 2 * 3 + 1;
+    const random = seeded(0x27_00fe);
+    const keys: number[] = [];
+    let worstSet = 0;
+    for (let index = 0; index < 1500; index++) {
+      const key = Math.floor(random() * 0x1_0000_0000);
+      if (tree.has(key)) {
+        continue;
+      }
+      calls = 0;
+      tree.set(key, index);
+      worstSet = Math.max(worstSet, calls);
+      keys.push(key);
+    }
+    let worstDelete = 0;
+    for (const key of keys) {
+      calls = 0;
+      tree.delete(key);
+      worstDelete = Math.max(worstDelete, calls);
+    }
+    assert.ok(worstSet <= bound, `set made ${worstSet} node calls`);
+    assert.ok(worstDelete <= bound, `delete made ${worstDelete} node calls`);
+  } finally {
+    names.forEach((name, index) => {
+      proto[name] = originals[index] as (...args: unknown[]) => unknown;
+    });
+  }
+  assert.equal(tree.validate(), true);
+  assert.deepEqual(tree.toArray(), [[0, 0]]);
+});
+
+test("YFastTrie validate detects an underfull bucket and a bad representative", () => {
+  const trie = new YFastTrie<string>({ bits: 8 });
+  for (let key = 0; key < 200; key += 2) {
+    trie.set(key, `v${key}`);
+  }
+  assert.equal(trie.validate(), true);
+  const raw = trie as unknown as {
+    _minBucketSize: number;
+    _index: { min(): [number, unknown]; toArray(): Array<[number, { keys: number[] }]> };
+  };
+  const [, second] = raw._index.toArray()[1] as [number, { keys: number[] }];
+  const saved = second.keys[0] as number;
+  second.keys[0] = 255;
+  assert.notEqual(trie.validate(), true);
+  second.keys[0] = saved;
+  assert.equal(trie.validate(), true);
+  raw._minBucketSize = 1000;
+  assert.match(trie.validate() as string, /below its minimum/);
+});

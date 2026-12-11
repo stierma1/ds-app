@@ -63,9 +63,11 @@ the universe, not a set of stored elements.
   `RangeError`, non-integers throw `TypeError`.
 - **Reduction.** `reduce(S)` restricts the represented permutations to those in
   which `S` is consecutive (one circular arc for PC trees). It returns `false`
-  and leaves the tree null when no permutation remains. Empty and universal
-  subsets are no-ops.
-- **Null trees.** Once null, `reduce` always returns `false`,
+  and leaves the tree null when no permutation remains. Empty, singleton, and
+  universal subsets are no-ops (for PC trees also subsets whose complement has
+  at most one element).
+- **Null trees.** Once null, `reduce` still validates its argument (throwing
+  as above) and then returns `false`;
   `permutationCount` is `0n`, `frontier()` is `[]`, and `validate()` is `true`
   (a null tree is a valid empty family).
 - **Frontier and count.** `frontier()` returns one permitted linear
@@ -77,10 +79,13 @@ the universe, not a set of stored elements.
 
 ## Algorithms
 
-- **PQ tree.** Booth-Lueker reduction over P nodes (arbitrary child order) and
-  Q nodes (order up to reversal). Children are classified full, empty, or
-  partial with respect to the reduced subset; partial children are aligned and
-  spliced through the P/Q template rules. Q nodes with two children are
+- **PQ tree.** The Booth-Lueker P/Q template rules over P nodes (arbitrary
+  child order) and Q nodes (order up to reversal), applied in one bottom-up
+  pass over the whole tree, so each reduction costs O(U) rather than
+  Booth-Lueker's amortized O(|S|) pertinent-subtree bound. Children are
+  classified full, empty, or partial with respect to the reduced subset;
+  partial children are aligned and spliced through the templates. Every
+  traversal uses an explicit stack, so arbitrarily deep trees are safe. Q nodes with two children are
   canonicalised to P nodes, whose families coincide because every PQ family is
   closed under reversal.
 - **PC tree.** A circular order is represented by cutting the circle before
@@ -90,12 +95,17 @@ the universe, not a set of stored elements.
   order appears once per cut, so the frontier counts sum.
 - **Consecutive ones.** Feed each row to one PQ tree as a reduction; the
   frontier is a valid column order.
-- **Interval graphs.** Enumerate maximal cliques with Bron-Kerbosch, stopping
-  as soon as more than one clique per vertex is found (an interval graph has at
-  most `V` maximal cliques). The clique matrix has one row per vertex and one
-  column per maximal clique; it has the consecutive-ones property exactly when
-  the graph is an interval graph.
-- **Planarity.** Brandes' left-right planarity test builds a rotation system.
+- **Interval graphs.** Maximum cardinality search produces an elimination
+  order in O(V + E); the Tarjan-Yannakakis test rejects non-chordal graphs
+  (every interval graph is chordal), and for chordal graphs the same order
+  yields the at most `V` maximal cliques (Fulkerson-Gross). The clique matrix
+  has one row per vertex and one column per maximal clique; it has the
+  consecutive-ones property exactly when the graph is an interval graph. Rows
+  with at most one clique or with every clique are skipped, and identical rows
+  are reduced once.
+- **Planarity.** Brandes' left-right planarity test builds a rotation system;
+  each vertex's cyclic order is a linked list, so high-degree vertices cost
+  O(deg), not O(deg²).
   The embedding is constructed directly from the rotation system, so its
   coordinates are placeholders and the half-edge / face structure is exact
   (Euler's formula holds). A non-planar graph is reduced to a minimal
@@ -119,7 +129,7 @@ the universe, not a set of stored elements.
 | `PQTree` space | O(U) |
 | `PCTree` space | O(U²) |
 | `hasConsecutiveOnes` | O(rows · columns + ones) |
-| `isIntervalGraph` | O(V + E + m²) for interval graphs; clique enumeration is exponential in the worst case for non-interval graphs, stopped at `m > V` |
+| `isIntervalGraph` | O(V + E + m²) for interval graphs (more precisely O(V + E + D·m) for `D` distinct rows spanning 2..m−1 cliques); non-chordal graphs are rejected in O(V + E) |
 | `testPlanarity` | O((V + E) log V) after the `E > 3V − 6` rejection |
 | Obstruction extraction | O(E · (V + E) log V), capped by `E ≤ 500` |
 
@@ -138,7 +148,9 @@ and space for a short, obviously correct reduction built on the PQ templates.
   node with at least two children contributes `2`; leaves contribute `1`.
 - **Embedding coordinates.** `PlanarGraph.fromRotationSystem` places vertices on
   a unit circle only to satisfy the finite-coordinate invariant. Use the
-  half-edge and face API, not the coordinates, to inspect the embedding.
+  half-edge and face API, not the coordinates, to inspect the embedding;
+  geometric operations (`addEdge`, `locate`, `triangulate`) are not meaningful
+  on it.
 - **Embedding handles.** The embedding numbers vertices `0..V−1` in the order
   produced by `graph.vertices()`.
 - **Self-loops and parallel edges.** `testPlanarity` ignores self-loops and
@@ -154,8 +166,12 @@ brute-force permutation enumeration for universes up to seven, checks the
 documented example, null handling, shape and reduction corruption detection,
 the consecutive-ones and interval-graph recognizers, and planarity on `K4`,
 `K5`, `K3,3`, grids, and wheels. Every returned embedding is checked with
-`PlanarGraph.validate()`.
+`PlanarGraph.validate()`. Regression tests pin deep-tree traversal (no stack
+overflow), argument validation on null trees, linear degree scaling in
+planarity, O(V + E) clique extraction on many small cliques, and rejection of
+non-planar rotation systems.
 
 Run `npm run benchmark:phase7-pq-trees` for PQ reductions, PC reductions,
-frontier counting, consecutive-ones ordering, interval-graph recognition, and
-planarity on a 36×36 grid and a 1000-rim wheel.
+frontier counting, consecutive-ones ordering, interval-graph recognition
+(random intervals and 4096 disjoint `K8`s), and planarity on a 36×36 grid and
+on wheels with 1000 and 100 000 spokes.

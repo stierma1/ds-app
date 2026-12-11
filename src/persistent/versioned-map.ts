@@ -1,5 +1,6 @@
 import {
   assertDefined,
+  assertInteger,
   assertSortedEntries,
   parseSerialized,
   readArray,
@@ -16,7 +17,6 @@ import {
   insertNode,
   removeNode,
   validateTree,
-  widePriorityFor,
 } from "./tree.ts";
 import type { PersistentNode } from "./tree.ts";
 import type {
@@ -27,10 +27,10 @@ import type {
 } from "./types.ts";
 
 /**
- * Shared node-copying lineage for both versioned maps. Concrete versions are
- * represented by immutable shared treap roots: an update copies the O(log n)
- * nodes on the modified path and records the new root under a fresh version
- * id, so every earlier version remains readable. Version ids are creation
+ * Shared version store for both versioned maps. Each version is an immutable,
+ * shared AVL root: an update copies the O(log n) nodes on the modified path
+ * (path copying), stamps them with the new version id, and records the new
+ * root, so every earlier version remains readable. Version ids are creation
  * order, which total-orders the version tree; `_parents` records the version
  * each new version branched from.
  *
@@ -41,7 +41,6 @@ abstract class VersionedMapBase<K, V> implements VersionedMap<K, V> {
   readonly compare: Comparator<K>;
   protected _roots: (PersistentNode<K, V> | null)[] = [null];
   protected _parents: (VersionId | null)[] = [null];
-  protected _counter = 0;
   protected readonly _partial: boolean;
   protected readonly _serializationType: string;
 
@@ -65,12 +64,16 @@ abstract class VersionedMapBase<K, V> implements VersionedMap<K, V> {
     return this._roots.length;
   }
 
-  /** O(1): validates a version handle, defaulting to the latest version. */
+  /**
+   * O(1): validates a version handle, defaulting to the latest version.
+   * Throws TypeError for a non-integer and RangeError for an unknown id.
+   */
   protected resolveVersion(version?: VersionId): VersionId {
     if (version === undefined) {
       return this.latest;
     }
-    if (!Number.isInteger(version) || version < 0 || version > this.latest) {
+    assertInteger(version, "version");
+    if (version < 0 || version > this.latest) {
       throw new RangeError("version is out of range");
     }
     return version;
@@ -87,14 +90,14 @@ abstract class VersionedMapBase<K, V> implements VersionedMap<K, V> {
     return version;
   }
 
-  /** O(log n) expected: the value in `version` (default latest), or undefined. */
+  /** O(log n): the value in `version` (default latest), or undefined. */
   get(key: K, version?: VersionId): V | undefined {
     assertDefined(key, "key");
     const resolved = this.resolveVersion(version);
     return findNode(this.compare, this._roots[resolved] ?? null, key)?.value;
   }
 
-  /** O(log n) expected: creates a new version derived from `from` and returns its id. */
+  /** O(log n): creates a new version derived from `from` and returns its id. */
   set(key: K, value: V, from?: VersionId): VersionId {
     assertDefined(key, "key");
     assertDefined(value, "value");
@@ -105,16 +108,12 @@ abstract class VersionedMapBase<K, V> implements VersionedMap<K, V> {
       this._roots[source] ?? null,
       key,
       value,
-      widePriorityFor(this._counter),
       version,
     );
-    if (inserted.added) {
-      this._counter++;
-    }
     return this.appendVersion(source, inserted.root);
   }
 
-  /** O(log n) expected: creates a new version without `key` and returns its id. */
+  /** O(log n): creates a new version without `key` and returns its id; an absent key still creates a version. */
   delete(key: K, from?: VersionId): VersionId {
     assertDefined(key, "key");
     const source = this.resolveSource(from);
@@ -135,21 +134,23 @@ abstract class VersionedMapBase<K, V> implements VersionedMap<K, V> {
     return root === null ? 0 : root.size;
   }
 
-  /** O(n): ascending entries of `version` (default latest). */
+  /** O(n) total, O(log n) extra space: ascending entries of `version` (default latest). */
   entries(version?: VersionId): IterableIterator<[K, V]> {
     const resolved = this.resolveVersion(version);
     return entriesOf(this._roots[resolved] ?? null);
   }
 
-  /** O(n): ascending entries of the latest version. */
+  /** O(n): ascending entries of `version` (default latest). */
   toArray(version?: VersionId): [K, V][] {
     return Array.from(this.entries(version));
   }
 
   /**
-   * O(total slots): checks the version list (one root per version, parent ids
-   * below their child, version 0 parentless) and every version's tree,
-   * including stale node timestamps and cached sizes.
+   * O(versions + distinct nodes), i.e. linear in the stored history: checks
+   * the version list (one root per version, parent ids below their child,
+   * version 0 parentless) and every version's tree (BST order, AVL balance,
+   * cached heights and sizes, and node timestamps no newer than the version).
+   * Subtrees shared between versions are checked once.
    */
   validate(): true | string {
     if (this._roots.length === 0 || this._parents.length !== this._roots.length) {
@@ -169,11 +170,13 @@ abstract class VersionedMapBase<K, V> implements VersionedMap<K, V> {
         return `version ${version} has an invalid parent`;
       }
     }
+    const seen = new Map();
     for (let version = 0; version < this._roots.length; version++) {
       const status = validateTree(
         this.compare,
         this._roots[version] ?? null,
         version,
+        seen,
       );
       if (status !== true) {
         return `version ${version}: ${status}`;
@@ -213,7 +216,6 @@ function readVersionedState<K, V>(
 ): {
   roots: (PersistentNode<K, V> | null)[];
   parents: (VersionId | null)[];
-  counter: number;
 } {
   const record = parseSerialized(json, expectedType);
   const versions = readArray(record, "versions");
@@ -226,7 +228,6 @@ function readVersionedState<K, V>(
   }
   const roots: (PersistentNode<K, V> | null)[] = [];
   const parsedParents: (VersionId | null)[] = [null];
-  let counter = 0;
   for (let version = 0; version < versions.length; version++) {
     if (version > 0) {
       const parent = parents[version];
@@ -261,11 +262,9 @@ function readVersionedState<K, V>(
       ]);
     }
     assertSortedEntries(entries, compare);
-    const built = buildRootFromEntries(compare, entries, version, counter);
-    roots.push(built.root);
-    counter = built.nextCounter;
+    roots.push(buildRootFromEntries(entries, version));
   }
-  return { roots, parents: parsedParents, counter };
+  return { roots, parents: parsedParents };
 }
 
 /**
@@ -279,7 +278,11 @@ export class PartiallyPersistentMap<K, V = K>
     super(compare, true, "PartiallyPersistentMap");
   }
 
-  /** O(size of json log n): restores a map serialized by {@link serialize}. */
+  /**
+   * O(size of json): restores a map serialized by {@link serialize}. Ids and
+   * parents are preserved; each version is rebuilt balanced, so subtrees are
+   * no longer shared and space becomes O(total entries).
+   */
   static deserialize<K, V = K>(
     json: unknown,
     compare?: Comparator<K>,
@@ -293,7 +296,6 @@ export class PartiallyPersistentMap<K, V = K>
     const map = new PartiallyPersistentMap<K, V>(resolved);
     map._roots = state.roots;
     map._parents = state.parents;
-    map._counter = state.counter;
     return map;
   }
 }
@@ -310,7 +312,11 @@ export class FullyPersistentMap<K, V = K>
     super(compare, false, "FullyPersistentMap");
   }
 
-  /** O(size of json log n): restores a map serialized by {@link serialize}. */
+  /**
+   * O(size of json): restores a map serialized by {@link serialize}. Ids and
+   * parents are preserved; each version is rebuilt balanced, so subtrees are
+   * no longer shared and space becomes O(total entries).
+   */
   static deserialize<K, V = K>(
     json: unknown,
     compare?: Comparator<K>,
@@ -324,7 +330,6 @@ export class FullyPersistentMap<K, V = K>
     const map = new FullyPersistentMap<K, V>(resolved);
     map._roots = state.roots;
     map._parents = state.parents;
-    map._counter = state.counter;
     return map;
   }
 }

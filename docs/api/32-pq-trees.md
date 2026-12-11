@@ -34,7 +34,7 @@ export interface PCTree extends ConsecutiveTree {
 
 export interface PlanarityResult {
   planar: boolean;
-  embedding?: PlanarGraph;   // rotation system, no coordinates
+  embedding?: PlanarGraph;   // rotation system, placeholder coordinates
   obstruction?: Edge[];      // Kuratowski subgraph when not planar
 }
 
@@ -55,8 +55,10 @@ not a set of elements.
   all of them.
 - `hasConsecutiveOnes` returns a column order that makes every row's ones
   consecutive, or `undefined`.
-- `testPlanarity` returns an embedding as a Part 16 `PlanarGraph` with no
-  coordinates assigned, or a Kuratowski obstruction.
+- `testPlanarity` returns an embedding as a Part 16 `PlanarGraph` built by
+  `PlanarGraph.fromRotationSystem` (placeholder coordinates on the unit circle;
+  only the half-edge and face structure is meaningful), or a Kuratowski
+  obstruction.
 - `validate()` checks node types, child counts (a P node has at least two
   children, a Q node at least three), and that `frontier()` satisfies every
   reduction applied so far.
@@ -74,7 +76,7 @@ not a set of elements.
 | Algorithm | Cost |
 |-----------|------|
 | `hasConsecutiveOnes` | O(rows · columns + ones) |
-| `isIntervalGraph` | O(V + E + m²) for interval graphs; clique enumeration is exponential in the worst case, stopped once m > V |
+| `isIntervalGraph` | O(V + E + m²) for interval graphs; non-chordal graphs are rejected in O(V + E) |
 | `testPlanarity` | O((V + E) log V) after rejecting E > 3V − 6, plus O(V + E) to build the rotation system |
 | Obstruction | O(E · (V + E) log V), capped at E ≤ 500 |
 
@@ -97,9 +99,11 @@ factor.
   linear time up to the nesting-depth sort; the embedding is constructed
   directly from the rotation system. A minimal non-planar subgraph is extracted
   by greedy edge deletion for small graphs.
-- **Interval graphs:** a graph is an interval graph when its maximal cliques can
-  be ordered so each vertex's cliques are consecutive, which is a PQ-tree
-  reduction over the clique matrix.
+- **Interval graphs:** a graph is an interval graph when it is chordal and its
+  maximal cliques can be ordered so each vertex's cliques are consecutive.
+  Maximum cardinality search checks chordality and lists the at most `V`
+  maximal cliques in O(V + E); the ordering is a PQ-tree reduction over the
+  clique matrix.
 
 ## Example
 

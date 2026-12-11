@@ -68,7 +68,7 @@ export class FusionTree<V = number>
       const value = entry[1];
       assertIntegerKey(key, tree.bits);
       assertDefined(value, "value");
-      values.set(key, value);
+      values.set(key === 0 ? 0 : key, value);
     }
     const sorted = [...values.keys()].sort((a, b) => a - b);
     tree._keys = sorted;
@@ -98,8 +98,9 @@ export class FusionTree<V = number>
         throw new RangeError("entries must be sorted and strictly increasing");
       }
       previous = key;
-      tree._keys.push(key);
-      tree._values.set(key, value);
+      const normalized = key === 0 ? 0 : key;
+      tree._keys.push(normalized);
+      tree._values.set(normalized, value);
     }
     tree._size = tree._keys.length;
     return tree;
@@ -174,6 +175,26 @@ export class FusionTree<V = number>
   protected override successorKey(key: number): number | undefined {
     const position = upperBound(this._keys, key);
     return position === this._keys.length ? undefined : this._keys[position];
+  }
+
+  /** O(log n + k): one binary search, then a contiguous slice of the directory. */
+  protected override rangeKeys(
+    lo: number | undefined,
+    loInclusive: boolean,
+    hi: number | undefined,
+    hiInclusive: boolean,
+  ): number[] {
+    const start = lo === undefined
+      ? 0
+      : loInclusive
+        ? lowerBound(this._keys, lo)
+        : upperBound(this._keys, lo);
+    const end = hi === undefined
+      ? this._keys.length
+      : hiInclusive
+        ? upperBound(this._keys, hi)
+        : lowerBound(this._keys, hi);
+    return start < end ? this._keys.slice(start, end) : [];
   }
 
   protected override collectKeys(limit: number): number[] {
