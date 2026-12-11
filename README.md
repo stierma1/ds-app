@@ -226,7 +226,11 @@ deferred-rebuild all-pairs shortest paths, and Part 30 `cache-oblivious` is
 complete with `VebLayoutTree`, `PackedMemoryArray`, `CacheObliviousBTree`,
 `FunnelHeap`, `funnelSort`, and `SimulatedBlockModel`, covering the van Emde
 Boas static layout, a gapped density-maintained array, the vEB-over-PMA
-ordered map, and simulated ideal-cache transfer counting. All Phase 4
+ordered map, and simulated ideal-cache transfer counting, and Part 31 `kinetic`
+is complete with `KineticSortedList`, `KineticTournament`, `KineticHeap`, and
+`KineticConvexHull`, covering kinetic sorted order, maxima, heap order, and the
+two-dimensional convex hull over polynomial trajectories with a shared
+certificate event queue and flight-plan updates. All Phase 4
 modules pass
 one shared ordered-map conformance suite and the Phase 4 exit criteria are
 covered by automated tests and benchmarks.
@@ -651,7 +655,18 @@ density and corruption detection, verifies that transfer counts fall as `B`
 grows, compares `funnelSort` on random, sorted, reversed, duplicate-heavy, and
 string input, and covers serialization and iterator invalidation. Run
 `npm run benchmark:phase7-cache-oblivious` for build, search, range, rebalance,
-heap, sort, and block-transfer measurements.
+heap, sort, and block-transfer measurements. Part 31 `kinetic` is done. It ships
+`KineticSortedList` (adjacent-pair certificates and right-limit tie breaking),
+`KineticTournament` (a complete bracket of pairwise winners), `KineticHeap`
+(parent-child certificates with local repair), and `KineticConvexHull` (the
+two-dimensional hull over hull-edge and convexity certificates), all sharing a
+tokenized certificate event queue, polynomial root finding for degrees one and
+two with derivative isolation above, flight-plan updates, and corruption
+detection. `tests/unit/kinetic.test.ts` differential-tests every structure
+against from-scratch recomputation over randomized operations, including exact
+ties, simultaneous crossings, collinear and duplicate hull points, insertion and
+deletion, and flight-plan updates. Run `npm run benchmark:phase7-kinetic` for
+insertion, advancement, validation, event-count, and hull-size measurements.
 
 ---
 

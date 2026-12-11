@@ -1,6 +1,6 @@
 # Part 31 — Kinetic Data Structures
 
-**Module:** `ds-app/kinetic` · **Source:** `src/kinetic/` · **Status:** planned
+**Module:** `ds-app/kinetic` · **Source:** `src/kinetic/` · **Status:** done
 
 ## Scope
 
@@ -121,3 +121,37 @@ list.validate();      // true
 - Simultaneous and degenerate events (equal positions, tangent trajectories)
   are handled without duplicate processing.
 - `validate()` detects a stale certificate and a missing event.
+
+## Status
+
+Part 31 is done. `KineticSortedList` orders along coordinate 0 with a
+right-limit tie rule (positions, then derivatives, then id), one certificate per
+adjacent pair, and immediate re-checks for pairs formed by simultaneous swaps.
+`KineticTournament` is a complete bracket of pairwise winners whose root is the
+maximum along coordinate 0; a failure re-plays one root-to-leaf path.
+`KineticHeap` is a binary max-heap over the same coordinate with parent-child
+certificates, restoring heap order locally after each event. `KineticConvexHull`
+maintains the two-dimensional hull built by Andrew's monotone chain with
+right-limit orientations, monitors every hull edge against every point and every
+consecutive triple, and rebuilds the hull at each event.
+
+The first three structures meet the responsiveness and space bounds in the table
+above for linear and low-degree polynomial motion. The convex hull is the exact
+reference implementation: it keeps `O(nh)` certificates and recomputes the hull
+in `O(nh)` per event instead of the `O(log² n)` tournament update of the fully
+optimized structure. That trade keeps correctness for arbitrary polynomial
+motion and is documented in `src/kinetic/README.md`.
+
+Certificates are generic polynomial differences. Degree 1 and 2 roots use closed
+forms; higher degrees are isolated by recursively finding derivative roots,
+bracketing monotone pieces, and bisecting. The right sign of a root is the sign
+of its lowest-order non-zero derivative, so tangencies are skipped and genuine
+sign changes are scheduled. Sign tests use a relative tolerance so roots found
+to within rounding error still apply the event they represent.
+
+`tests/unit/kinetic.test.ts` differential-tests all four structures against
+from-scratch recomputation over randomized operations, including flight-plan
+updates, exact ties, simultaneous crossings, collinear and duplicate hull
+points, the empty and single-object cases, and corruption detection. Run
+`npm run benchmark:phase7-kinetic` for insertion, advancement, validation,
+event-count, and hull-size measurements.

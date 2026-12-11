@@ -22,6 +22,7 @@
     "./heaps": "./src/heaps/index.ts",
     "./integer-keys": "./src/integer-keys/index.ts",
     "./interval-trees": "./src/interval-trees/index.ts",
+    "./kinetic": "./src/kinetic/index.ts",
     "./leftist-trees": "./src/leftist-trees/index.ts",
     "./lists": "./src/lists/index.ts",
     "./mwpl-trees": "./src/mwpl-trees/index.ts",
@@ -75,7 +76,8 @@
     "benchmark:phase7-dynamic-trees": "node benchmarks/phase7-dynamic-trees.ts",
     "benchmark:phase7-persistent": "node benchmarks/phase7-persistent.ts",
     "benchmark:phase7-dynamic-graphs": "node benchmarks/phase7-dynamic-graphs.ts",
-    "benchmark:phase7-cache-oblivious": "node benchmarks/phase7-cache-oblivious.ts"
+    "benchmark:phase7-cache-oblivious": "node benchmarks/phase7-cache-oblivious.ts",
+    "benchmark:phase7-kinetic": "node benchmarks/phase7-kinetic.ts"
   },
   "engines": {
     "node": ">=22.18"

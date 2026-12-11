@@ -45,6 +45,7 @@ export type {
 export * from "./hash-tables/index.ts";
 export * from "./heaps/index.ts";
 export * from "./integer-keys/index.ts";
+export * from "./kinetic/index.ts";
 export * from "./leftist-trees/index.ts";
 export * from "./lists/index.ts";
 export * from "./mwpl-trees/index.ts";
