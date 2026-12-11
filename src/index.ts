@@ -46,6 +46,7 @@ export * from "./integer-keys/index.ts";
 export * from "./leftist-trees/index.ts";
 export * from "./lists/index.ts";
 export * from "./mwpl-trees/index.ts";
+export * from "./persistent/index.ts";
 export * from "./pslg/index.ts";
 export * from "./quadtrees/index.ts";
 export * from "./r-trees/index.ts";

@@ -23,6 +23,7 @@
     "./leftist-trees": "./src/leftist-trees/index.ts",
     "./lists": "./src/lists/index.ts",
     "./mwpl-trees": "./src/mwpl-trees/index.ts",
+    "./persistent": "./src/persistent/index.ts",
     "./pslg": "./src/pslg/index.ts",
     "./quadtrees": "./src/quadtrees/index.ts",
     "./r-trees": "./src/r-trees/index.ts",
@@ -69,7 +70,8 @@
     "benchmark:phase6-spatial": "node benchmarks/phase6-spatial.ts",
     "benchmark:phase7-succinct": "node benchmarks/phase7-succinct.ts",
     "benchmark:phase7-integer-keys": "node benchmarks/phase7-integer-keys.ts",
-    "benchmark:phase7-dynamic-trees": "node benchmarks/phase7-dynamic-trees.ts"
+    "benchmark:phase7-dynamic-trees": "node benchmarks/phase7-dynamic-trees.ts",
+    "benchmark:phase7-persistent": "node benchmarks/phase7-persistent.ts"
   },
   "engines": {
     "node": ">=22.18"

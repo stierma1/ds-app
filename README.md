@@ -212,8 +212,13 @@ navigation with bit-budget accounting, and Part 27 `integer-keys` is complete
 with `VanEmdeBoasTree`, `XFastTrie`, `YFastTrie`, `FusionTree`, and
 `IntegerPriorityQueue`, covering O(log log U) ordered operations over a fixed
 integer universe, hashed trie levels, bucketed y-fast updates, a static
-fusion-tree reference, and duplicate-aware pop-min with `decreaseKey`. All
-Phase 4 modules pass
+fusion-tree reference, and duplicate-aware pop-min with `decreaseKey`, and Part
+28 `persistent` is complete with `PersistentList`, `PersistentVector`,
+`PersistentDeque`, `PersistentMap`, `PartiallyPersistentMap`, and
+`FullyPersistentMap`, covering shared cons lists, a 32-ary path-copied vector,
+a two-half deque, a path-copied treap, and node-copying version stores with
+partial-persistence enforcement and full-persistence branching. All Phase 4
+modules pass
 one shared ordered-map conformance suite and the Phase 4 exit criteria are
 covered by automated tests and benchmarks.
 `balanced-trees` ships the AVL, red-black, and weight-balanced trees,
@@ -601,6 +606,17 @@ serialization, invalid payloads, and corruption detection, and checks the
 priority queue's duplicate and `decreaseKey` behavior and count invariants. Run
 `npm run benchmark:phase7-integer-keys` for build, lookup, predecessor,
 successor, deletion, validation, fusion-tree, and priority-queue measurements.
+Part 28 `persistent` is done. It ships `PersistentList` (shared cons cells),
+`PersistentVector` (32-ary trie with a tail buffer), `PersistentDeque` (two
+shared halves with split-on-empty rebalancing), `PersistentMap` (path-copied
+treap), and the `PartiallyPersistentMap`/`FullyPersistentMap` version stores
+that share versioned treap roots, reject partial-persistence branching, and
+validate version parents and node timestamps. `tests/unit/persistent.test.ts`
+differential-tests every structure against array/`Map` snapshots, verifies
+old versions never change, crosses the vector trie boundaries, branches fully
+persistent maps from old versions, and checks serialization and corruption
+detection. Run `npm run benchmark:phase7-persistent` for build, read, update,
+deletion, validation, historical-version, and branching measurements.
 
 ---
 
