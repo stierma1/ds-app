@@ -217,7 +217,12 @@ fusion-tree reference, and duplicate-aware pop-min with `decreaseKey`, and Part
 `PersistentDeque`, `PersistentMap`, `PartiallyPersistentMap`, and
 `FullyPersistentMap`, covering shared cons lists, a 32-ary path-copied vector,
 a two-half deque, a path-copied treap, and node-copying version stores with
-partial-persistence enforcement and full-persistence branching. All Phase 4
+partial-persistence enforcement and full-persistence branching, and Part 29
+`dynamic-graphs` is complete with `IncrementalConnectivity`,
+`DecrementalForestConnectivity`, `DynamicConnectivity`, `DynamicMSF`,
+`FredericksonMSF`, `IncrementalSSSP`, and `DynamicAPSP`, covering union-find
+and spanning-forest connectivity, link-cut dynamic MSF, and incremental plus
+deferred-rebuild all-pairs shortest paths. All Phase 4
 modules pass
 one shared ordered-map conformance suite and the Phase 4 exit criteria are
 covered by automated tests and benchmarks.
@@ -616,7 +621,19 @@ differential-tests every structure against array/`Map` snapshots, verifies
 old versions never change, crosses the vector trie boundaries, branches fully
 persistent maps from old versions, and checks serialization and corruption
 detection. Run `npm run benchmark:phase7-persistent` for build, read, update,
-deletion, validation, historical-version, and branching measurements.
+deletion, validation, historical-version, and branching measurements. Part 29
+`dynamic-graphs` is done. It ships `IncrementalConnectivity` (union-find),
+`DecrementalForestConnectivity` and `DynamicConnectivity` (spanning Euler-tour
+forest with smaller-side replacement search), `DynamicMSF`/`FredericksonMSF`
+(link-cut forest with edge nodes and a path-maximum aggregate),
+`IncrementalSSSP` (decrease-only Ramalingam-Reps relaxation), and `DynamicAPSP`
+(deferred Dijkstra rebuild). `tests/unit/dynamic-graphs.test.ts`
+differential-tests connectivity, component sizes, MSF weight, and all-pairs
+distances against rebuilt reference models after every randomized update on
+multigraphs with parallel edges and disconnected components, and covers
+delete-only sealing and the documented exceptions. Run
+`npm run benchmark:phase7-dynamic-graphs` for insert, delete, query, forest,
+shortest-path, validation, and deferred-rebuild measurements.
 
 ---
 

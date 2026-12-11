@@ -13,6 +13,7 @@
     "./bsp": "./src/bsp/index.ts",
     "./core": "./src/core/index.ts",
     "./depq": "./src/depq/index.ts",
+    "./dynamic-graphs": "./src/dynamic-graphs/index.ts",
     "./dynamic-trees": "./src/dynamic-trees/index.ts",
     "./finger-search-trees": "./src/finger-search-trees/index.ts",
     "./graphs": "./src/graphs/index.ts",
@@ -71,7 +72,8 @@
     "benchmark:phase7-succinct": "node benchmarks/phase7-succinct.ts",
     "benchmark:phase7-integer-keys": "node benchmarks/phase7-integer-keys.ts",
     "benchmark:phase7-dynamic-trees": "node benchmarks/phase7-dynamic-trees.ts",
-    "benchmark:phase7-persistent": "node benchmarks/phase7-persistent.ts"
+    "benchmark:phase7-persistent": "node benchmarks/phase7-persistent.ts",
+    "benchmark:phase7-dynamic-graphs": "node benchmarks/phase7-dynamic-graphs.ts"
   },
   "engines": {
     "node": ">=22.18"
