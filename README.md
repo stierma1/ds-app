@@ -703,7 +703,21 @@ brute-force scans, checks same-key update order, corruption detection, stable
 external sorting beyond `M`, transfer counts that fall as `B` grows, and the
 documented argument errors. Run `npm run benchmark:phase7-external-memory` for
 buffer-tree, priority-queue, interval, three-sided, and sort measurements plus
-transfer counts across block sizes.
+transfer counts across block sizes. Part 35 `string-search` is done. It ships
+`KnuthMorrisPratt`, `BoyerMoore`, `BoyerMooreHorspool`, `Sunday`, `RabinKarp`
+(with `multi`), `ZMatcher`, `ShiftOr` (with `approximate`), and `TwoWay`, plus
+`indexOf`, `zArray`, and `failureFunction`. Every matcher shares the
+`PatternMatcher` contract: code-unit or Unicode code-point offsets, binary,
+ASCII, and Unicode alphabet gates, case folding, overlapping and
+non-overlapping modes, lazy `matches`, `from` offsets, and `validate()` that
+recomputes the failure, shift, mask, hash, or critical-factorization tables.
+`tests/unit/string-search.test.ts` differential-tests every matcher against a
+naive scanner on random, periodic, binary, ASCII, and Unicode texts (including
+surrogate pairs), exercises multiword Shift-Or, `RabinKarp.multi`, approximate
+matching bounds, the documented errors, and corruption detection. Run
+`npm run benchmark:phase7-string-search` for build, search, first-match,
+validation, multi-pattern, and approximate measurements on random and
+adversarial texts.
 
 ---
 

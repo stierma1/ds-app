@@ -77,6 +77,7 @@ export * from "./skew-heaps/index.ts";
 export * from "./spatial/index.ts";
 export * from "./spatiotemporal/index.ts";
 export * from "./splay-trees/index.ts";
+export * from "./string-search/index.ts";
 export * from "./succinct/index.ts";
 export * from "./suffix/index.ts";
 export * from "./trees/index.ts";

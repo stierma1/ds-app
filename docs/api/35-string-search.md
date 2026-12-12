@@ -1,6 +1,6 @@
 # Part 35 — String Searching
 
-**Module:** `ds-app/string-search` · **Source:** `src/string-search/` · **Status:** planned
+**Module:** `ds-app/string-search` · **Source:** `src/string-search/` · **Status:** done
 
 ## Scope
 
@@ -30,6 +30,24 @@ export interface MatcherOptions {
 export function indexOf(text: string, pattern: string, from?: number): number;
 export function zArray(s: string): Int32Array;
 export function failureFunction(pattern: string): Int32Array;
+
+class RabinKarp implements PatternMatcher {
+  static multi(
+    text: string,
+    patterns: readonly string[],
+    options?: MatcherOptions,
+  ): Map<string, number[]>;
+}
+
+class ShiftOr implements PatternMatcher {
+  approximate(text: string, k: number, from?: number): number[];
+  static approximate(
+    pattern: string,
+    text: string,
+    k: number,
+    options?: MatcherOptions,
+  ): number[];
+}
 ```
 
 A matcher is not a `Container`; it is a preprocessed pattern whose `validate()`
@@ -41,9 +59,14 @@ checks its tables. Positions are code-unit offsets unless
 - `first` returns `-1` when there is no match at or after `from`.
 - `search` returns ascending start positions; with `overlapping: false` matches
   are the leftmost non-overlapping set.
-- An empty pattern throws `RangeError`.
+- An empty pattern throws `RangeError`; a non-integer or negative `from`
+  throws.
 - `matches` is lazy and stops early when the consumer stops.
 - `validate()` recomputes the failure, shift, or Z tables and compares them.
+- `RabinKarp.multi` returns a map from each distinct pattern to its ascending
+  matches and scans the text once per distinct pattern length.
+- `ShiftOr.approximate` reports the start of the leftmost alignment ending at
+  each position whose edit distance from the pattern is at most `k`.
 
 ## Implementations and complexity
 
@@ -56,10 +79,14 @@ checks its tables. Positions are code-unit offsets unless
 | `RabinKarp` | O(m) | O(n·m) | O(n + m) expected | O(1) |
 | `ZMatcher` | O(m) | O(n + m) | O(n + m) | O(n + m) |
 | `ShiftOr` | O(m + σ) | O(n·⌈m/w⌉) | O(n·⌈m/w⌉) | O(σ·⌈m/w⌉) words |
+| `ShiftOr.approximate` | O(m + σ) | O(n·m) | O(n·m) | O(m) |
 | `TwoWay` | O(m) | O(n) | O(n) | O(1) |
+| `RabinKarp.multi` | O(Σm + σ) | O(n·P + Σm) plus verification on hash hits | O(n·P + Σm) expected | O(Σm) |
 
 Definitions: `n` text length, `m` pattern length, `σ` alphabet size, `w` word
-size (32 bits; longer patterns use several words).
+size (32 bits; longer patterns use several words), `Σm` total length of the
+patterns passed to `RabinKarp.multi`, and `P` the number of distinct pattern
+lengths it groups.
 
 ### Notes
 
