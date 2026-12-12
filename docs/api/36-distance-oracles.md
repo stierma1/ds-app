@@ -1,6 +1,6 @@
 # Part 36 — Approximate Distance Oracles and Spanners
 
-**Module:** `ds-app/distance-oracles` · **Source:** `src/distance-oracles/` · **Status:** planned
+**Module:** `ds-app/distance-oracles` · **Source:** `src/distance-oracles/` · **Status:** done
 
 ## Scope
 
@@ -57,7 +57,7 @@ with `d ≤ d' ≤ stretch · d`, and `path` returns a walk of that length.
 
 | Structure | Build | Space | `distance` | `path` | Stretch |
 |-----------|-------|-------|------------|--------|---------|
-| `ThorupZwickOracle` | O(k m n^{1/k}) expected | O(k n^{1+1/k}) expected | O(k) | O(k + path length) | 2k − 1 |
+| `ThorupZwickOracle` | O(k m n^{1/k}) expected | O(k n^{1+1/k}) expected | O(k) | one O((n + m) log n) Dijkstra plus path length | 2k − 1 |
 | `landmarkOracle` | O(L (m + n log n)) | O(L n) | O(L) | — | upper bound only, no guarantee |
 | `buildSpanner` (greedy) | O(m n^{1+1/k}) | O(n^{1+1/k}) edges | — | — | 2k − 1 |
 | `buildSpanner` (Baswana-Sen) | O(k m) expected | O(k n^{1+1/k}) edges expected | — | — | 2k − 1 |
@@ -87,7 +87,7 @@ original graph.
 import { ThorupZwickOracle } from 'ds-app/distance-oracles';
 import { AdjacencyList } from 'ds-app/graphs';
 
-const g = new AdjacencyList({ directed: false });
+const g = new AdjacencyList();
 g.addEdge('a', 'b', 1);
 g.addEdge('b', 'c', 1);
 g.addEdge('a', 'c', 3);

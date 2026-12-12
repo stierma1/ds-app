@@ -5,6 +5,7 @@ export * from "./bsp/index.ts";
 export * from "./cache-oblivious/index.ts";
 export * from "./core/index.ts";
 export * from "./depq/index.ts";
+export * from "./distance-oracles/index.ts";
 export * from "./dynamic-graphs/index.ts";
 export * from "./dynamic-trees/index.ts";
 export {

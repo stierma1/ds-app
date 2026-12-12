@@ -717,7 +717,20 @@ surrogate pairs), exercises multiword Shift-Or, `RabinKarp.multi`, approximate
 matching bounds, the documented errors, and corruption detection. Run
 `npm run benchmark:phase7-string-search` for build, search, first-match,
 validation, multi-pattern, and approximate measurements on random and
-adversarial texts.
+adversarial texts. Part 36 `distance-oracles` is done. It ships
+`ThorupZwickOracle` (nested center samples, bunches, O(k) queries, 2k − 1
+stretch, exact `k = 1` mode), `LandmarkOracle`/`landmarkOracle` (triangle
+upper bounds, `Infinity` stretch), and `buildSpanner` (greedy and Baswana-Sen
+`(2k − 1)`-spanners as edge lists). Oracles expose `stretch`, `order`,
+`spaceEstimate`, `distance`, `path`, and `validate()`; builders reject directed
+graphs and negative weights, ignore self-loops, and accept a seed for
+reproducible sampling. `tests/unit/distance-oracles.test.ts` differential-tests
+both oracles against Part 3 Dijkstra on random graphs, paths, grids, and
+disconnected graphs for `k = 1..4`, checks the two-sided stretch bound, path
+weights, space scaling, reproducibility, corruption detection, landmark
+bounds, and both spanner algorithms on all pairs. Run
+`npm run benchmark:phase7-distance-oracles` for oracle build/query/space
+measurements, greedy versus Baswana-Sen spanner builds, and landmark bounds.
 
 ---
 
