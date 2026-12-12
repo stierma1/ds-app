@@ -1226,6 +1226,16 @@ function wireChrome(): void {
   });
 
   window.addEventListener("hashchange", route);
+
+  // Additive hook: a visualizer that mutates the live instance outside a shell action (the
+  // kinetic time sliders are the first user) dispatches `dsh:viz-refresh` on its viz host. The
+  // shell then re-runs the full live refresh, so the State panel is re-derived in step with the
+  // drawing instead of staying frozen at the previous slice. `preventDefault()` marks the event
+  // handled, letting the dispatcher skip its viz-only fallback repaint.
+  window.addEventListener("dsh:viz-refresh", (event) => {
+    event.preventDefault();
+    refreshLive();
+  });
 }
 
 export function startApp(): void {

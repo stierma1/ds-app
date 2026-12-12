@@ -5,9 +5,10 @@ source read-only through a Vite alias. The library itself (`src/`, root `package
 root `tsconfig.json`, `tests/`) is never modified, and the demo adds **no runtime
 dependencies**.
 
-- Scope: README phases **1–6**. All six phases are complete: every module is at its expected
-  count (134 structures across 24 modules), including the Phase 6 geometry indexes in `spatial`,
-  `pslg`, `interval-trees`, `quadtrees`, `bsp`, `r-trees` and `approximate`.
+- Scope: README phases **1–7**. All seven phases are complete: every module is at its expected
+  count (197 structures across 38 modules), including the Phase 6 geometry indexes in `spatial`,
+  `pslg`, `interval-trees`, `quadtrees`, `bsp`, `r-trees` and `approximate`, and the fourteen
+  Phase 7 modules from `cache-oblivious` to `succinct` plus the `suffix` FM-index.
 - UI: vanilla TypeScript + CSS. No framework.
 - Canonical interfaces: [`src/registry/types.ts`](src/registry/types.ts). This document explains
   how to use them; if the two disagree, the TypeScript file wins.
@@ -37,7 +38,7 @@ src/structures/<module>/<structure-id>.ts   adapter: meta + factory + methods + 
                     │
 src/structures/<module>/index.ts            group: { module, phase, title, blurb, owner, structures[] }
                     │
-src/structures/index.ts                     aggregates the 24 groups (shell boundary; DO NOT EDIT)
+src/structures/index.ts                     aggregates the 38 groups (shell boundary; DO NOT EDIT)
                     │
 src/app.ts                                  sidebar, hash router, operation forms, state panel
 ```
@@ -77,7 +78,7 @@ demo/
       modules.ts                 phase/module catalog, expected counts, workstreams
     structures/
       index.ts                   group aggregation + duplicate-id guard (DO NOT EDIT)
-      lists/ trees/ graphs/ ...  24 group directories (each has index.ts)
+      lists/ trees/ graphs/ ...  38 group directories (each has index.ts)
     ui/
       dom.ts                     byId, badge, panel, hashString, debounce
       format.ts                  parseParam + type-aware formatResult/preview
@@ -111,11 +112,13 @@ demo/
 | **W6** (done) | `b-trees/` (4), `tries/` (6), `suffix/` (3) | 13 | 0 |
 | **W7** (done) | `spatial/` (7: kd-tree, range-tree, vantage-point, metric, ball, cover, spatial hash) | 7 | 0 |
 | **W8** (done) | `pslg/` (2), `interval-trees/` (10), `quadtrees/` (4), `bsp/` (1), `r-trees/` (6), `approximate/` (4) | 27 | 0 |
-| **Total** | 24 modules | **134** | **0** |
+| **W9** (done) | `cache-oblivious/` (5), `cuttings/` (3), `distance-oracles/` (2), `dynamic-graphs/` (7), `dynamic-trees/` (3), `external-memory/` (5), `integer-keys/` (5), `kinetic/` (4), `online-dictionaries/` (2), `persistent/` (6), `pq-trees/` (2), `spatiotemporal/` (4), `string-search/` (8), `succinct/` (6), plus the fourth `suffix/` structure (`fm-index`) | 63 | 0 |
+| **Total** | 38 modules | **197** | **0** |
 
-W1 is intentionally the heaviest (all of Phase 1). If the manager wants smaller batches,
-split the remaining `lists` structures into a separate pass: W1 is then 8 structures.
-Targets sum to 134 (W0's reference is counted once, inside W1's 23 remaining).
+W9 is the largest batch (the 14 Phase 7 modules plus the FM-index). W1 carried all of Phase 1
+alongside the reference adapter. Targets sum to 197: W0's reference is counted once, inside W1's
+23 remaining, and W9's 63 includes the +1 for `suffix`'s FM-index (14 modules × their targets = 62,
+plus 1).
 
 **Each adapter is one file + one registry line.** Do not edit another workstream's directory,
 the shell, the registry contract, or shared `viz/`. If a renderer is genuinely missing
@@ -329,12 +332,12 @@ Guidelines:
     `runnable: false`.
 16. **Do not rely on `constructor.name`.** Production builds minify class names. The shell labels
     returned instances from `meta.name`.
-17. **Phase 6 is in scope and fully built.** The registry accepts the `spatial`, `pslg`,
-    `interval-trees`, `quadtrees`, `bsp`, `r-trees` and `approximate` modules, and their
-    manifests are at target. Geometry adapters fix `dimensions: 2` so the SVG view is
-    meaningful, read the live private `root`/`_root` for the real partition, and use the shared
-    helpers in `structures/spatial/spatial-viz.ts` and `structures/spatial/shared.ts` rather than
-    duplicating point parsing or drawing code.
+17. **Phases 6 and 7 are in scope and fully built.** The registry accepts the `spatial`, `pslg`,
+    `interval-trees`, `quadtrees`, `bsp`, `r-trees` and `approximate` modules plus the fourteen
+    Phase 7 modules, and their manifests are at target. Geometry adapters fix `dimensions: 2` so
+    the SVG view is meaningful, read the live private `root`/`_root` for the real partition, and
+    use the shared helpers in `structures/spatial/spatial-viz.ts` and
+    `structures/spatial/shared.ts` rather than duplicating point parsing or drawing code.
 
 ---
 

@@ -1,7 +1,7 @@
 # ds-app visualizer
 
 An interactive playground for the [`ds-app`](../README.md) data-structure library: browse every
-structure in phases 1–6, run its public methods against a live instance, and watch an SVG/DOM
+structure in phases 1–7, run its public methods against a live instance, and watch an SVG/DOM
 visualization update after each operation.
 
 - **Separate package.** `demo/` has its own `package.json` and `node_modules`; the library's
@@ -53,6 +53,33 @@ Phase 6 (geometry and multi-dimensional indexes):
 **PointQuadtree** — the recursive quadrant splits of the point set.
 <img src="docs/screenshots/quadtree.png" alt="PointQuadtree page showing recursive quadrant subdivision" width="720">
 
+Phase 7 (advanced and specialised structures):
+
+**KineticHeap** — the real heap at `t = 0`, its certificate timeline and the next-event marker, with
+the time slider below the drawing.
+<img src="docs/screenshots/kinetic-heap.png" alt="KineticHeap page with the max-heap tree, certificate timeline and time slider" width="720">
+
+**PersistentMap** — the update chain v0…v7: the selected version, the shared nodes and the newly
+copied path after two `set` operations.
+<img src="docs/screenshots/persistent-map.png" alt="PersistentMap page with the version timeline and shared-versus-new node table" width="720">
+
+**PersistentMap, reading v0** — `v0` clicked in the version timeline: the state panel reads "selected map
+v0 of v3", every node in the seeded root is new, and the v0 entry grid still shows the values the tip
+map has overwritten or deleted.
+<img src="docs/screenshots/persistent-map-v0.png" alt="PersistentMap page with the v0 version box selected, the seeded map root and its retained old values" width="720">
+
+**FMIndex** — `count("issi")`: the BWT rows, the C[] table and the backward-search trace narrowing
+[lo, hi) one character at a time.
+<img src="docs/screenshots/fm-index.png" alt="FMIndex page with the BWT table and the backward-search trace for issi" width="720">
+
+**LinkCutTree** — after `evert(6)` and `pathAggregate(3, 6)`: solid preferred-path edges, dashed
+path-parent pointers and the auxiliary decomposition table.
+<img src="docs/screenshots/link-cut-tree.png" alt="LinkCutTree page showing solid preferred paths and dashed non-preferred edges" width="720">
+
+**TPRTree** — after `searchAt({min:[2,2], max:[6,6]}, 4)`: the motion boxes at `t = 4`, the dashed
+`[t, t+horizon]` envelopes that make them conservative, and the two hits drawn green at the slice.
+<img src="docs/screenshots/tpr-tree.png" alt="TPRTree page after a searchAt query showing motion boxes, horizon envelopes and two query hits" width="720">
+
 ## Scripts
 
 | Command | What it does |
@@ -68,7 +95,7 @@ Phase 6 (geometry and multi-dimensional indexes):
 
 ## What is implemented
 
-All six phases are complete: **134 / 134 structures registered across 24 modules**, every module
+All seven phases are complete: **197 / 197 structures registered across 38 modules**, every module
 at its target, so the sidebar shows `n/n` for each one. The counts below are the ones
 `registryStats()` reports at runtime; the demo derives its coverage badges from that function
 rather than from hand-maintained numbers.
@@ -91,7 +118,7 @@ rather than from hand-maintained numbers.
 | finger-search-trees | 2 |
 | b-trees | 4 |
 | tries | 6 |
-| suffix | 3 |
+| suffix | 4 |
 | spatial | 7 |
 | pslg | 2 |
 | interval-trees | 10 |
@@ -99,7 +126,21 @@ rather than from hand-maintained numbers.
 | bsp | 1 |
 | r-trees | 6 |
 | approximate | 4 |
-| **total** | **134 registered / 134 expected** |
+| cache-oblivious | 5 |
+| cuttings | 3 |
+| distance-oracles | 2 |
+| dynamic-graphs | 7 |
+| dynamic-trees | 3 |
+| external-memory | 5 |
+| integer-keys | 5 |
+| kinetic | 4 |
+| online-dictionaries | 2 |
+| persistent | 6 |
+| pq-trees | 2 |
+| spatiotemporal | 4 |
+| string-search | 8 |
+| succinct | 6 |
+| **total** | **197 registered / 197 expected** |
 
 Every module in the sidebar is fully populated with adapters, covering each public structure plus
 the algorithm functions (for example, the 27 graph algorithms). Phase 6 adds the geometry and
@@ -109,6 +150,12 @@ circle and the returned points; `pslg` planar subdivisions and the trapezoidal m
 `interval-trees`; `quadtrees` (point, PR/bucket, linear/Morton-coded, octree); `bsp` with
 front/back shading; `r-trees` with their MBR hierarchy; and the `approximate` ANN indexes
 (kd/ball/BBd/annulus trees and the ε-kernel).
+
+Phase 7 adds the advanced and specialised structures: cache-oblivious layouts and priority
+queues, cuttings and distance oracles, dynamic graphs and dynamic trees, external-memory indexes,
+integer-key dictionaries, kinetic heaps, online dictionaries, persistent sequences and maps,
+PQ-trees, spatiotemporal indexes, string-search automata and succinct/bitvector structures. It
+also adds the fourth `suffix` structure, the FM-index.
 
 Verified: `npx tsc --noEmit` is clean, `npm run build` succeeds, and `npm run smoke` passes its
 21 checks. The demo is a **separate package**: it consumes the library source read-only

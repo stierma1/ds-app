@@ -7,6 +7,12 @@
  * trapezoidal maps), `interval-trees` (1-D range/interval indexes), `quadtrees`, `bsp`,
  * `r-trees` and `approximate` (ANN indexes). Each one's `expected` count is its full public
  * export set, and every module is now at target.
+ *
+ * Phase 7 is split across fourteen modules: `cache-oblivious`, `cuttings`, `distance-oracles`,
+ * `dynamic-graphs`, `dynamic-trees`, `external-memory`, `integer-keys`, `kinetic`,
+ * `online-dictionaries`, `persistent`, `pq-trees`, `spatiotemporal`, `string-search` and
+ * `succinct`. All fourteen are owned by W9, which also adds the fourth `suffix` structure
+ * (`fm-index`). Helper functions stay statics on the natural page rather than becoming pages.
  */
 import type { ModuleId, Phase } from "./types.ts";
 
@@ -47,6 +53,12 @@ export const PHASES: readonly PhaseInfo[] = [
     title: "Phase 6 — Spatial & Geometric Indexes",
     blurb:
       "Point indexes, planar subdivisions, interval and tree-based range indexes, space partitions and approximate structures.",
+  },
+  {
+    phase: 7,
+    title: "Phase 7 — Advanced & Specialised Structures",
+    blurb:
+      "Cache-aware and external-memory layouts, dynamic and kinetic graphs and trees, succinct and integer-key indexes, persistence, string matching and specialised geometric or temporal structures.",
   },
 ];
 
@@ -204,8 +216,9 @@ export const MODULES: readonly ModuleManifest[] = [
     id: "suffix",
     phase: 5,
     title: "Suffix Structures",
-    blurb: "Suffix array, suffix tree and LCP array with substring and BWT queries.",
-    expected: 3,
+    blurb:
+      "Suffix array, suffix tree, LCP array and the FM-index, with substring, BWT and backward-search queries.",
+    expected: 4,
     owner: "W6",
   },
   {
@@ -271,6 +284,132 @@ export const MODULES: readonly ModuleManifest[] = [
     expected: 4,
     owner: "W8",
   },
+  {
+    id: "cache-oblivious",
+    phase: 7,
+    title: "Cache-Oblivious Structures",
+    blurb:
+      "Structures whose layout is tuned for the memory hierarchy without knowing the cache size: recursive blocking, funnel heaps, packed arrays and the block-model simulator.",
+    expected: 5,
+    owner: "W9",
+  },
+  {
+    id: "cuttings",
+    phase: 7,
+    title: "Cuttings & Partition Trees",
+    blurb:
+      "ε-cuttings, hierarchical cuttings, partition trees and the cutting-partition tree for simplex range searching and point location in arrangements.",
+    expected: 3,
+    owner: "W9",
+  },
+  {
+    id: "distance-oracles",
+    phase: 7,
+    title: "Distance Oracles",
+    blurb:
+      "Landmark and Thorup–Zwick oracles that preprocess a graph so approximate distances answer in constant time with near-linear space.",
+    expected: 2,
+    owner: "W9",
+  },
+  {
+    id: "dynamic-graphs",
+    phase: 7,
+    title: "Dynamic Graphs",
+    blurb:
+      "Connectivity, spanning forests and shortest paths under edge insertions and deletions, including decremental and Frederickson-style MSF maintenance.",
+    expected: 7,
+    owner: "W9",
+  },
+  {
+    id: "dynamic-trees",
+    phase: 7,
+    title: "Dynamic Trees",
+    blurb:
+      "Link-cut trees, Euler-tour trees and top trees for path and subtree aggregates on a forest that changes by link and cut.",
+    expected: 3,
+    owner: "W9",
+  },
+  {
+    id: "external-memory",
+    phase: 7,
+    title: "External-Memory Structures",
+    blurb:
+      "Buffer trees, external priority queues, external search and interval trees, plus the block store that models disk I/O.",
+    expected: 5,
+    owner: "W9",
+  },
+  {
+    id: "integer-keys",
+    phase: 7,
+    title: "Integer-Key Structures",
+    blurb:
+      "van Emde Boas trees, x-fast and y-fast tries, fusion trees and integer priority queues for bounded-universe keys in o(log n).",
+    expected: 5,
+    owner: "W9",
+  },
+  {
+    id: "kinetic",
+    phase: 7,
+    title: "Kinetic Structures",
+    blurb:
+      "Kinetic sorted lists, heaps, tournament trees and convex hulls that maintain their state through certificate failures as points move.",
+    expected: 4,
+    owner: "W9",
+  },
+  {
+    id: "online-dictionaries",
+    phase: 7,
+    title: "Online Dictionaries",
+    blurb:
+      "Incremental text dictionaries — LCP trees and string B-trees — that answer prefix and range queries while strings are inserted.",
+    expected: 2,
+    owner: "W9",
+  },
+  {
+    id: "persistent",
+    phase: 7,
+    title: "Persistent Structures",
+    blurb:
+      "Partially and fully persistent maps, lists, vectors and deques that keep every past version reachable after an update.",
+    expected: 6,
+    owner: "W9",
+  },
+  {
+    id: "pq-trees",
+    phase: 7,
+    title: "PQ-Trees & Interval Graphs",
+    blurb:
+      "PQ-trees and PC-trees for consecutive-ones and planarity recognition, with the interval-graph and planarity tests that use them.",
+    expected: 2,
+    owner: "W9",
+  },
+  {
+    id: "spatiotemporal",
+    phase: 7,
+    title: "Spatiotemporal Indexes",
+    blurb:
+      "R-tree variants for moving objects and history: TPR-trees, TPR*, the historical R-tree and the 3-D R-tree.",
+    expected: 4,
+    owner: "W9",
+  },
+  {
+    id: "string-search",
+    phase: 7,
+    title: "String Matching",
+    blurb:
+      "Single-pattern scanners — KMP, Boyer–Moore and its Horspool and Sunday variants, Rabin–Karp, Shift-Or, Two-Way and Z — with their failure-function helpers.",
+    expected: 8,
+    owner: "W9",
+  },
+  {
+    id: "succinct",
+    phase: 7,
+    title: "Succinct Structures",
+    blurb:
+      "Rank/select bit vectors, balanced parentheses, LOUDS, wavelet trees and matrices, and Elias–Fano sequences: near-information-theoretic indexes with rank and select primitives.",
+    expected: 6,
+    owner: "W9",
+  },
 ];
 
 export const MODULE_BY_ID: ReadonlyMap<ModuleId, ModuleManifest> = new Map(
@@ -281,7 +420,17 @@ export const MODULE_BY_ID: ReadonlyMap<ModuleId, ModuleManifest> = new Map(
 /* Workstreams                                                                */
 /* -------------------------------------------------------------------------- */
 
-export type WorkstreamId = "W0" | "W1" | "W2" | "W3" | "W4" | "W5" | "W6" | "W7" | "W8";
+export type WorkstreamId =
+  | "W0"
+  | "W1"
+  | "W2"
+  | "W3"
+  | "W4"
+  | "W5"
+  | "W6"
+  | "W7"
+  | "W8"
+  | "W9";
 
 export interface Workstream {
   id: WorkstreamId;
@@ -392,6 +541,45 @@ export const WORKSTREAMS: readonly Workstream[] = [
       "demo/src/structures/approximate/**",
     ],
     target: 28,
+  },
+  {
+    id: "W9",
+    title: "Phase 7 — Advanced & Specialised Structures",
+    modules: [
+      "cache-oblivious",
+      "cuttings",
+      "distance-oracles",
+      "dynamic-graphs",
+      "dynamic-trees",
+      "external-memory",
+      "integer-keys",
+      "kinetic",
+      "online-dictionaries",
+      "persistent",
+      "pq-trees",
+      "spatiotemporal",
+      "string-search",
+      "succinct",
+      "suffix",
+    ],
+    owns: [
+      "demo/src/structures/cache-oblivious/**",
+      "demo/src/structures/cuttings/**",
+      "demo/src/structures/distance-oracles/**",
+      "demo/src/structures/dynamic-graphs/**",
+      "demo/src/structures/dynamic-trees/**",
+      "demo/src/structures/external-memory/**",
+      "demo/src/structures/integer-keys/**",
+      "demo/src/structures/kinetic/**",
+      "demo/src/structures/online-dictionaries/**",
+      "demo/src/structures/persistent/**",
+      "demo/src/structures/pq-trees/**",
+      "demo/src/structures/spatiotemporal/**",
+      "demo/src/structures/string-search/**",
+      "demo/src/structures/succinct/**",
+      "demo/src/structures/suffix/fm-index.ts (additions only; the other suffix adapters are W6)",
+    ],
+    target: 63,
   },
 ];
 

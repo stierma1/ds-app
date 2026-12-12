@@ -15,8 +15,16 @@
  *   W7  spatial ............................. demo/src/structures/spatial/index.ts
  *   W8  pslg, interval-trees, quadtrees,
  *       bsp, r-trees, approximate ............ demo/src/structures/{...}/index.ts
+ *   W9  cache-oblivious, cuttings,
+ *       distance-oracles, dynamic-graphs,
+ *       dynamic-trees, external-memory,
+ *       integer-keys, kinetic,
+ *       online-dictionaries, persistent,
+ *       pq-trees, spatiotemporal,
+ *       string-search, succinct .............. demo/src/structures/{...}/index.ts
+ *       (plus fm-index in the suffix group, which W6 otherwise owns)
  *
- * This file only lists the 24 group modules in sidebar order. The shell reads
+ * This file lists all 38 group modules in sidebar order. The shell reads
  * STRUCTURE_GROUPS; it never imports individual structure files.
  */
 import { MODULES } from "../registry/modules.ts";
@@ -56,6 +64,22 @@ import { group as suffixGroup } from "./suffix/index.ts";
 // W7 — Spatial Point Indexes (Phase 6)
 import { group as spatialGroup } from "./spatial/index.ts";
 
+// W9 — Phase 7: Advanced & Specialised Structures
+import { group as cacheObliviousGroup } from "./cache-oblivious/index.ts";
+import { group as cuttingsGroup } from "./cuttings/index.ts";
+import { group as distanceOraclesGroup } from "./distance-oracles/index.ts";
+import { group as dynamicGraphsGroup } from "./dynamic-graphs/index.ts";
+import { group as dynamicTreesGroup } from "./dynamic-trees/index.ts";
+import { group as externalMemoryGroup } from "./external-memory/index.ts";
+import { group as integerKeysGroup } from "./integer-keys/index.ts";
+import { group as kineticGroup } from "./kinetic/index.ts";
+import { group as onlineDictionariesGroup } from "./online-dictionaries/index.ts";
+import { group as persistentGroup } from "./persistent/index.ts";
+import { group as pqTreesGroup } from "./pq-trees/index.ts";
+import { group as spatiotemporalGroup } from "./spatiotemporal/index.ts";
+import { group as stringSearchGroup } from "./string-search/index.ts";
+import { group as succinctGroup } from "./succinct/index.ts";
+
 // W8 — Planar, Interval, Partition & Approximate Indexes (Phase 6)
 import { group as pslgGroup } from "./pslg/index.ts";
 import { group as intervalTreesGroup } from "./interval-trees/index.ts";
@@ -90,6 +114,20 @@ export const STRUCTURE_GROUPS: readonly StructureGroup[] = [
   bspGroup,
   rTreesGroup,
   approximateGroup,
+  cacheObliviousGroup,
+  cuttingsGroup,
+  distanceOraclesGroup,
+  dynamicGraphsGroup,
+  dynamicTreesGroup,
+  externalMemoryGroup,
+  integerKeysGroup,
+  kineticGroup,
+  onlineDictionariesGroup,
+  persistentGroup,
+  pqTreesGroup,
+  spatiotemporalGroup,
+  stringSearchGroup,
+  succinctGroup,
 ];
 
 const groupByModule = new Map(STRUCTURE_GROUPS.map((group) => [group.module, group]));

@@ -218,13 +218,15 @@ test("registry invariants and stats", () => {
   }
   assert.ok(ids.has("array-list"));
   const stats = registryStats();
-  // All adapters have landed, so the totals are pinned exactly: `registered` must match
-  // `expected` (134) instead of merely clearing a lower bound. Modules is the fixed group
-  // count (18 pre-Phase 6 + 6 new Phase 6 modules).
-  assert.equal(stats.modules, 24);
-  assert.ok(stats.registered >= 134, `registered ${stats.registered} >= 134`);
-  assert.equal(stats.expected, 134);
-  assert.equal(stats.completeModules, 24);
+  // Phase 7 is complete: all 38 module manifests are at their expected counts and every module
+  // has adapters, so `registered` reaches `expected` and every module counts as complete.
+  //
+  // Arithmetic: the 24 Phase 1-6 modules sum to 134 expected, the 14 Phase 7 modules add 62, and
+  // `suffix` grows from 3 to 4 for the FM-index: 134 + 62 + 1 = 197.
+  assert.equal(stats.modules, 38);
+  assert.ok(stats.registered >= 197, `registered ${stats.registered} >= 197`);
+  assert.equal(stats.expected, 197);
+  assert.equal(stats.completeModules, 38);
 });
 
 console.log("\nVisualization extractors (DOM-free parts)\n");
