@@ -79,7 +79,8 @@ type fixed to `string` and lexicographic order by code unit (or code point).
   key throws `RangeError`.
 - `at`/`indexOf` are supported through subtree sizes.
 - `validate()` checks key order, stored LCP values against direct computation,
-  AVL balance, cached sizes and heights, and (for `StringBTree`) agreement
+  AVL balance, cached sizes and heights, and (for `StringBTree`) node fanout
+  limits, uniform leaf depth, cached counts and LCP minima, and agreement
   between the B-tree and its prefix index.
 - Serialization emits `{ type, version, collation, entries }`; `StringBTree`
   also emits `blockSize`. Deserialization validates every field and throws
@@ -87,21 +88,31 @@ type fixed to `string` and lexicographic order by code unit (or code point).
 
 ## Implementations and complexity
 
-| Operation | `LcpTree` (AVL tree + LCP) | `StringBTree` (Part 14 B-tree + prefix index) |
+| Operation | `LcpTree` (AVL tree + LCP) | `StringBTree` (LCP-augmented B-tree + prefix index) |
 |-----------|-----------------------------|-----------------------------------------------|
-| `get` / `has` | O(L + log n) | O(L + log_B n) comparisons, O(log_B n) transfers |
-| `set` / `delete` | O(L + log n) | O(L + log_B n) comparisons, O(log_B n) transfers |
-| `predecessor` / `successor` | O(L + log n) | O(L + log_B n) comparisons |
-| `at` / `indexOf` | O(log n) | O(log n) |
-| `prefixRange` | O(L + log n + T) | O(L + log_B n + T) |
-| `longestPrefix` | O(L + log n) typical, O(L² + L log n) worst | same prefix-index bound |
-| `lcp` of stored keys | O(log n) | O(log n) |
-| Space | O(n) nodes plus key storage | O(n) nodes plus key storage |
+| `get` / `has` | O(L + log n) | O(L + log n) comparisons, O(log_B n) transfers |
+| `set` / `delete` | O(L + log n) | O(L + log n) comparisons, O(log_B n) transfers |
+| `predecessor` / `successor` | O(L + log n) | O(L + log n) comparisons, O(log_B n) transfers |
+| `at` | O(log n) | O(B log_B n) time, O(log_B n) transfers |
+| `indexOf` | O(L + log n) | O(L + log n) comparisons, O(log_B n) transfers |
+| `prefixRange` | O(L + log n + T) | O(L + log n + T) via the prefix index, no transfers |
+| `longestPrefix` | O(L + log n) typical, O(L² + L log n) worst | same prefix-index bound, no transfers |
+| `lcp` of stored keys | O(L + log n) (locating both keys; the LCP itself is one O(log n) range minimum) | same, via the prefix index, no transfers |
+| Space | O(n) nodes plus key storage | O(n/B) blocks plus the O(n)-node prefix index and key storage |
 
 Definitions: `n` keys, `L` query key length, `B` block size, `T` total output
-length. A plain balanced tree costs `O(L log n)` because every comparison may
-scan the whole key; the LCP augmentation ensures each character of the query is
-compared a constant number of times per search once both search bounds exist.
+length. Comparison counts are `O(L + log n)` for both structures: binary
+search inside a B-tree node costs `log B` comparisons per level, and no
+comparison-based search can beat `log n` (n distinct one-character keys need
+about `log_3 n` three-way comparisons), so the B-tree's advantage is in
+transfers, `O(log_B n)`, not comparisons. A plain balanced tree costs `O(L log n)` because every comparison may
+scan the whole key. With the augmentation, the LCP of a node with either search
+bound is a subtree minimum available in O(1); comparing it with the query's LCP
+against the bound that matches more decides the node without reading
+characters unless the two tie, and a tie resumes at the matched length. The
+matched length never decreases, so a search reads `O(L + depth)` characters.
+(Skipping only `min(lcp(lo), lcp(hi))` is not enough: a bound with LCP 0
+forces a rescan at every level.)
 `longestPrefix` falls back to a predecessor chain when the candidate prefix is
 not itself stored; that chain has at most `L` steps.
 
@@ -112,13 +123,16 @@ not itself stored; that chain has at most `L` steps.
   keys is the minimum gap strictly between their ranks, so `lcp` is one
   order-statistic range-minimum query. Rotations recompute only sizes, heights,
   and minima; no new balancing rules are introduced.
-- **String B-tree:** the Part 14 B-tree supplies the ordered-map surface and the
-  simulated page counters. Every B-tree node is one logical block, and
-  `blockSize` is both the maximum node occupancy and the transfer size `B`. A
-  companion `LcpTree` answers `longestPrefix`, `prefixRange`, and `lcp`; the
-  page counters remain those of the B-tree.
-- Both structures use only earlier parts: `core`, Part 14 (`b-trees`), and the
-  same collation rules throughout.
+- **String B-tree:** a B-tree whose entries store the LCP with their in-order
+  predecessor and whose nodes store the minimum over their subtree, so the
+  in-node binary search uses the same LCP rule as the LCP tree. Every node is
+  one logical block, and `blockSize` is both the maximum node occupancy and the
+  transfer size `B` (non-root nodes hold at least `floor(B/2)` entries).
+  `reads` counts node visits; `writes` counts the distinct nodes a mutation
+  creates or modifies, including ancestors whose cached counts change. A
+  companion `LcpTree` answers `longestPrefix`, `prefixRange`, and `lcp`; those
+  queries do not touch the page counters.
+- Both structures use only `core` and the same collation rules throughout.
 
 ## Example
 

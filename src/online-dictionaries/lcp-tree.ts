@@ -49,9 +49,9 @@ interface LocateResult<V> {
   parent: LcpNode<V> | null;
   /** -1 to insert left of `parent`, +1 to insert right, 0 when empty or found. */
   side: number;
-  /** LCP of the query with `lo`, when `lo` is a search bound. */
+  /** Exact LCP of the query with `lo` (meaningful when the key is absent). */
   loLcp: number;
-  /** LCP of the query with `hi`, when `hi` is a search bound. */
+  /** Exact LCP of the query with `hi` (meaningful when the key is absent). */
   hiLcp: number;
 }
 
@@ -228,6 +228,21 @@ export class LcpTree<V = string>
     return result;
   }
 
+  /**
+   * Root-to-leaf search that never rescans a matched prefix. Every node on the
+   * search path lies strictly between its search bounds `lo` and `hi`, and its
+   * LCP with them is available in O(1) from the augmentation:
+   *
+   * - `lcp(node, lo)` is the minimum gap over `(lo, node]`, which is the left
+   *   subtree of `node` plus `node` itself;
+   * - `lcp(node, hi)` is the minimum gap over `(node, hi]`, which is the right
+   *   subtree of `node` plus `hi` itself.
+   *
+   * Comparing those against the query's LCP with the bound that matches more
+   * (`m`) decides the node without touching characters unless the two are
+   * equal, in which case the comparison starts at `m`. The larger matched
+   * length never decreases, so a search inspects O(L + depth) units.
+   */
   private locate(query: KeyUnits): LocateResult<V> {
     let current = this._root;
     let lo: LcpNode<V> | null = null;
@@ -238,10 +253,50 @@ export class LcpTree<V = string>
     let side = 0;
     while (current !== null) {
       path.push(current);
-      const skip =
-        lo === null || hi === null ? 0 : Math.min(loLcp, hiLcp);
-      const { comparison, lcp } = this.compareFrom(current.units, query, skip);
-      const matched = skip + lcp;
+      let comparison: number;
+      let matched: number;
+      const useLo = lo !== null && (hi === null || loLcp >= hiLcp);
+      if (useLo) {
+        // lcp(current, lo): gaps over the left subtree and current itself.
+        let nodeLcp = current.gap;
+        if (current.left !== null && current.left.minGap < nodeLcp) {
+          nodeLcp = current.left.minGap;
+        }
+        if (nodeLcp > loLcp) {
+          // current agrees with lo past the query's mismatch: query > current.
+          comparison = -1;
+          matched = loLcp;
+        } else if (nodeLcp < loLcp) {
+          // current leaves lo earlier, upwards, where the query still follows lo.
+          comparison = 1;
+          matched = nodeLcp;
+        } else {
+          const result = this.compareFrom(current.units, query, loLcp);
+          comparison = result.comparison;
+          matched = loLcp + result.lcp;
+        }
+      } else if (hi !== null) {
+        // lcp(current, hi): gaps over the right subtree and hi itself.
+        let nodeLcp = hi.gap;
+        if (current.right !== null && current.right.minGap < nodeLcp) {
+          nodeLcp = current.right.minGap;
+        }
+        if (nodeLcp > hiLcp) {
+          comparison = 1;
+          matched = hiLcp;
+        } else if (nodeLcp < hiLcp) {
+          comparison = -1;
+          matched = nodeLcp;
+        } else {
+          const result = this.compareFrom(current.units, query, hiLcp);
+          comparison = result.comparison;
+          matched = hiLcp + result.lcp;
+        }
+      } else {
+        const result = this.compareFrom(current.units, query, 0);
+        comparison = result.comparison;
+        matched = result.lcp;
+      }
       if (comparison === 0) {
         return {
           found: current,
@@ -419,13 +474,12 @@ export class LcpTree<V = string>
       this.touch();
       return this;
     }
-    const gap =
-      located.lo === null
-        ? FIRST_KEY_GAP
-        : this._collator.lcp(located.lo.units, units);
+    // An unsuccessful search ends between the query's in-order neighbours,
+    // and its bound LCPs are exact, so no extra string scan is needed.
+    const gap = located.lo === null ? FIRST_KEY_GAP : located.loLcp;
     const node = new LcpNode(key, units, stored, gap);
     if (located.hi !== null) {
-      located.hi.gap = this._collator.lcp(units, located.hi.units);
+      located.hi.gap = located.hiLcp;
     }
     this.attach(node, located.parent, located.side);
     this.rebalancePathFrom(located.path, located.path.length - 1);
@@ -458,8 +512,9 @@ export class LcpTree<V = string>
       target.key = successor.key;
       target.units = successor.units;
       target.value = successor.value;
+      // lcp(lo, successor) = min(lcp(lo, target), lcp(target, successor)).
       target.gap =
-        lo === null ? FIRST_KEY_GAP : this._collator.lcp(lo.units, target.units);
+        lo === null ? FIRST_KEY_GAP : Math.min(target.gap, successor.gap);
       const parent = successor.parent as LcpNode<V>;
       const child = successor.right;
       if (parent.left === successor) {
@@ -489,8 +544,7 @@ export class LcpTree<V = string>
       child.parent = parent;
     }
     if (hi !== null) {
-      hi.gap =
-        lo === null ? FIRST_KEY_GAP : this._collator.lcp(lo.units, hi.units);
+      hi.gap = lo === null ? FIRST_KEY_GAP : Math.min(target.gap, hi.gap);
     }
     this._size--;
     this.touch();
@@ -675,7 +729,11 @@ export class LcpTree<V = string>
     }
   }
 
-  /** O(log n): LCP of two stored keys; throws `RangeError` if either is absent. */
+  /**
+   * O(L + log n): LCP of two stored keys; throws `RangeError` if either is
+   * absent. Locating the keys costs O(L + log n); the LCP itself is one
+   * O(log n) range-minimum query over the stored gaps, with no string scan.
+   */
   lcp(a: string, b: string): number {
     assertKey(a, "a");
     assertKey(b, "b");

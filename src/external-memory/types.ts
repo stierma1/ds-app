@@ -2,9 +2,11 @@ import type { Comparator } from "../core/index.ts";
 
 /**
  * A block-oriented device in the I/O model. `blockSize` is the block size `B` in
- * elements and `memorySize` is the internal-memory capacity `M` in elements;
- * every `read` and `write` is one block transfer and increments the matching
- * counter. Blocks are addressed by the integers returned from `allocate`.
+ * elements and `memorySize` is the internal-memory capacity `M` in elements
+ * (structures require `M >= 2B`); every `read` and `write` is one block
+ * transfer and increments the matching counter. Blocks are addressed by the
+ * integers returned from `allocate`. A store must accept a payload encoding up
+ * to `B` elements.
  */
 export interface BlockStore {
   /** Block size `B`, in elements. */
@@ -19,14 +21,21 @@ export interface BlockStore {
   read(block: number): ArrayBuffer;
   write(block: number, data: ArrayBuffer): void;
   free(block: number): void;
+  /**
+   * Optional non-counting read used by `validate()` so inspection leaves the
+   * transfer counters unchanged. Stores without it are read with `read`.
+   */
+  peek?(block: number): ArrayBuffer;
 }
 
 /** Construction options for {@link MemoryBlockStore}. */
 export interface MemoryBlockStoreOptions {
   /** Block size `B`, in elements. Must be a positive integer. */
   blockSize: number;
-  /** Internal-memory size `M`, in elements; defaults to 64 blocks. */
+  /** Internal-memory size `M`, in elements; at least `2 * blockSize`, default 64 blocks. */
   memorySize?: number;
+  /** Largest accepted block payload in bytes; defaults to `Infinity`. */
+  maxBlockBytes?: number;
 }
 
 /** Options shared by every structure in the external-memory module. */
@@ -35,10 +44,12 @@ export interface ExternalOptions {
 }
 
 /**
- * Bulk-updatable ordered dictionary. Inserts and deletes are buffered at the
- * root and pushed toward the leaves when a buffer fills, so `query` and
- * `rangeQuery` return promises: they empty the buffers that must be consulted
- * before the answer is complete. `flush()` empties every buffer synchronously.
+ * Bulk-updatable ordered dictionary. Inserts, deletes, and queries are
+ * buffered at the root and pushed toward the leaves when a buffer fills, so
+ * `query` and `rangeQuery` return promises that resolve, with the state as of
+ * the call, once the query reaches the leaves (at the latest at the automatic
+ * flush scheduled for the current batch). `flush()` empties every buffer
+ * synchronously.
  */
 export interface BufferTree<K, V = K> {
   readonly size: number;

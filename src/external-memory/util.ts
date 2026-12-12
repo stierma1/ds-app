@@ -1,8 +1,6 @@
 import { assertDefined } from "../core/index.ts";
 import type { BlockStore, ExternalOptions } from "./types.ts";
 
-const EMPTY = new ArrayBuffer(0);
-
 /** O(1): throws TypeError unless `value` is a usable {@link BlockStore}. */
 export function assertBlockStore(value: unknown): asserts value is BlockStore {
   if (value === null || typeof value !== "object") {
@@ -22,6 +20,9 @@ export function assertBlockStore(value: unknown): asserts value is BlockStore {
     if (typeof store[method] !== "function") {
       throw new TypeError(`store.${method} must be a function`);
     }
+  }
+  if ((store.memorySize as number) < 2 * (store.blockSize as number)) {
+    throw new RangeError("store.memorySize must be at least 2 * store.blockSize (M >= 2B)");
   }
 }
 
@@ -67,41 +68,4 @@ export function validateBounds(lo: number, hi: number): void {
 export function validateExternalValue<T>(value: T): T {
   assertDefined(value, "value");
   return value;
-}
-
-/**
- * Simulated transfer counter for structures whose payload lives in JavaScript
- * arrays. It owns one scratch block and performs real `read`/`write` calls, so
- * the store's `reads` and `writes` counters stay the single source of truth.
- */
-export class TransferCounter {
-  private readonly _store: BlockStore;
-  private _scratch: number | undefined;
-
-  constructor(store: BlockStore) {
-    this._store = store;
-  }
-
-  /** O(blocks): records `blocks` reads. */
-  read(blocks = 1): void {
-    const scratch = this._block();
-    for (let index = 0; index < blocks; index++) {
-      this._store.read(scratch);
-    }
-  }
-
-  /** O(blocks): records `blocks` writes. */
-  write(blocks = 1): void {
-    const scratch = this._block();
-    for (let index = 0; index < blocks; index++) {
-      this._store.write(scratch, EMPTY);
-    }
-  }
-
-  private _block(): number {
-    if (this._scratch === undefined) {
-      this._scratch = this._store.allocate();
-    }
-    return this._scratch;
-  }
 }

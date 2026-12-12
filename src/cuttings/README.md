@@ -5,12 +5,18 @@ hierarchical point location in arrangements, and partition trees for simplex ran
 searching. The module ships:
 
 - `buildCutting` — a `(1/r)`-cutting of a bounding simplex; every cell is a simplex,
-  stores the hyperplanes crossing it, and stays inside the `n/r` crossing bound.
-- `HierarchicalCutting` / `buildArrangementLocator` — a hierarchy of `(1/2)`-cuttings
-  that classifies a point against an arrangement in `O(log n)` descent plus the
-  hyperplanes crossing the final leaf.
+  stores the hyperplanes crossing it, and stays inside the `n/r` crossing bound. The
+  default construction is random sampling; `method: "deterministic"` selects the
+  derandomized hierarchical (Chazelle-style) construction.
+- `HierarchicalCutting` / `buildArrangementLocator` — a hierarchy of nested cuttings
+  (randomized binary space partition) that classifies a point against an arrangement
+  with exact signs in `O(log n)` expected descent plus `O(n)` output.
 - `PartitionTree` / `buildPartitionTree` / `buildSimplexRangeSearch` — a linear-space
-  partition tree over points with bounding-box pruning for closed-simplex queries.
+  partition tree (kd-tree) over points; queries prune boxes separated from the query
+  region and count or report boxes it covers wholesale, using exact predicates.
+- `CuttingPartitionTree` / `buildCuttingPartitionTree` — the multilevel cutting tree
+  (polylogarithmic simplex queries, `O(n^d polylog n)` space), with the same query
+  semantics as `PartitionTree`.
 
 Cuttings are static and **not** `Container`s.
 
@@ -61,8 +67,19 @@ export interface SimplexRangeSearch<T> {
 
 export interface CuttingOptions {
   dimensions: number;              // 2 or 3
-  rng?: RandomSource | number;
+  rng?: RandomSource | number;     // ignored by method "deterministic"
+  method?: "random" | "deterministic"; // buildCutting only; default "random"
 }
+
+export interface CuttingTreeOptions<T> extends RangeSearchOptions<T> {
+  sampleSize?: number;             // hyperplanes sampled per node; default 3 (2D), 2 (3D)
+}
+
+export class CuttingPartitionTree<T> implements SimplexRangeSearch<T> {
+  readonly lastQueryStatistics: { nodes: number; canonical: number; pointTests: number };
+  storage(): { faces: number; storedIndices: number; structures: number; byLevel: ... };
+}
+export function buildCuttingPartitionTree<T>(points, valuesOrOptions?, options?): CuttingPartitionTree<T>;
 
 export interface RangeSearchOptions<T> {
   dimensions?: number;
@@ -95,19 +112,24 @@ export function buildPartitionTree<T>(
 
 ### Semantics
 
-- A `(1/r)`-cutting covers its `boundingSimplex` with interior-disjoint simplices and
-  every cell is crossed by at most `n/r` hyperplanes.
+- A `(1/r)`-cutting covers its `boundingSimplex` (which contains every vertex of the
+  arrangement) with interior-disjoint simplices and every cell is crossed by at most
+  `n/r` hyperplanes.
 - `Cutting.locate` returns the cell containing the point. Closed boundaries belong to
-  every incident cell, so ties go to the lowest-index cell.
+  every incident cell, so ties go to the lowest-index cell. Points outside the
+  bounding simplex throw `RangeError`.
 - `below` counts hyperplanes that lie entirely below the cell (the cell is on the
   positive side of `normal · x = offset`).
 - `ArrangementLocator.locate` classifies the point as `above`, `below`, or `on` for
   every hyperplane without testing each one at the root. Each level adds the
   hyperplanes that lie entirely on one side of the selected cell, then recurses only
-  into the hyperplanes crossing that cell.
-- `PartitionTree.query` reports values whose points lie inside the closed simplex;
-  `count` performs the same traversal without collecting values. Results follow
-  insertion order. Plain points act as their own values unless a parallel value array
+  into the hyperplanes crossing that cell. Signs are exact for the given doubles (a
+  computed intersection point is generally *not* exactly `on` its lines). Points
+  outside the bounding region are classified directly in `O(n)`.
+- `PartitionTree.query` reports values whose points lie inside the closed convex hull
+  of the query vertices (a simplex, or a degenerate segment or point); `count`
+  performs the same traversal without collecting values. Results follow insertion
+  order. Containment is exact at every coordinate scale. Plain points act as their own values unless a parallel value array
   or `{ point, value }` entries are supplied.
 - Construction is randomized but reproducible when `rng` is a seed or a
   `RandomSource`. The default seed is fixed, so repeated builds are deterministic.
@@ -122,35 +144,79 @@ export function buildPartitionTree<T>(
 
 | Structure | Build | Size | Query | Space |
 |-----------|-------|------|-------|-------|
-| `buildCutting` | `O(n r^{d−1} + C)` expected | `O(r^d log r)` cells expected | `O(\|C\|)` scan | `O(\|C\|)` |
-| `HierarchicalCutting` | `O(n²)` expected in the plane | — | `O(log n + c)` | `O(n²)` expected |
-| `PartitionTree` | `O(n log n)` | — | `O(n^{1−1/d} + k)` typical | `O(n)` |
+| `buildCutting` (2D) | `O(n log n + n r)` expected | `O(r²)` cells measured (≈15 r²) | `O(\|C\|)` scan | `O(\|C\|)` |
+| `buildCutting` (3D) | `O(n³ + n \|C\|)` | `O(r³)` cells, large constant | `O(\|C\|)` scan | `O(\|C\|)` |
+| `buildCutting` deterministic (2D) | `O(n log n + n r)` (≈ 120 n r sign tests) | `O(r²)` cells measured (≈ 10–14 r²) | `O(\|C\|)` scan | `O(\|C\|)` |
+| `buildCutting` deterministic (3D) | `O(n³)` region + `O(n r²)` refinement (≈ 3–7·10³ n r²) | `O(r³)` cells measured (≈ 400–820 r³) | `O(\|C\|)` scan | `O(\|C\|)` |
+| `HierarchicalCutting` (2D) | `O(n²)` expected | — | `O(log n)` descent + `O(n)` output | `O(n²)` expected |
+| `HierarchicalCutting` (3D) | about `n⁵` measured (tetrahedra fragment) | — | `O(log n)` descent + `O(n)` output | `O(n³)` lists |
+| `PartitionTree` | `O(n log n)` expected | — | `O(n^{1−1/d} + k)` | `O(n)` |
+| `CuttingPartitionTree` (2D) | follows space (0.2 s at n = 64) | — | `O(log³ n + k)` (≈ 0.2–0.27 log³ n nodes) | `O(n² log² n)` (measured, approaching asymptote) |
+| `CuttingPartitionTree` (3D) | follows space | — | `O(log⁴ n + k)` | `O(n³ log³ n)`; impractical beyond n ≈ 50 |
 
-`C` is the number of cells and `c` the number of hyperplanes crossing the final leaf.
-Constants grow steeply with `d`; the implementation targets `d = 2`, with `d = 3` as a
-functional secondary case.
+`C` is the number of cells. Constants grow steeply with `d`; the implementation targets
+`d = 2`, with `d = 3` as a functional secondary case.
 
 ### Notes
 
-- **Cutting construction:** each heavy cell samples `2r` of its crossing hyperplanes,
-  clips the cell by those lines until their arrangement is exhausted, then samples
-  again from any remaining crossings. This gives the practical `O(r^d log r)` cell
-  count while the final local check enforces the exact `n/r` bound.
-- **Clipping:** a convex cell is split by a hyperplane and retriangulated on both
-  sides. In the plane the clipped polygon is fanned into triangles; in space a
-  clipped tetrahedron is coned from a vertex to its opposite facets. Signs and
-  degeneracies use scale-aware tolerances derived from the cell's coordinates.
-- **Hierarchy:** the root cutting uses `r = 2`. Each cell with more than 12 crossing
-  hyperplanes recurses on exactly that crossing set inside the cell's bounding box.
-  Parent cells contribute the hyperplanes that do not cross; boundary hyperplanes are
-  re-tested so points lying exactly on a line are reported in `on`.
-- **Partition tree:** points are split at the median of their widest axis. Nodes store
-  axis-aligned bounding boxes, leaves test the closed simplex exactly, and queries
-  prune subtrees whose boxes miss the simplex. The tree stores indices rather than
-  copies of points, so `O(n)` space is shared with the point array.
-- **Degeneracies:** parallel, concurrent, and duplicate hyperplanes are supported.
-  Collinear or nearly degenerate cells are dropped only when they carry zero measure.
-  The bounding simplex is perturbed outward by a scale-relative margin.
+- **Exact planar geometry (`planar.ts`, `exact.ts`):** a planar cell is a convex
+  polygon stored as its cyclic list of supporting lines, so each vertex is symbolic
+  (two lines) and the side of a third line at a vertex is the sign of a 3×3
+  determinant, evaluated with a scale-invariant float filter and an exact BigInt
+  fallback. Splits, crossing counts, and touching lines are therefore exact;
+  floating-point coordinates are computed once per vertex for reporting. A reported
+  sliver may round to zero area; `validate()` accepts that for planar cells.
+- **Bounding region:** in the plane, every arrangement vertex lies within
+  `(|o_i| + |o_j|) / |sin θ_ij|` of the origin and the smallest non-zero `|sin θ|` is
+  attained by lines adjacent in angle order, so the bounding triangle is found in
+  `O(n log n)` without enumerating vertices (capped at `1e200`). In 3D the region
+  encloses every vertex found by enumerating plane triples (`O(n³)`).
+- **Cutting construction (2D):** polygons are split by random crossing lines until each
+  is crossed by at most `n/r`; a child is classified only against its parent's
+  crossing lines. Final polygons are fanned into triangles, which inherit the bound.
+- **Cutting construction (3D):** tetrahedra are split by sampled crossing planes using
+  a sign-case analysis (tetrahedron, pyramid, or prism pieces, prisms cut by a
+  consistent diagonal staircase) with scale-relative tolerances.
+- **Hierarchy:** a binary space partition. Each cell with more than 12 crossing
+  hyperplanes is split by a random one; every hyperplane that crossed the parent is
+  recorded in the child as entirely positive, entirely negative, touching (re-tested
+  at query time), or crossing (leaves only). Queries choose the child by the exact sign
+  of the splitting hyperplane. Measured: about `n²` stored entries and depth about
+  `2.4 log₂ n` for random lines. In 3D cells are lists of tetrahedra (not stored; they
+  are recomputed by `validate()`), with a widened touching band.
+- **Partition tree:** points are split at the median of their widest axis (expected
+  linear-time selection). Nodes store bounding boxes and subtree sizes; a query
+  prunes boxes lying strictly outside a supporting line/plane of the query region,
+  counts or reports boxes whose corners all lie inside it, and tests points only in
+  leaves crossed by the region boundary — `O(√n)` nodes in 2D and `O(n^{2/3})` in 3D.
+- **Deterministic cutting (`deterministic.ts`, `sampling.ts`):** level-by-level
+  refinement. A cell crossed by `m > n/r` hyperplanes is cut by the arrangement of a
+  deterministic sample of its crossing set (size `⌈c·q·log₂ 2q⌉`, `q = m / max(n/r, m/ρ)`;
+  2D `ρ = 4, c = 0.25`; 3D `ρ = 4, c = 1`). The sample is a low-discrepancy ε-approximation:
+  iterated halving along a space-filling curve, i.e. systematic sampling in Hilbert order of
+  each line's chord endpoints on the cell boundary (2D) or Morton order of each plane's dual
+  point (3D), ordered by a linear-time radix sort. 2D faces are exact symbolic polygons
+  (fanned into triangles at the end); 3D faces are floating-point convex polytopes
+  triangulated from their vertex centroid. Children are classified only against the
+  parent's crossing set. `statistics.signTests` counts hyperplane–vertex tests.
+- **Cutting tree (`cutting-tree.ts`):** duality maps a closed halfspace `a·x ≥ c` to the
+  dual direction `q = (a, c)` and a point `p` to the hyperplane `N_p = (p, −1)` through the
+  origin of `R^{d+1}` (`p` inside iff `N_p·q ≥ 0`). Each of the `d + 1` levels is a cutting
+  tree over these hyperplanes: roots are the `2^{d+1}` orthant cones, cells are pointed cones
+  with symbolic extreme rays (exact `(d+1)×(d+1)` determinant signs, filtered through cached
+  cofactors), and each node cuts its cell by a deterministic sample of its crossing
+  hyperplanes (a small BSP). Points whose hyperplane has a face on its closed positive side
+  form the face's canonical subset (with a next-level structure when larger than
+  `leafSize`); crossing points recurse. A query follows one path per level; the symbolic
+  perturbation `q' = q − δ e_{d+1}` makes boundary points count as inside and removes ties.
+  Single-point queries use exact hashing; other degenerate hulls (segments, polygons with
+  more than three hull vertices, non-tetrahedral 3D hulls) use an internal `PartitionTree`.
+  `validate()` replays every cell exactly and checks each canonical subset, leaf, and
+  secondary structure.
+- **Degeneracies:** parallel, concurrent, and duplicate hyperplanes are supported. The 3D
+  cutting constructions are floating point: highly concurrent plane sets can produce
+  overlapping cells (detected by `validate()`, which uses exact orientation tests for 3D
+  overlap witnesses).
 
 ## Example
 
@@ -189,10 +255,16 @@ tree.validate();                       // true
 
 `tests/unit/cuttings.test.ts` checks the documented example; random, parallel,
 concurrent, and duplicate line sets; the crossing bound and cell disjoint/coverage
-validation; boundary tie breaking; seeded reproducibility; corruption and overlap
+validation; exactness at small and large coordinate scales; partition-tree pruning;
+hierarchy space scaling; nearly parallel lines; 3D overlap-free cuttings; boundary tie breaking; seeded reproducibility; corruption and overlap
 detection; arrangement agreement with direct classification (including points on
 concurrent lines); partition-tree agreement with a linear scan in 2D and 3D; value
-carrying; bad-input rejection; and a small 3D cutting and arrangement. Run
+carrying; bad-input rejection; a small 3D cutting and arrangement; deterministic cuttings
+(reproducibility without a random source, degenerate families at scales 1e-6/1/1e6, pinned
+cells / r² and sign tests / (n r), corruption detection, 3D); and the cutting tree
+(differential tests against the linear-space tree and brute force in 2D and 3D, values and
+entries, determinism and corruption detection, pinned query work / log³ n and storage). Run
 `npm run benchmark:phase7-cuttings` for cutting build, locate, and validation;
-hierarchical build, locate, and validation; and partition-tree build, query, count,
-and validation measurements.
+hierarchical build, locate, and validation; partition-tree build, query, count, and
+validation; deterministic cutting size and work ratios; and cutting-tree storage, query
+work, and query time against the kd partition tree.

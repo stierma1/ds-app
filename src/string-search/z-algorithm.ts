@@ -1,5 +1,5 @@
 import { MatcherBase } from "./base.ts";
-import type { PreparedText } from "./options.ts";
+import type { TextView } from "./options.ts";
 import type { MatcherOptions } from "./types.ts";
 import { zArrayOfSymbols } from "./utilities.ts";
 
@@ -19,7 +19,7 @@ export class ZMatcher extends MatcherBase {
   }
 
   protected override *rawMatches(
-    text: PreparedText,
+    text: TextView,
     from: number,
   ): IterableIterator<number> {
     const length = this.patternSymbols.length;
@@ -29,7 +29,9 @@ export class ZMatcher extends MatcherBase {
     const combined = new Int32Array(length + 1 + text.length);
     combined.set(this.patternSymbols, 0);
     combined[length] = SENTINEL;
-    combined.set(text.symbols, length + 1);
+    for (let index = 0; index < text.length; index++) {
+      combined[length + 1 + index] = text.at(index);
+    }
     const z = zArrayOfSymbols(combined);
     const offset = length + 1;
     for (let position = from; position + length <= text.length; position++) {

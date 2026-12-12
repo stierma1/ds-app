@@ -8,9 +8,9 @@ The module ships:
 - `LcpTree` — an AVL tree whose nodes store the LCP with their in-order
   predecessor and the subtree minimum of those gaps, so `lcp` of any two stored
   keys is one order-statistic range-minimum query.
-- `StringBTree` — a B-tree over string keys (Part 14) sized by a simulated
-  block size `B`, with the transfer counters from the Part 34 vocabulary and a
-  companion `LcpTree` for prefix and LCP queries.
+- `StringBTree` — an LCP-augmented B-tree over string keys sized by a
+  simulated block size `B`, with the transfer counters from the Part 34
+  vocabulary and a companion `LcpTree` for prefix and LCP queries.
 
 Both implement `StringDictionary<V>`, which extends `OrderedMap<string, V>` with
 `longestPrefix`, `prefixRange`, and `lcp`.
@@ -76,8 +76,11 @@ still throws `TypeError`.
 `StringBTree` treats each B-tree node as one simulated block. `blockSize` is
 both the maximum number of entries in a node and the transfer block size `B`.
 `reads`, `writes`, `blockTransfers` (alias `transfers`), `pageStats`,
-`resetCounters`, and `resetPageCounters` report the page traffic of the
-underlying B-tree. `height` is its height in edges.
+`resetCounters`, and `resetPageCounters` report its page traffic: `reads`
+counts node visits and `writes` counts the distinct nodes a mutation creates or
+modifies (including ancestors whose cached counts change). Prefix and LCP
+queries go to the companion index and read no pages. `height` is the B-tree
+height in edges.
 
 ## Implementations and complexity
 
@@ -86,14 +89,15 @@ output length.
 
 | Operation | `LcpTree` | `StringBTree` |
 |-----------|-----------|----------------|
-| `get` / `has` | O(L + log n) comparisons | O(L + log_B n) comparisons, O(log_B n) transfers |
-| `set` / `delete` | O(L + log n) comparisons | O(L + log_B n) comparisons, O(log_B n) transfers |
-| `predecessor` / `successor` | O(L + log n) | O(L + log_B n) |
-| `at` / `indexOf` | O(log n) | O(log n) |
-| `prefixRange` | O(L + log n + T) | O(L + log_B n + T) |
-| `longestPrefix` | O(L + log n) typical; O(L² + L log n) worst | same prefix-index cost |
-| `lcp` of stored keys | O(log n) | O(log n) |
-| Space | O(n) nodes plus key storage | O(n) nodes plus key storage |
+| `get` / `has` | O(L + log n) comparisons | O(L + log n) comparisons, O(log_B n) transfers |
+| `set` / `delete` | O(L + log n) comparisons | O(L + log n) comparisons, O(log_B n) transfers |
+| `predecessor` / `successor` | O(L + log n) | O(L + log n) comparisons, O(log_B n) transfers |
+| `at` | O(log n) | O(B log_B n) time, O(log_B n) transfers |
+| `indexOf` | O(L + log n) | O(L + log n) comparisons, O(log_B n) transfers |
+| `prefixRange` | O(L + log n + T) | O(L + log n + T) via the prefix index, no transfers |
+| `longestPrefix` | O(L + log n) typical; O(L² + L log n) worst | same prefix-index cost, no transfers |
+| `lcp` of stored keys | O(L + log n) | O(L + log n) via the prefix index, no transfers |
+| Space | O(n) nodes plus key storage | O(n/B) blocks plus the O(n)-node prefix index and key storage |
 
 The LCP tree stores, in every node, the LCP with its in-order predecessor and
 the minimum gap over its subtree. The LCP of two keys is the minimum gap
@@ -101,17 +105,26 @@ strictly between their ranks, which is the same range-minimum identity suffix
 arrays use. AVL rotations only recompute sizes, heights, and minima, so the
 augmentation adds no rebalancing cases.
 
-A search skips the prefix already matched by its lower and upper bounds. When
-both bounds exist, every key between them shares their common prefix, so each
-query character is examined a constant number of times per search. The
+A search keeps its lower and upper bounds with their exact LCPs against the
+query. The LCP of the current node with either bound is a subtree minimum (the
+left subtree plus the node for the lower bound, the right subtree plus the
+bound for the upper one), so comparing it with the larger of the two query
+LCPs decides the node without reading characters unless they tie; a tie
+resumes the character comparison at the matched length. The matched length
+never decreases, so a search reads `O(L + depth)` characters. Skipping only
+`min(lcp(lo), lcp(hi))` would rescan a long shared prefix at every level when
+one bound shares nothing with the query. The
 `longestPrefix` fallback follows predecessor chains when a prefix candidate is
 not itself stored; that path is linear in the common case and at most quadratic
 in the worst case.
 
-The string B-tree composes the Part 14 B-tree with the LCP tree rather than
-introducing new balancing rules: the B-tree owns the ordered map and page
-counters, and the LCP tree answers prefix and LCP queries. Each node is one
-logical block, so a search reads one page per level.
+The string B-tree stores the same augmentation per entry (LCP with the in-order
+predecessor) and per node (subtree minimum). Its in-node binary search computes
+the LCP of a probe with either bound as a minimum over the node's gaps and child
+minima, so lookups cost `O(L + log n)` character comparisons and one page read
+per level. Splits, merges, and borrows move gaps with their keys because the
+in-order sequence does not change. The companion LCP tree answers prefix and
+LCP queries.
 
 ## Example
 
@@ -128,7 +141,7 @@ dict.validate();                                 // true
 
 const external = new StringBTree({ blockSize: 64 });
 external.set('alpha', 1).set('alphabet', 2);
-external.prefixRange('alpha');                   // [['alpha', 1], ['alphabet', 2]]
+[...external.prefixRange('alpha')];              // [['alpha', 1], ['alphabet', 2]]
 external.blockTransfers;                         // simulated page reads + writes
 ```
 

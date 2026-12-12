@@ -120,6 +120,7 @@ function run(): void {
       }
     });
     dictionary.resetCounters();
+    dictionary.resetComparisonCounter();
     let sink = 0;
     const getMs = milliseconds(() => {
       for (let repeat = 0; repeat < 20_000; repeat++) {
@@ -128,6 +129,7 @@ function run(): void {
       }
     });
     const readsPerGet = dictionary.reads / 20_000;
+    const btreeComparisonsPerGet = dictionary.characterComparisons / 20_000;
     const prefixMs = milliseconds(() => {
       for (let repeat = 0; repeat < 2_000; repeat++) {
         for (const [, value] of dictionary.prefixRange("inter")) {
@@ -153,6 +155,7 @@ function run(): void {
       "build ms": buildMs.toFixed(2),
       "20k gets ms": getMs.toFixed(2),
       "reads/get": readsPerGet.toFixed(1),
+      "cmp/get": btreeComparisonsPerGet.toFixed(1),
       "transfers": String(dictionary.blockTransfers),
       "2k prefixes ms": prefixMs.toFixed(2),
       "5k longest ms": longestMs.toFixed(2),
@@ -161,6 +164,35 @@ function run(): void {
     });
   }
   console.table(btreeRows);
+
+  // Adversarial shared prefixes: n keys share a 1000-unit prefix and one key
+  // ("b") shares nothing, so a query just above the shared block has an upper
+  // search bound with LCP 0. A naive min(loLcp, hiLcp) skip pays L per level.
+  const adversarialRows: Record<string, string>[] = [];
+  const shared = "a".repeat(1_000);
+  for (const n of [1_024, 4_096, 16_384]) {
+    const dictionaries: Array<LcpTree<number> | StringBTree<number>> = [
+      new LcpTree<number>(),
+      new StringBTree<number>({ blockSize: 32 }),
+    ];
+    for (const dictionary of dictionaries) {
+      for (let index = 0; index < n - 1; index++) {
+        dictionary.set(shared + String(index).padStart(6, "0"), index);
+      }
+      dictionary.set("b", -1);
+      dictionary.resetComparisonCounter();
+      for (const query of [shared + "~", "a".repeat(999) + "~"]) {
+        dictionary.get(query);
+      }
+      adversarialRows.push({
+        structure: dictionary instanceof LcpTree ? "LcpTree" : "StringBTree",
+        keys: String(n),
+        L: "1001",
+        "cmp/get": (dictionary.characterComparisons / 2).toFixed(1),
+      });
+    }
+  }
+  console.table(adversarialRows);
 }
 
 run();

@@ -19,7 +19,7 @@ export interface Cell {
   below: number;
 }
 
-/** A `(1/r)`-cutting of a bounded simplex by a set of hyperplanes. */
+/** A `(1/r)`-cutting of a bounding simplex (containing every arrangement vertex) by a set of hyperplanes. */
 export interface Cutting {
   readonly dimensions: number;
   readonly r: number;
@@ -28,7 +28,7 @@ export interface Cutting {
   readonly boundingSimplex: Point[];
   /** Axis-aligned bounds of `boundingSimplex`. */
   readonly bounds: { readonly min: Point; readonly max: Point };
-  /** Cell containing `point`; boundary ties go to the lowest-index cell. */
+  /** Cell containing `point`; boundary ties go to the lowest-index cell; `RangeError` outside the bounding simplex. */
   locate(point: Point): Cell;
   validate(): true | string;
 }
@@ -42,8 +42,8 @@ export interface ArrangementLocation {
 
 /**
  * Point location in an arrangement of hyperplanes. `locate` descends a
- * hierarchy of cuttings and tests only the hyperplanes crossing the final
- * cell.
+ * hierarchy of cuttings and tests directly only the hyperplanes touching the
+ * cells on its path or crossing the final leaf; signs are exact.
  */
 export interface ArrangementLocator {
   readonly dimensions: number;
@@ -54,18 +54,26 @@ export interface ArrangementLocator {
 /** Static simplex range search over a set of points. */
 export interface SimplexRangeSearch<T> {
   readonly size: number;
-  /** Points inside the closed simplex whose vertices are `simplex`. */
+  /** Values of the points inside the closed convex hull of `simplex` (exact), in insertion order. */
   query(simplex: Point[]): T[];
   /** Number of points that `query` would report. */
   count(simplex: Point[]): number;
   validate(): true | string;
 }
 
+/** Construction used by `buildCutting`. */
+export type CuttingMethod = "random" | "deterministic";
+
 /** Options accepted by `buildCutting` and the arrangement hierarchy. */
 export interface CuttingOptions {
   dimensions: number;
-  /** Random source or integer seed; construction is reproducible when seeded. */
+  /** Random source or integer seed; construction is reproducible when seeded. Ignored by `method: "deterministic"`. */
   rng?: RandomSource | number;
+  /**
+   * `buildCutting` only. `"random"` (default): random-sampling refinement. `"deterministic"`:
+   * Chazelle-style hierarchical refinement with deterministic samples (no random source).
+   */
+  method?: CuttingMethod;
 }
 
 /** One point/value pair accepted by the partition tree. */

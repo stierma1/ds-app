@@ -55,7 +55,13 @@ export function landmarkOracle(g: Graph, landmarks: Vertex[]): DistanceOracle;
   whose total weight equals `d'`. For a spanner, run Part 3 Dijkstra on the
   returned edge list.
 - `validate()` checks bunch bounds and, on graphs with at most 250 vertices,
-  recomputes every stored distance.
+  recomputes every level's nearest centers and every cluster, reporting
+  missing, extra, or wrong bunch entries.
+- Floating point: path sums that overflow to `Infinity` are treated as
+  unreachable (as in exact Dijkstra). With weights near `Number.MAX_VALUE` a
+  Thorup-Zwick estimate routed through a far center may overflow even when the
+  exact distance is finite. The greedy spanner always keeps an edge whose
+  endpoints are still disconnected, so overflow never drops a bridge.
 - Landmarks are deduplicated; an empty landmark set answers every distinct pair
   with `Infinity`.
 
@@ -80,9 +86,13 @@ export function landmarkOracle(g: Graph, landmarks: Vertex[]): DistanceOracle;
   current center lies in the other endpoint's bunch. One center per connected
   component is forced at every level, so same-component queries always meet and
   disconnected queries return `Infinity`.
-- **Level 0:** the bunch is the ball around the vertex bounded by its nearest
-  `A_1` center, built with a truncated single-source Dijkstra. Higher levels run
-  one Dijkstra per sampled center. `k = 1` therefore reduces to all-pairs
+- **Bunch construction:** for every center `w ∈ A_i \ A_{i+1}` the cluster
+  `C(w) = { v : d(w, v) < d(A_{i+1}, v) }` is grown with a pruned Dijkstra that
+  never relaxes a vertex outside the cluster (clusters are closed under
+  shortest-path prefixes, so distances stay exact), and `w` is recorded in the
+  bunch of each member. State is sparse, so the build does no per-center
+  `O(n)` work; total cost is the summed cluster sizes, `O(k m n^{1/k} log n)`
+  expected. With `k = 1` every cluster is a whole component, i.e. all-pairs
   distances.
 - **Path reconstruction:** the query also returns its witness center; `path`
   runs one Dijkstra from that center and concatenates shortest paths to both

@@ -3,15 +3,17 @@ import assert from "node:assert/strict";
 
 import {
   AdjacencyList,
-  buildSpanner,
   dijkstra,
   gridGraph,
-  landmarkOracle,
   pathGraph,
   randomGraph,
+} from "../../src/graphs/index.ts";
+import type { Graph, Vertex } from "../../src/graphs/index.ts";
+import {
+  buildSpanner,
+  landmarkOracle,
   ThorupZwickOracle,
-} from "../../src/index.ts";
-import type { Graph, Vertex } from "../../src/index.ts";
+} from "../../src/distance-oracles/index.ts";
 
 function seeded(seed: number): () => number {
   let state = seed >>> 0;
@@ -376,5 +378,87 @@ test("randomGraph with fixed rng is handled", () => {
       }
     }
     assert.equal(oracle.validate(), true);
+  }
+});
+
+/** Minimal undirected graph view that allows parallel edges and self-loops. */
+function rawGraph(
+  order: number,
+  edges: Array<{ from: number; to: number; weight: number }>,
+): Graph {
+  return {
+    directed: false,
+    order,
+    size: edges.length,
+    vertices: () => Array.from({ length: order }, (_, index) => index),
+    edges: () => edges,
+  } as unknown as Graph;
+}
+
+test("BUG: Thorup-Zwick with k >= 2 accepts the empty graph", () => {
+  for (const k of [2, 3, 4]) {
+    const oracle = new ThorupZwickOracle(rawGraph(0, []), { k, rng: 1 });
+    assert.equal(oracle.order, 0);
+    assert.equal(oracle.spaceEstimate, 0);
+    assert.equal(oracle.validate(), true);
+  }
+});
+
+test("BUG: greedy spanner keeps a huge-weight bridge when (2k-1) w overflows", () => {
+  const graph = rawGraph(3, [
+    { from: 0, to: 1, weight: 1e308 },
+    { from: 1, to: 2, weight: 1 },
+  ]);
+  for (const algorithm of ["greedy", "baswana-sen"] as const) {
+    for (const k of [2, 3]) {
+      const spanner = buildSpanner(graph, k, { algorithm, rng: 3 });
+      assert.equal(spanner.length, 2, `${algorithm} k=${k}`);
+    }
+  }
+});
+
+test("BUG: Thorup-Zwick build has no hidden O(n^2) work on many small components", () => {
+  // 20000 two-vertex components: every component is forced a level-1 center,
+  // so a full-array Dijkstra per center costs Θ(n²) while cluster-pruned
+  // growth costs O(n + m).
+  const pairs = 20_000;
+  const edges: Array<{ from: number; to: number; weight: number }> = [];
+  for (let i = 0; i < pairs; i++) {
+    edges.push({ from: 2 * i, to: 2 * i + 1, weight: 1 });
+  }
+  const start = performance.now();
+  const oracle = new ThorupZwickOracle(rawGraph(2 * pairs, edges), { k: 2, rng: 1 });
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < 1500, `build took ${elapsed.toFixed(0)} ms`);
+  assert.equal(oracle.distance(0, 1), 1);
+  assert.equal(oracle.distance(0, 2), Number.POSITIVE_INFINITY);
+});
+
+test("BUG: Thorup-Zwick validate detects a missing bunch entry", () => {
+  const graph = randomConnectedGraph(40, 0.15, 5);
+  const oracle = new ThorupZwickOracle(graph, { k: 3, rng: 11 });
+  assert.equal(oracle.validate(), true);
+  const internals = oracle as unknown as { _bunches: Array<Map<number, number>> };
+  const bunch = internals._bunches[7];
+  const [first] = bunch.keys();
+  bunch.delete(first);
+  assert.equal(typeof oracle.validate(), "string");
+});
+
+test("Thorup-Zwick treats overflowing path sums as unreachable and stays valid", () => {
+  const graph = rawGraph(3, [
+    { from: 0, to: 1, weight: 1e308 },
+    { from: 1, to: 2, weight: 1e308 },
+  ]);
+  for (const k of [1, 2, 3]) {
+    const oracle = new ThorupZwickOracle(graph, { k, rng: 2 });
+    assert.equal(oracle.validate(), true);
+    if (k === 1) {
+      assert.equal(oracle.distance(0, 1), 1e308);
+    }
+    // d(0, 2) itself overflows; estimates through a far center may overflow
+    // as well (see the module README's floating-point note).
+    assert.equal(oracle.distance(0, 2), Number.POSITIVE_INFINITY);
+    assert.deepEqual(oracle.path(0, 2), []);
   }
 });

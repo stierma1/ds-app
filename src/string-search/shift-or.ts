@@ -1,6 +1,6 @@
 import { MatcherBase } from "./base.ts";
 import { normalizeFrom } from "./options.ts";
-import type { PreparedText } from "./options.ts";
+import type { TextView } from "./options.ts";
 import type { MatcherOptions } from "./types.ts";
 
 function wordCount(length: number): number {
@@ -48,16 +48,15 @@ export class ShiftOr extends MatcherBase {
   }
 
   protected override *rawMatches(
-    text: PreparedText,
+    text: TextView,
     from: number,
   ): IterableIterator<number> {
     const words = this.words;
     const length = this.patternSymbols.length;
     const state = new Uint32Array(words);
     state.fill(0xffff_ffff);
-    const symbols = text.symbols;
     for (let position = from; position < text.length; position++) {
-      const symbol = symbols[position] as number;
+      const symbol = text.at(position);
       const mask = symbol >= 0 ? (this.masks[symbol] as Uint32Array) : this.allOnes;
       let carry = 0;
       for (let word = 0; word < words; word++) {
@@ -105,7 +104,7 @@ export class ShiftOr extends MatcherBase {
       const currentStart = new Int32Array(length + 1);
       currentCost[0] = 0;
       currentStart[0] = position;
-      const symbol = prepared.symbols[position - 1] as number;
+      const symbol = prepared.at(position - 1);
       for (let index = 1; index <= length; index++) {
         let cost =
           (previousCost[index - 1] as number) +
@@ -143,7 +142,7 @@ export class ShiftOr extends MatcherBase {
     return matches;
   }
 
-  /** O(n + m): static convenience for an ad-hoc pattern. */
+  /** O(n·m): static convenience for an ad-hoc pattern. */
   static approximate(
     pattern: string,
     text: string,
@@ -154,6 +153,19 @@ export class ShiftOr extends MatcherBase {
   }
 
   protected override validateTables(): true | string {
+    const length = this.patternSymbols.length;
+    if (this.words !== wordCount(length)) {
+      return "shift-or word count changed";
+    }
+    if (this.matchBit !== (1 << ((length - 1) & 31)) >>> 0) {
+      return "shift-or match bit changed";
+    }
+    if (
+      this.allOnes.length !== this.words ||
+      this.allOnes.some((word) => word !== 0xffff_ffff)
+    ) {
+      return "shift-or all-ones mask changed";
+    }
     const fresh = buildMasks(
       this.patternSymbols,
       this.alphabetSize,

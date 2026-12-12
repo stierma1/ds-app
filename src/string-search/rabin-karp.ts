@@ -1,14 +1,16 @@
 import { MatcherBase } from "./base.ts";
 import {
-  preparePatternKeys,
-  prepareTextKeys,
+  preparePattern,
+  prepareText,
   resolveMatcherOptions,
+  SymbolTable,
 } from "./options.ts";
-import type { PreparedText } from "./options.ts";
+import type { TextView } from "./options.ts";
 import type { MatcherOptions } from "./types.ts";
 
 const BASE = 257;
 
+/** O(m): polynomial hash mod 2^32 of `symbols + 1` (exact via `Math.imul`). */
 function hashSymbols(symbols: Int32Array, length: number): number {
   let hash = 0;
   for (let index = 0; index < length; index++) {
@@ -17,6 +19,7 @@ function hashSymbols(symbols: Int32Array, length: number): number {
   return hash;
 }
 
+/** O(m): BASE^(length - 1) mod 2^32. */
 function powerOf(length: number): number {
   let power = 1;
   for (let index = 0; index < length - 1; index++) {
@@ -25,21 +28,10 @@ function powerOf(length: number): number {
   return power;
 }
 
-function hashKeys(keys: readonly string[], codeOf: (key: string) => number): number {
-  let hash = 0;
-  for (const key of keys) {
-    hash = (Math.imul(hash, BASE) + codeOf(key)) >>> 0;
-  }
-  return hash;
-}
-
-function keysEqual(
-  pattern: readonly string[],
-  text: readonly string[],
-  start: number,
-): boolean {
+/** O(m): compares the pattern with the text window starting at `start`. */
+function windowEquals(pattern: Int32Array, text: TextView, start: number): boolean {
   for (let index = 0; index < pattern.length; index++) {
-    if (pattern[index] !== text[start + index]) {
+    if (pattern[index] !== text.at(start + index)) {
       return false;
     }
   }
@@ -50,7 +42,8 @@ function keysEqual(
  * Rabin-Karp. A rolling hash of the pattern is compared with every window and
  * each candidate is verified symbol by symbol, so a collision costs time but
  * never correctness. The expected search time is O(n + m) with O(1) extra
- * space; adversarial collisions degrade to O(n·m).
+ * space; adversarial collisions or many overlapping matches cost O(n·m)
+ * because every hash hit is verified.
  */
 export class RabinKarp extends MatcherBase {
   private readonly patternHash: number;
@@ -63,42 +56,31 @@ export class RabinKarp extends MatcherBase {
   }
 
   protected override *rawMatches(
-    text: PreparedText,
+    text: TextView,
     from: number,
   ): IterableIterator<number> {
     const length = this.patternSymbols.length;
     if (from + length > text.length) {
       return;
     }
-    const symbols = text.symbols;
     const power = this.power;
     let hash = 0;
     for (let index = from; index < from + length; index++) {
-      hash = (Math.imul(hash, BASE) + (symbols[index] as number) + 1) >>> 0;
+      hash = (Math.imul(hash, BASE) + text.at(index) + 1) >>> 0;
     }
     let position = from;
     while (true) {
-      if (hash === this.patternHash && this.verify(symbols, position)) {
+      if (hash === this.patternHash && windowEquals(this.patternSymbols, text, position)) {
         yield position;
       }
       if (position + length >= text.length) {
         return;
       }
-      const outgoing = (symbols[position] as number) + 1;
+      const outgoing = text.at(position) + 1;
       hash = (hash - Math.imul(outgoing, power)) >>> 0;
-      hash = (Math.imul(hash, BASE) + (symbols[position + length] as number) + 1) >>> 0;
+      hash = (Math.imul(hash, BASE) + text.at(position + length) + 1) >>> 0;
       position++;
     }
-  }
-
-  private verify(symbols: Int32Array, start: number): boolean {
-    const pattern = this.patternSymbols;
-    for (let index = 0; index < pattern.length; index++) {
-      if (pattern[index] !== symbols[start + index]) {
-        return false;
-      }
-    }
-    return true;
   }
 
   protected override validateTables(): true | string {
@@ -114,9 +96,10 @@ export class RabinKarp extends MatcherBase {
   }
 
   /**
-   * O(n + total pattern length) expected: searches many equal-length patterns
-   * in one pass over the text. Returns a map from each distinct pattern to its
-   * ascending occurrence positions, honouring the same options as an instance.
+   * O(n·P + Σm) expected, O(Σm) extra space: searches many patterns with one
+   * pass over the text per distinct pattern length `P`. Returns a map from
+   * each distinct pattern to its ascending occurrence positions, honouring the
+   * same options as an instance.
    */
   static multi(
     text: string,
@@ -127,41 +110,35 @@ export class RabinKarp extends MatcherBase {
       throw new TypeError("patterns must be an array");
     }
     const resolved = resolveMatcherOptions(options);
-    const textKeys = prepareTextKeys(text, resolved);
+    const table = new SymbolTable(resolved.caseSensitive);
     const result = new Map<string, number[]>();
-    const groups = new Map<number, Array<{ pattern: string; keys: string[] }>>();
+    const groups = new Map<number, Array<{ pattern: string; symbols: Int32Array }>>();
 
     for (const pattern of patterns) {
-      const keys = preparePatternKeys(pattern, resolved);
+      const prepared = preparePattern(pattern, resolved, table);
       if (!result.has(pattern)) {
         result.set(pattern, []);
-        const group = groups.get(keys.length);
+        const entry = { pattern, symbols: prepared.symbols };
+        const group = groups.get(prepared.symbols.length);
         if (group === undefined) {
-          groups.set(keys.length, [{ pattern, keys }]);
+          groups.set(prepared.symbols.length, [entry]);
         } else {
-          group.push({ pattern, keys });
+          group.push(entry);
         }
       }
     }
-
-    const codes = new Map<string, number>();
-    const codeOf = (key: string): number => {
-      let code = codes.get(key);
-      if (code === undefined) {
-        code = codes.size + 1;
-        codes.set(key, code);
-      }
-      return code;
-    };
+    // Validate the text even when there are no patterns.
+    prepareText(text, table, resolved, 1);
 
     for (const [length, entries] of groups) {
-      if (length > textKeys.length) {
+      const view = prepareText(text, table, resolved, length + 1);
+      if (length > view.length) {
         continue;
       }
-      const power = length === 0 ? 1 : powerOf(length);
-      const buckets = new Map<number, Array<{ pattern: string; keys: string[] }>>();
+      const power = powerOf(length);
+      const buckets = new Map<number, Array<{ pattern: string; symbols: Int32Array }>>();
       for (const entry of entries) {
-        const hash = hashKeys(entry.keys, codeOf);
+        const hash = hashSymbols(entry.symbols, length);
         const bucket = buckets.get(hash);
         if (bucket === undefined) {
           buckets.set(hash, [entry]);
@@ -173,13 +150,13 @@ export class RabinKarp extends MatcherBase {
       const lastEnd = new Map<string, number>();
       let hash = 0;
       for (let index = 0; index < length; index++) {
-        hash = (Math.imul(hash, BASE) + codeOf(textKeys[index] as string)) >>> 0;
+        hash = (Math.imul(hash, BASE) + view.at(index) + 1) >>> 0;
       }
-      for (let start = 0; start + length <= textKeys.length; start++) {
+      for (let start = 0; start + length <= view.length; start++) {
         const bucket = buckets.get(hash);
         if (bucket !== undefined) {
           for (const entry of bucket) {
-            if (!keysEqual(entry.keys, textKeys, start)) {
+            if (!windowEquals(entry.symbols, view, start)) {
               continue;
             }
             const previous = lastEnd.get(entry.pattern) ?? 0;
@@ -190,14 +167,12 @@ export class RabinKarp extends MatcherBase {
             lastEnd.set(entry.pattern, start + length);
           }
         }
-        if (start + length >= textKeys.length) {
+        if (start + length >= view.length) {
           break;
         }
-        const outgoing = codeOf(textKeys[start] as string);
+        const outgoing = view.at(start) + 1;
         hash = (hash - Math.imul(outgoing, power)) >>> 0;
-        hash = (
-          Math.imul(hash, BASE) + codeOf(textKeys[start + length] as string)
-        ) >>> 0;
+        hash = (Math.imul(hash, BASE) + view.at(start + length) + 1) >>> 0;
       }
     }
 

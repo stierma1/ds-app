@@ -1,5 +1,5 @@
 import { MatcherBase } from "./base.ts";
-import type { PreparedText } from "./options.ts";
+import type { TextView } from "./options.ts";
 import type { MatcherOptions } from "./types.ts";
 
 /** O(m + σ): rightmost occurrence of each pattern symbol. */
@@ -81,10 +81,11 @@ function equalTable(left: Int32Array, right: Int32Array, name: string): true | s
 }
 
 /**
- * Boyer-Moore with the bad-character and strong good-suffix rules. The scan
- * reads the window right to left and can skip whole blocks on natural-language
- * text. Without Galil's rule the worst case is O(n·m); the average case is
- * sublinear and often O(n/m).
+ * Boyer-Moore with the bad-character and strong good-suffix rules plus Galil's
+ * rule. The scan reads the window right to left and can skip whole blocks on
+ * natural-language text. Galil's rule skips the prefix already known to match
+ * after a full match, so reporting every occurrence is O(n + m) worst case;
+ * the average case is sublinear and often O(n/m).
  */
 export class BoyerMoore extends MatcherBase {
   private readonly badCharacter: Int32Array;
@@ -97,27 +98,32 @@ export class BoyerMoore extends MatcherBase {
   }
 
   protected override *rawMatches(
-    text: PreparedText,
+    text: TextView,
     from: number,
   ): IterableIterator<number> {
     const pattern = this.patternSymbols;
     const length = pattern.length;
-    const symbols = text.symbols;
     const badCharacter = this.badCharacter;
     const goodSuffix = this.goodSuffix;
     const matchShift = goodSuffix[0] as number;
+    // Galil's rule: after a full match the window moves by the period, so its
+    // first `length - matchShift` symbols are already known to match.
+    const knownAfterMatch = length - matchShift;
+    let known = 0;
     let position = from;
     while (position + length <= text.length) {
       let index = length - 1;
-      while (index >= 0 && pattern[index] === symbols[position + index]) {
+      while (index >= known && pattern[index] === text.at(position + index)) {
         index--;
       }
-      if (index < 0) {
+      if (index < known) {
         yield position;
         position += matchShift;
+        known = knownAfterMatch;
         continue;
       }
-      const symbol = symbols[position + index] as number;
+      known = 0;
+      const symbol = text.at(position + index);
       const last = symbol >= 0 ? (badCharacter[symbol] as number) : -1;
       const badShift = index - last > 1 ? index - last : 1;
       const suffixShift = goodSuffix[index + 1] as number;
@@ -156,23 +162,22 @@ export class BoyerMooreHorspool extends MatcherBase {
   }
 
   protected override *rawMatches(
-    text: PreparedText,
+    text: TextView,
     from: number,
   ): IterableIterator<number> {
     const pattern = this.patternSymbols;
     const length = pattern.length;
-    const symbols = text.symbols;
     const shifts = this.shifts;
     let position = from;
     while (position + length <= text.length) {
       let index = length - 1;
-      while (index >= 0 && pattern[index] === symbols[position + index]) {
+      while (index >= 0 && pattern[index] === text.at(position + index)) {
         index--;
       }
       if (index < 0) {
         yield position;
       }
-      const symbol = symbols[position + length - 1] as number;
+      const symbol = text.at(position + length - 1);
       position += symbol >= 0 ? (shifts[symbol] as number) : length;
     }
   }
@@ -200,17 +205,16 @@ export class Sunday extends MatcherBase {
   }
 
   protected override *rawMatches(
-    text: PreparedText,
+    text: TextView,
     from: number,
   ): IterableIterator<number> {
     const pattern = this.patternSymbols;
     const length = pattern.length;
-    const symbols = text.symbols;
     const shifts = this.shifts;
     let position = from;
     while (position + length <= text.length) {
       let index = length - 1;
-      while (index >= 0 && pattern[index] === symbols[position + index]) {
+      while (index >= 0 && pattern[index] === text.at(position + index)) {
         index--;
       }
       if (index < 0) {
@@ -220,7 +224,7 @@ export class Sunday extends MatcherBase {
       if (nextIndex >= text.length) {
         break;
       }
-      const symbol = symbols[nextIndex] as number;
+      const symbol = text.at(nextIndex);
       position += symbol >= 0 ? (shifts[symbol] as number) : length + 1;
     }
   }

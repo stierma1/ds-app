@@ -76,8 +76,18 @@ export function zArrayOfSymbols(symbols: Int32Array): Int32Array {
 }
 
 /**
- * O(n + m): first occurrence of `pattern` in `text` at or after `from`, or
- * `-1`. Matching is case sensitive and positions are code-unit offsets.
+ * Longest pattern handed to the engine's `String.prototype.indexOf`. Engines
+ * such as V8 fall back to Boyer-Moore variants that are O(n·m) on periodic
+ * inputs, so only patterns of bounded length use the native search (O(n)
+ * with a constant factor of at most this many comparisons per text unit).
+ */
+const NATIVE_PATTERN_LIMIT = 32;
+
+/**
+ * O(n + m) time, O(m) extra space: first occurrence of `pattern` in `text` at
+ * or after `from`, or `-1`. Matching is case sensitive and positions are
+ * code-unit offsets. Short patterns use the native search; longer ones use a
+ * Knuth-Morris-Pratt scan over code units so the worst case stays linear.
  */
 export function indexOf(text: string, pattern: string, from?: number): number {
   if (typeof text !== "string") {
@@ -90,8 +100,27 @@ export function indexOf(text: string, pattern: string, from?: number): number {
     throw new RangeError("pattern must not be empty");
   }
   const start = normalizeFrom(from);
-  if (start > text.length) {
+  const length = pattern.length;
+  if (start + length > text.length) {
     return -1;
   }
-  return text.indexOf(pattern, start);
+  if (length <= NATIVE_PATTERN_LIMIT) {
+    return text.indexOf(pattern, start);
+  }
+  const units = codeUnits(pattern);
+  const failure = failureTable(units);
+  let matched = 0;
+  for (let index = start; index < text.length; index++) {
+    const unit = text.charCodeAt(index);
+    while (matched > 0 && units[matched] !== unit) {
+      matched = failure[matched - 1] as number;
+    }
+    if (units[matched] === unit) {
+      matched++;
+    }
+    if (matched === length) {
+      return index - length + 1;
+    }
+  }
+  return -1;
 }

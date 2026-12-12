@@ -685,21 +685,27 @@ subtrees and answer past queries), and `ThreeDRTree` (trajectory segments as
 `(x, y, t)` boxes over the Part 20 R-tree). `tests/unit/spatiotemporal.test.ts`
 differential-tests both moving-object trees against brute-force extrapolation
 after randomized inserts, updates, deletes, and advances, checks past-version
-queries and subtree sharing, matches trajectory queries against segment-box
-scans, and verifies the documented errors, ordering, and corruption detection.
+queries and subtree sharing, matches trajectory queries against exact
+segment-versus-box scans, and verifies the documented errors, ordering, and corruption detection.
 Run `npm run benchmark:phase7-spatiotemporal` for insertion, range, interval,
 nearest, advance, historical-version, trajectory, query, and validation
 measurements. Part 34 `external-memory` is done. It ships `MemoryBlockStore`
-(an element-sized block device with `reads`/`writes` counters), `BufferTree`
+(an element-sized block device with `reads`/`writes` counters; every
+structure keeps its data in encoded blocks in the store), `BufferTree`
 (buffered `(M/B)`-ary updates with promise-returning batched queries),
 `ExternalPriorityQueue` (stable duplicate ordering over a buffer tree),
-`ExternalIntervalTree` and `ExternalPrioritySearchTree` (blocked augmented
-B-trees whose nodes cache key intervals and secondary measures for pruning),
-and `externalSort` (stable `M`-run, `M/B`-way merge sort). The package root
+`ExternalIntervalTree` and `ExternalPrioritySearchTree` (the Arge–Vitter
+external interval tree, a weight-balanced Θ(√B)-ary tree with slab, multislab,
+and underflow structures, and the Arge–Samoladas–Vitter external priority
+search tree, with Y-sets per child and a per-node sweep query structure; `stab`
+and three-sided queries read O(log_B n + k/B) blocks even when results are
+scattered, updates are O(log_B n) amortized, space is O(n/B)),
+and `externalSort` (stable `M`-run, `(M/B - 1)`-way merge sort). The package root
 aliases the element-oriented store as `ExternalMemoryBlockStore` because Part
 14 already exports a byte-oriented `MemoryBlockStore`. `tests/unit/external-memory.test.ts`
 differential-tests the buffer tree against `Map`, both indexes against
-brute-force scans, checks same-key update order, corruption detection, stable
+brute-force scans, measures query reads against c·(log_B n + k/B) on scattered
+layouts and amortized update cost and space after many deletes, checks same-key update order, corruption detection, stable
 external sorting beyond `M`, transfer counts that fall as `B` grows, and the
 documented argument errors. Run `npm run benchmark:phase7-external-memory` for
 buffer-tree, priority-queue, interval, three-sided, and sort measurements plus
@@ -732,12 +738,16 @@ bounds, and both spanner algorithms on all pairs. Run
 `npm run benchmark:phase7-distance-oracles` for oracle build/query/space
 measurements, greedy versus Baswana-Sen spanner builds, and landmark bounds.
 Part 37 `cuttings` is done. It ships `buildCutting` (a `(1/r)`-cutting of a
-bounding simplex with per-cell crossing and below data), `HierarchicalCutting`/
-`buildArrangementLocator` (a hierarchy of `(1/2)`-cuttings that classifies a
-point against every hyperplane by descending only the cells on its path), and
+bounding simplex with per-cell crossing and below data, by random sampling or,
+with `method: 'deterministic'`, by Chazelle-style deterministic refinement), `HierarchicalCutting`/
+`buildArrangementLocator` (a randomized binary space partition of nested cuttings that
+classifies a point against every hyperplane with exact predicates by descending
+only the cells on its path), and
 `PartitionTree`/`buildPartitionTree` (a linear-space median-split partition
 tree for closed-simplex range queries and counts, accepting plain points,
-parallel value arrays, or `{ point, value }` entries). Construction supports
+parallel value arrays, or `{ point, value }` entries), and
+`CuttingPartitionTree`/`buildCuttingPartitionTree` (a multilevel cutting tree
+over the dual hyperplanes with O(log^{d+1} n + k) simplex queries). Construction supports
 two and three dimensions, duplicates, parallel and concurrent hyperplanes, and
 seeded reproducibility. `tests/unit/cuttings.test.ts` checks the documented
 example, the `n/r` crossing bound, cell coverage and disjointness, boundary tie
@@ -749,8 +759,8 @@ hierarchy build/locate/validation, and partition-tree build/query/count/
 validation measurements. Part 38 `online-dictionaries` is done. It ships
 `LcpTree` (an AVL tree augmented with predecessor gap LCPs and subtree minima,
 so stored-key LCPs are order-statistic range-minimum queries) and `StringBTree`
-(a Part 14 B-tree whose nodes are logical blocks, with a companion LCP index
-and Part 34 transfer counters), both implementing `StringDictionary<V>` with
+(an LCP-augmented B-tree whose nodes are logical blocks, with a companion LCP
+index and counted page reads and writes), both implementing `StringDictionary<V>` with
 code-unit or code-point collation, longest-prefix matching, prefix ranges,
 order statistics, serialization, and corruption detection.
 `tests/unit/online-dictionaries.test.ts` differential-tests both structures in
@@ -760,6 +770,41 @@ checks serialization and iterator invalidation, and verifies one-read-per-level
 B-tree transfer bounds. Run `npm run benchmark:phase7-online-dictionaries` for
 build, search, prefix, longest-prefix, LCP, validation, and transfer
 measurements.
+
+
+### Known performance gaps (Phase 7)
+
+These are known shortfalls against the bounds in `docs/api/`. They are deferred
+and will be revisited if a Phase 8 application needs the performance.
+
+- **3D cuttings are not robust.** Both 3D `buildCutting` methods (random and
+  deterministic) use floating-point polytopes. With many concurrent planes they
+  can produce overlapping cells, which `validate()` reports. The fix is exact
+  symbolic 3D polyhedra, as `planar.ts` already provides in 2D.
+- **3D cutting build is O(n³).** Finding the bounding tetrahedron enumerates
+  every triple of planes, in both builders, against the documented O(n r²).
+  The 2D builder already uses an O(n log n) bound.
+- **3D `CuttingPartitionTree` is impractical.** It is correct, but its space is
+  O(n³ log³ n) with a large constant: n = 48 stores 1.65M indices, and n = 100
+  runs out of memory.
+- **2D `CuttingPartitionTree` space is not yet shown flat.** Stored indices
+  divided by n² log² n climb from 0.3 to 5.8 for n = 16…256. The per-level
+  measurements suggest a constant near 25, but that has not been reached at
+  sizes that build quickly. Build takes 15 s at n = 256.
+- **Polylog queries cover proper simplices only.** Point, segment, and polygon
+  queries on `CuttingPartitionTree` fall back to the linear-space
+  `PartitionTree`.
+- **External-memory deletes with duplicate endpoints.** `delete(lo, hi, value)`
+  on `ExternalIntervalTree` and `ExternalPrioritySearchTree` scans entries with
+  the same endpoints in insertion order: O(log_B n + d/B) for `d` duplicates.
+- **External-memory inserts at tiny `B` and `M`.** Node splits sort records
+  externally, so the O(log_B n) amortized insert holds only while
+  log_{M/B}(n/B) ≤ B. For example, B = 2 and M = 4 is asymptotically slower.
+- **External-memory constants.** Measured space is about 10·n/B blocks for the
+  interval tree and 6–10·n/B for the priority search tree, up to twice that
+  before a deletion rebuild. Updates cost about 10–15·log_B n transfers.
+  Priority-search-tree queries read up to about 5.6·(log_B n + k/B) blocks
+  (about 9 for small `k` at B = 4).
 
 ---
 

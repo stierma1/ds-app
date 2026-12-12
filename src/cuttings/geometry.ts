@@ -45,11 +45,8 @@ export function readHyperplane(hyperplane: Hyperplane, dimensions: number): Hype
   if (typeof offset !== "number" || !Number.isFinite(offset)) {
     throw new TypeError("hyperplane.offset must be a finite number");
   }
-  let squared = 0;
-  for (const value of normal) {
-    squared += value * value;
-  }
-  if (squared === 0) {
+  // Test components rather than the squared norm, which underflows for tiny normals.
+  if (normal.every((value) => value === 0)) {
     throw new RangeError("hyperplane normal must be non-zero");
   }
   return { normal, offset };
@@ -119,8 +116,9 @@ export function planeValue(hyperplane: Hyperplane, point: readonly number[]): nu
   return dot(hyperplane.normal, point) - hyperplane.offset;
 }
 
+/** Largest absolute coordinate. Never clamped to 1, so tolerances scale with the input. */
 function coordinateMagnitude(point: readonly number[]): number {
-  let magnitude = 1;
+  let magnitude = 0;
   for (const value of point) {
     magnitude = Math.max(magnitude, Math.abs(value));
   }
@@ -128,7 +126,7 @@ function coordinateMagnitude(point: readonly number[]): number {
 }
 
 function magnitudeOfAll(points: readonly (readonly number[])[]): number {
-  let magnitude = 1;
+  let magnitude = 0;
   for (const point of points) {
     magnitude = Math.max(magnitude, coordinateMagnitude(point));
   }
@@ -145,27 +143,24 @@ export function volumeTolerance(points: readonly (readonly number[])[]): number 
   return Number.EPSILON * 8192 * magnitude * magnitude * magnitude;
 }
 
-/** Rounding bound for the signed value of a hyperplane at a point. */
-export function planeTolerance(hyperplane: Hyperplane, point: readonly number[]): number {
-  const n = norm(hyperplane.normal);
-  const p = coordinateMagnitude(point);
-  return Number.EPSILON * 2048 * (n * p + Math.abs(hyperplane.offset) + 1);
-}
-
-/** Plane tolerance for a whole cell; it accounts for large vertices used to compute intersections. */
+/**
+ * Plane tolerance for a whole floating-point cell (3D construction): a relative bound on the
+ * rounding of `normal · vertex - offset` plus the error carried by computed vertices. It is
+ * proportional to the magnitudes involved and has no absolute floor, so it is scale invariant.
+ */
 export function cellPlaneTolerance(
   hyperplane: Hyperplane,
   vertices: readonly (readonly number[])[],
 ): number {
-  let magnitude = 1;
+  let magnitude = 0;
   for (const vertex of vertices) {
     magnitude = Math.max(magnitude, coordinateMagnitude(vertex));
   }
-  return Number.EPSILON * 16384 * (norm(hyperplane.normal) * magnitude + Math.abs(hyperplane.offset) + 1);
+  return Number.EPSILON * 1024 * (norm(hyperplane.normal) * magnitude + Math.abs(hyperplane.offset));
 }
 
 export function pointTolerance(points: readonly (readonly number[])[]): number {
-  let magnitude = 1;
+  let magnitude = 0;
   for (const point of points) {
     magnitude = Math.max(magnitude, coordinateMagnitude(point));
   }
@@ -203,24 +198,9 @@ export function cleanVertices(
   ) {
     cleaned.pop();
   }
-  if (cleaned.length < dimensions + 1) {
-    return cleaned;
-  }
   return cleaned;
 }
 
-export function uniqueVertices(
-  vertices: readonly Vector[],
-  tolerance: number,
-): Vector[] {
-  const unique: Vector[] = [];
-  for (const vertex of vertices) {
-    if (!unique.some((existing) => samePoint(existing, vertex, tolerance))) {
-      unique.push(vertex);
-    }
-  }
-  return unique;
-}
 
 export interface Bounds {
   readonly min: number[];
@@ -255,12 +235,17 @@ export function expandBounds(bounds: Bounds, padding: number): Bounds {
 export function simplexContainingBounds(bounds: Bounds): Vector[] {
   const dimensions = bounds.min.length;
   const center: number[] = new Array(dimensions);
-  let radius = 1;
+  let radius = 0;
+  let magnitude = 0;
   for (let axis = 0; axis < dimensions; axis++) {
     center[axis] = (bounds.min[axis] + bounds.max[axis]) / 2;
     radius = Math.max(radius, (bounds.max[axis] - bounds.min[axis]) / 2);
+    magnitude = Math.max(magnitude, Math.abs(center[axis]));
   }
-  radius = Math.max(radius, 1e-6);
+  if (!(radius > 0)) {
+    // A degenerate box: use a size relative to its position (or 1 at the origin).
+    radius = magnitude > 0 ? magnitude : 1;
+  }
   const base = center.map((value) => value - radius);
   const side = 2 * dimensions * radius;
   const vertices: Vector[] = [base];
@@ -405,23 +390,6 @@ export function pointInSimplexInterior(
   );
 }
 
-export function segmentContains(
-  point: readonly number[],
-  a: readonly number[],
-  b: readonly number[],
-): boolean {
-  const direction = sub(b, a);
-  const lengthSquared = dot(direction, direction);
-  if (lengthSquared === 0) {
-    return samePoint(point, a, pointTolerance([point, a]));
-  }
-  const t = dot(sub(point, a), direction) / lengthSquared;
-  if (t < -1e-12 || t > 1 + 1e-12) {
-    return false;
-  }
-  const projection = add(a, scale(direction, t));
-  return samePoint(point, projection, pointTolerance([point, a, b]) * 16);
-}
 
 export interface CellAnalysis {
   crossing: number[];
@@ -431,7 +399,8 @@ export interface CellAnalysis {
 }
 
 /**
- * Classifies every hyperplane against a full-dimensional simplex. A hyperplane
+ * Classifies hyperplanes against a convex cell given by its vertices (floating point, with a
+ * relative tolerance band scaled by `toleranceScale`). A hyperplane
  * crosses the cell when the cell's vertices lie strictly on both sides; a
  * non-crossing hyperplane is below the cell when the cell lies in its positive
  * half-space and above when it lies in its negative half-space.
@@ -440,6 +409,7 @@ export function analyzeCell(
   vertices: readonly (readonly number[])[],
   hyperplanes: readonly Hyperplane[],
   indices: readonly number[],
+  toleranceScale = 1,
 ): CellAnalysis {
   const crossing: number[] = [];
   const above: number[] = [];
@@ -447,7 +417,7 @@ export function analyzeCell(
   const boundary: number[] = [];
   for (const index of indices) {
     const hyperplane = hyperplanes[index];
-    const tolerance = cellPlaneTolerance(hyperplane, vertices);
+    const tolerance = cellPlaneTolerance(hyperplane, vertices) * toleranceScale;
     let hasPositive = false;
     let hasNegative = false;
     let touches = false;
@@ -514,7 +484,7 @@ function clipPolygon(
   return cleanVertices(result, 2, tolerance);
 }
 
-function triangulatePolygon(polygon: readonly Vector[], tolerance: number): Vector[][] {
+function triangulatePolygon(polygon: readonly Vector[]): Vector[][] {
   const triangles: Vector[][] = [];
   if (polygon.length < 3) {
     return triangles;
@@ -528,120 +498,8 @@ function triangulatePolygon(polygon: readonly Vector[], tolerance: number): Vect
   return triangles;
 }
 
-interface FacePlane {
-  normal: Vector;
-  offset: number;
-  points: Vector[];
-  indices: number[];
-}
 
-function facePlanes(points: readonly Vector[]): FacePlane[] {
-  const planes: FacePlane[] = [];
-  const usedFaces = new Set<string>();
-  const tolerance = pointTolerance(points) * 64;
-  for (let i = 0; i < points.length; i++) {
-    for (let j = i + 1; j < points.length; j++) {
-      for (let k = j + 1; k < points.length; k++) {
-        const a = points[i];
-        const b = points[j];
-        const c = points[k];
-        let normal = cross3(sub(b, a), sub(c, a));
-        const length = norm(normal);
-        if (length <= tolerance) {
-          continue;
-        }
-        normal = scale(normal, 1 / length);
-        let offset = dot(normal, a);
-        if (
-          normal[0] < -tolerance ||
-          (Math.abs(normal[0]) <= tolerance &&
-            (normal[1] < -tolerance ||
-              (Math.abs(normal[1]) <= tolerance && normal[2] < 0)))
-        ) {
-          normal = scale(normal, -1);
-          offset = -offset;
-        }
-        let positive = false;
-        let negative = false;
-        for (const point of points) {
-          const value = dot(normal, point) - offset;
-          if (value > tolerance) {
-            positive = true;
-          } else if (value < -tolerance) {
-            negative = true;
-          }
-        }
-        if (positive && negative) {
-          continue;
-        }
-        const face: Vector[] = [];
-        const faceIndices: number[] = [];
-        for (let index = 0; index < points.length; index++) {
-          if (Math.abs(dot(normal, points[index]) - offset) <= tolerance) {
-            face.push(points[index]);
-            faceIndices.push(index);
-          }
-        }
-        if (face.length < 3) {
-          continue;
-        }
-        const key = faceIndices.join(",");
-        if (usedFaces.has(key)) {
-          continue;
-        }
-        usedFaces.add(key);
-        planes.push({ normal, offset, points: face, indices: faceIndices });
-      }
-    }
-  }
-  return planes;
-}
 
-function triangulateConvex3D(points: readonly Vector[], tolerance: number): Vector[][] {
-  if (points.length < 4) {
-    return [];
-  }
-  if (points.length === 4) {
-    return simplexMeasure(points, 3) > 0 ? [[...points]] : [];
-  }
-  const apex = points[0];
-  const apexIndex = 0;
-  const tetrahedra: Vector[][] = [];
-  for (const face of facePlanes(points)) {
-    if (face.indices.includes(apexIndex)) {
-      continue;
-    }
-    const faceCentroid: Vector = new Array(3).fill(0);
-    for (const point of face.points) {
-      for (let axis = 0; axis < 3; axis++) {
-        faceCentroid[axis] += point[axis] / face.points.length;
-      }
-    }
-    const first = face.points[0];
-    const u = sub(first, faceCentroid);
-    const uLength = norm(u);
-    if (uLength <= tolerance) {
-      continue;
-    }
-    const uUnit = scale(u, 1 / uLength);
-    const vUnit = cross3(face.normal, uUnit);
-    const ordered = [...face.points].sort((left, right) => {
-      const leftVector = sub(left, faceCentroid);
-      const rightVector = sub(right, faceCentroid);
-      return (
-        Math.atan2(dot(leftVector, vUnit), dot(leftVector, uUnit)) -
-        Math.atan2(dot(rightVector, vUnit), dot(rightVector, uUnit))
-      );
-    });
-    for (let index = 1; index + 1 < ordered.length; index++) {
-      const tetrahedron = [apex, ordered[0], ordered[index], ordered[index + 1]];
-      if (simplexMeasure(tetrahedron, 3) > 0) {
-        tetrahedra.push(tetrahedron);
-      }
-    }
-  }
-  return tetrahedra;
-}
 
 /**
  * Splits a simplex by a hyperplane and returns the non-degenerate simplices on
@@ -653,39 +511,108 @@ export function splitSimplex(
   hyperplane: Hyperplane,
   dimensions: number,
 ): Vector[][] {
+  const sides = splitSimplexSides(vertices, hyperplane, dimensions);
+  return [...sides.positive, ...sides.negative];
+}
+
+/** `splitSimplex`, with the pieces grouped by the closed side of the hyperplane they lie on. */
+export function splitSimplexSides(
+  vertices: readonly Vector[],
+  hyperplane: Hyperplane,
+  dimensions: number,
+): { positive: Vector[][]; negative: Vector[][] } {
   const values = vertices.map((vertex) => planeValue(hyperplane, vertex));
   const tolerance = cellPlaneTolerance(hyperplane, vertices);
   if (dimensions === 2) {
     const positive = clipPolygon(vertices as Vector[], values, true, tolerance);
     const negative = clipPolygon(vertices as Vector[], values, false, tolerance);
-    return [...triangulatePolygon(positive, tolerance), ...triangulatePolygon(negative, tolerance)];
+    return {
+      positive: triangulatePolygon(positive),
+      negative: triangulatePolygon(negative),
+    };
   }
-  const children: Vector[][] = [];
-  for (const keepPositive of [true, false]) {
-    const inside = (value: number): boolean =>
-      keepPositive ? value >= -tolerance : value <= tolerance;
-    const points: Vector[] = [];
-    for (let i = 0; i < vertices.length; i++) {
-      if (inside(values[i])) {
-        points.push(vertices[i]);
-      }
-    }
-    for (let i = 0; i < vertices.length; i++) {
-      for (let j = i + 1; j < vertices.length; j++) {
-        if (inside(values[i]) === inside(values[j])) {
-          continue;
-        }
-        const denominator = values[i] - values[j];
-        if (denominator !== 0) {
-          const t = values[i] / denominator;
-          points.push(lerp(vertices[i], vertices[j], Math.min(1, Math.max(0, t))));
-        }
-      }
-    }
-    const unique = uniqueVertices(points, tolerance);
-    children.push(...triangulateConvex3D(unique, tolerance));
+  return splitTetrahedron(vertices, values, tolerance);
+}
+
+/**
+ * Splits a tetrahedron by case analysis on the vertex signs (positive, negative, or within
+ * `tolerance` of the plane). Each side is a tetrahedron, a pyramid (two tetrahedra), or a
+ * triangular prism; prisms are cut into three tetrahedra by a consistent "staircase" of face
+ * diagonals, which is valid for any convex prism. No hull computation is involved, so the
+ * pieces tile the original tetrahedron without gaps or overlaps.
+ */
+function splitTetrahedron(
+  vertices: readonly Vector[],
+  values: readonly number[],
+  tolerance: number,
+): { positive: Vector[][]; negative: Vector[][] } {
+  const positive: number[] = [];
+  const negative: number[] = [];
+  const zero: number[] = [];
+  values.forEach((value, index) => {
+    (value > tolerance ? positive : value < -tolerance ? negative : zero).push(index);
+  });
+  const all = [vertices.map((vertex) => vertex)];
+  if (negative.length === 0) {
+    return { positive: positive.length > 0 ? all : [], negative: [] };
   }
-  return children;
+  if (positive.length === 0) {
+    return { positive: [], negative: all };
+  }
+  const cut = (p: number, n: number): Vector => {
+    const t = values[p] / (values[p] - values[n]);
+    return lerp(vertices[p], vertices[n], Math.min(1, Math.max(0, t)));
+  };
+  const v = (index: number): Vector => vertices[index];
+  const prism = (a: Vector, b: Vector, c: Vector, d: Vector, e: Vector, f: Vector): Vector[][] => [
+    [a, b, c, d],
+    [b, c, d, e],
+    [c, d, e, f],
+  ];
+  const keep = (pieces: Vector[][]): Vector[][] =>
+    pieces.filter((piece) => simplexMeasure(piece, 3) > 0);
+  // Express the cases with `positive` as the smaller side, then swap back.
+  const swap = positive.length > negative.length;
+  const small = swap ? negative : positive;
+  const large = swap ? positive : negative;
+  let smallPieces: Vector[][];
+  let largePieces: Vector[][];
+  if (small.length === 1 && large.length === 1) {
+    const x = cut(small[0], large[0]);
+    smallPieces = [[v(small[0]), v(zero[0]), v(zero[1]), x]];
+    largePieces = [[v(large[0]), v(zero[0]), v(zero[1]), x]];
+  } else if (small.length === 1 && large.length === 2) {
+    const [p] = small;
+    const [n1, n2] = large;
+    const x1 = cut(p, n1);
+    const x2 = cut(p, n2);
+    const z = v(zero[0]);
+    smallPieces = [[v(p), z, x1, x2]];
+    largePieces = [
+      [z, v(n1), v(n2), x2],
+      [z, v(n1), x2, x1],
+    ];
+  } else if (small.length === 1) {
+    const [p] = small;
+    const [n1, n2, n3] = large;
+    const x1 = cut(p, n1);
+    const x2 = cut(p, n2);
+    const x3 = cut(p, n3);
+    smallPieces = [[v(p), x1, x2, x3]];
+    largePieces = prism(v(n1), v(n2), v(n3), x1, x2, x3);
+  } else {
+    const [p1, p2] = small;
+    const [n1, n2] = large;
+    const x11 = cut(p1, n1);
+    const x12 = cut(p1, n2);
+    const x21 = cut(p2, n1);
+    const x22 = cut(p2, n2);
+    smallPieces = prism(v(p1), x11, x12, v(p2), x21, x22);
+    largePieces = prism(v(n1), x11, x21, v(n2), x12, x22);
+  }
+  return swap
+    ? { positive: keep(largePieces), negative: keep(smallPieces) }
+    : { positive: keep(smallPieces), negative: keep(largePieces) };
 }
 
 /** The measure (area in 2D, volume in 3D) of a simplex. */
@@ -696,69 +623,7 @@ export function measureOfSimplex(
   return simplexMeasure(vertices, dimensions);
 }
 
-export function convexHull2D(points: readonly Vector[]): Vector[] {
-  if (points.length <= 2) {
-    return [...points];
-  }
-  const sorted = [...points].sort((a, b) =>
-    a[0] === b[0] ? a[1] - b[1] : a[0] - b[0],
-  );
-  const turn = (o: Vector, a: Vector, b: Vector): number =>
-    cross2(sub(a, o), sub(b, o));
-  const lower: Vector[] = [];
-  for (const point of sorted) {
-    while (
-      lower.length >= 2 &&
-      turn(lower[lower.length - 2], lower[lower.length - 1], point) <= 0
-    ) {
-      lower.pop();
-    }
-    lower.push(point);
-  }
-  const upper: Vector[] = [];
-  for (let index = sorted.length - 1; index >= 0; index--) {
-    const point = sorted[index];
-    while (
-      upper.length >= 2 &&
-      turn(upper[upper.length - 2], upper[upper.length - 1], point) <= 0
-    ) {
-      upper.pop();
-    }
-    upper.push(point);
-  }
-  lower.pop();
-  upper.pop();
-  return [...lower, ...upper];
-}
 
-export function pointInConvexPolygon(point: readonly number[], polygon: readonly Vector[]): boolean {
-  if (polygon.length === 0) {
-    return false;
-  }
-  if (polygon.length === 1) {
-    return samePoint(point, polygon[0], pointTolerance([point, polygon[0]]) * 8);
-  }
-  if (polygon.length === 2) {
-    return segmentContains(point, polygon[0], polygon[1]);
-  }
-  const tolerance = crossTolerance([point, ...polygon]);
-  let sign = 0;
-  for (let index = 0; index < polygon.length; index++) {
-    const a = polygon[index];
-    const b = polygon[(index + 1) % polygon.length];
-    const value = cross2(sub(b, a), sub(point, a));
-    if (Math.abs(value) <= tolerance) {
-      continue;
-    }
-    const current = value > 0 ? 1 : -1;
-    if (sign === 0) {
-      sign = current;
-    } else if (sign !== current) {
-      return false;
-    }
-  }
-  return true;
-}
 
 export function centroid(vertices: readonly (readonly number[])[]): Vector {
   const dimensions = vertices[0]?.length ?? 2;

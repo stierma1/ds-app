@@ -3,6 +3,7 @@ import type { RandomSource } from "../core/index.ts";
 import type { Graph, Vertex } from "../graphs/types.ts";
 import {
   buildIndexedGraph,
+  clusterDijkstra,
   connectedComponents,
   dijkstra,
   multiSourceDijkstra,
@@ -31,7 +32,13 @@ function sampleLevels(
   const levels: number[][] = new Array(k);
   levels[0] = all;
   const levelOf = new Int32Array(graph.n);
-  if (k <= 1 || graph.n === 0) {
+  if (k <= 1) {
+    return { levels, levelOf };
+  }
+  if (graph.n === 0) {
+    for (let i = 1; i < k; i++) {
+      levels[i] = [];
+    }
     return { levels, levelOf };
   }
   const component = connectedComponents(graph);
@@ -218,74 +225,64 @@ export class ThorupZwickOracle implements DistanceOracle {
           }
         }
       }
-      const centers = new Set<number>();
+      // Every vertex is a center at its own level: recompute its cluster and
+      // compare membership and distances in both directions.
+      let total = 0;
       for (const bunch of this._bunches) {
-        for (const center of bunch.keys()) {
-          centers.add(center);
-        }
+        total += bunch.size;
       }
-      for (const center of centers) {
+      let expected = 0;
+      for (let center = 0; center < this._graph.n; center++) {
         const fresh = dijkstra(this._graph, center);
+        const limit = this.levelLimit(this._levelOf[center]);
         for (let vertex = 0; vertex < this._graph.n; vertex++) {
+          const distance = fresh.distance[vertex];
+          const member = Number.isFinite(distance) &&
+            (limit === undefined || distance < limit[vertex]);
           const stored = this._bunches[vertex].get(center);
-          if (stored === undefined) {
+          if (!member) {
             continue;
           }
-          if (!nearlyEqual(stored, fresh.distance[vertex])) {
+          expected++;
+          if (stored === undefined) {
+            return `bunch ${vertex} is missing center ${center}`;
+          }
+          if (!nearlyEqual(stored, distance)) {
             return `bunch distance from vertex ${vertex} to center ${center} changed`;
           }
         }
+      }
+      if (expected !== total) {
+        return "bunches hold centers outside their clusters";
+      }
+      if (total !== this._space) {
+        return "space estimate changed";
       }
     }
     return true;
   }
 
+  /** Bound `d(A_{level+1}, ·)` for centers of `level`; undefined at the top. */
+  private levelLimit(level: number): Float64Array | undefined {
+    return level + 1 < this._k ? this._nearestDistance[level + 1] : undefined;
+  }
+
+  /**
+   * Grows the cluster C(w) = { v : d(w, v) < d(A_{i+1}, v) } of every center
+   * w in A_i \ A_{i+1} with a pruned Dijkstra and records w in the bunch of
+   * each member. Total work is the summed cluster sizes and their degrees,
+   * O(k m n^{1/k} log n) expected, with no per-center O(n) allocation.
+   */
   private buildBunches(): void {
-    // Level 0: the bunch is every level-0 center inside the radius set by the
-    // nearest level-1 center (all vertices when k = 1).
-    for (let vertex = 0; vertex < this._graph.n; vertex++) {
-      const limit = this._k === 1
-        ? Number.POSITIVE_INFINITY
-        : this._nearestDistance[1][vertex];
-      if (!(limit > 0)) {
-        continue;
-      }
-      const result = dijkstra(this._graph, vertex, limit);
-      const bunch = this._bunches[vertex];
-      for (let center = 0; center < this._graph.n; center++) {
-        if (this._levelOf[center] !== 0) {
-          continue;
-        }
-        const distance = result.distance[center];
-        if (distance < limit) {
-          bunch.set(center, distance);
-        }
-      }
-    }
-    // Levels 1..k-1: run one Dijkstra per center and keep the vertices it is
-    // closer to than the next level's nearest center.
-    for (let level = 1; level < this._k; level++) {
-      const nextDistance = level + 1 < this._k
-        ? this._nearestDistance[level + 1]
-        : undefined;
-      for (const center of this._levels[level]) {
-        if (this._levelOf[center] !== level) {
-          continue;
-        }
-        const result = dijkstra(this._graph, center);
-        for (let vertex = 0; vertex < this._graph.n; vertex++) {
-          const distance = result.distance[vertex];
-          if (!Number.isFinite(distance)) {
-            continue;
-          }
-          const limit = nextDistance === undefined
-            ? Number.POSITIVE_INFINITY
-            : nextDistance[vertex];
-          if (distance < limit) {
-            this._bunches[vertex].set(center, distance);
-          }
-        }
-      }
+    for (let center = 0; center < this._graph.n; center++) {
+      clusterDijkstra(
+        this._graph,
+        center,
+        this.levelLimit(this._levelOf[center]),
+        (vertex, distance) => {
+          this._bunches[vertex].set(center, distance);
+        },
+      );
     }
   }
 

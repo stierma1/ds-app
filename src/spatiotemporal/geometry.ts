@@ -503,10 +503,36 @@ function splitKey(box: MotionBox, axis: number, mode: number, horizon: number): 
   return center;
 }
 
+/** O(d): true when the point `position + velocity·(time - anchor)` lies in the closed box. */
+function positionInBoxAt(
+  position: Point,
+  velocity: Point,
+  anchor: number,
+  bounds: Bounds,
+  time: number,
+): boolean {
+  const delta = time - anchor;
+  for (let axis = 0; axis < position.length; axis++) {
+    const coordinate =
+      (position[axis] as number) + (velocity[axis] as number) * delta;
+    if (
+      coordinate < (bounds.min[axis] as number) ||
+      coordinate > (bounds.max[axis] as number)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * O(d): true when a point moving linearly from `position` at `anchor` is inside
- * the closed box at some time in `[from, to]`. Each axis restricts the time to
- * an interval; the answer is whether all intervals share a common point.
+ * the closed box at some time in `[from, to]`, or in `[from, to)` when `openEnd`
+ * is set. Each axis restricts the time to an interval; the answer is whether
+ * all intervals share a common point. Times are measured relative to `anchor`
+ * so a large reference time does not cancel the position, and the endpoints are
+ * also tested with the exact extrapolation `searchAt` uses, so an object inside
+ * the box at `from` (or a closed `to`) is never missed to rounding.
  */
 export function motionIntersectsBox(
   position: Point,
@@ -515,22 +541,33 @@ export function motionIntersectsBox(
   bounds: Bounds,
   from: number,
   to: number,
+  openEnd = false,
 ): boolean {
-  let low = from;
-  let high = to;
+  if (openEnd && !(from < to)) {
+    return false;
+  }
+  if (positionInBoxAt(position, velocity, anchor, bounds, from)) {
+    return true;
+  }
+  if (!openEnd && positionInBoxAt(position, velocity, anchor, bounds, to)) {
+    return true;
+  }
+  let low = from - anchor;
+  const end = to - anchor;
+  let high = end;
   for (let axis = 0; axis < position.length; axis++) {
-    const intercept = (position[axis] as number) - (velocity[axis] as number) * anchor;
+    const start = position[axis] as number;
     const slope = velocity[axis] as number;
     const min = bounds.min[axis] as number;
     const max = bounds.max[axis] as number;
     if (slope === 0) {
-      if (intercept < min || intercept > max) {
+      if (start < min || start > max) {
         return false;
       }
       continue;
     }
-    const first = (min - intercept) / slope;
-    const second = (max - intercept) / slope;
+    const first = (min - start) / slope;
+    const second = (max - start) / slope;
     const enters = Math.min(first, second);
     const leaves = Math.max(first, second);
     if (enters > low) {
@@ -543,7 +580,7 @@ export function motionIntersectsBox(
       return false;
     }
   }
-  return low <= high;
+  return openEnd ? low <= high && low < end : low <= high;
 }
 
 /**

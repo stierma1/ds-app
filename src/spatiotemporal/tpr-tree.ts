@@ -313,6 +313,11 @@ export class TPRTree<T> implements MovingObjectIndex<T> {
     };
     this._records.set(id, record);
     this._size++;
+    this.placeRecord(record);
+  }
+
+  /** O(log n) average: puts a detached record into the tree. */
+  private placeRecord(record: MotionRecord<T>): void {
     if (this.root === null) {
       const node = new MotionNode<T>(true, recordBox(record));
       node.entries.push(record);
@@ -323,7 +328,12 @@ export class TPRTree<T> implements MovingObjectIndex<T> {
     }
   }
 
-  /** O(log n) average: replaces one object's motion; `false` for an unknown id. */
+  /**
+   * O(log n) average: replaces one object's motion; `false` for an unknown id.
+   * The object is removed from its leaf and reinserted, so its new motion is
+   * clustered with nearby objects instead of stretching its old leaf's box.
+   * Arguments are validated before the id lookup.
+   */
   update(
     id: number,
     position: Point,
@@ -331,14 +341,7 @@ export class TPRTree<T> implements MovingObjectIndex<T> {
     time = this._now,
   ): boolean {
     assertInteger(id, "id");
-    const record = this._records.get(id);
-    if (record === undefined) {
-      return false;
-    }
     const at = checkTime(time, "time");
-    if (at < this._now) {
-      throw new RangeError("time cannot precede the current reference time");
-    }
     const checkedPosition = validatePoint(
       position,
       this._options.dimensions,
@@ -349,9 +352,17 @@ export class TPRTree<T> implements MovingObjectIndex<T> {
       this._options.dimensions,
       "velocity",
     );
+    if (at < this._now) {
+      throw new RangeError("time cannot precede the current reference time");
+    }
+    const record = this._records.get(id);
+    if (record === undefined) {
+      return false;
+    }
+    this.removeRecord(record);
     record.position = positionAt(checkedPosition, checkedVelocity, at, this._now);
     record.velocity = checkedVelocity;
-    refreshBoundsUp(record.node);
+    this.placeRecord(record);
     return true;
   }
 

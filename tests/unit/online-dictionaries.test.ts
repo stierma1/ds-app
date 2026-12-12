@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {
-  ConcurrentModificationError,
-  LcpTree,
-  StringBTree,
-} from "../../src/index.ts";
-import type { StringCollation, StringDictionary } from "../../src/index.ts";
+import { ConcurrentModificationError } from "../../src/core/index.ts";
+import { LcpTree, StringBTree } from "../../src/online-dictionaries/index.ts";
+import type {
+  StringCollation,
+  StringDictionary,
+} from "../../src/online-dictionaries/index.ts";
+import type { OrderedMap, RangeOptions } from "../../src/core/index.ts";
+import { runOrderedMapConformance } from "./ordered-map-conformance.ts";
 
 function seeded(seed: number): () => number {
   let state = seed >>> 0;
@@ -517,5 +519,175 @@ test("StringBTree reports block transfers within the height bound", () => {
   dictionary.set("key-9999", 9999);
   assert.ok(dictionary.writes > 0);
   assert.equal(dictionary.delete("key-9999"), true);
+  assert.equal(dictionary.validate(), true);
+});
+
+test("BUG: LcpTree search stays O(L + log n) when one search bound shares no prefix", () => {
+  // Every key but "b" shares a 1000-unit prefix. A query just above the
+  // largest shared-prefix key has the upper bound "b" (LCP 0), so skipping
+  // only min(loLcp, hiLcp) rescans the shared prefix at every level.
+  const shared = "a".repeat(1_000);
+  const dictionary = new LcpTree<number>();
+  const n = 4_096;
+  for (let index = 0; index < n - 1; index++) {
+    dictionary.set(shared + String(index).padStart(6, "0"), index);
+  }
+  dictionary.set("b", -1);
+  for (const query of [shared + "~", "a".repeat(999) + "~", shared + "0005~"]) {
+    dictionary.resetComparisonCounter();
+    dictionary.get(query);
+    dictionary.predecessor(query);
+    const perSearch = dictionary.characterComparisons / 2;
+    assert.ok(
+      perSearch <= 2 * (query.length + Math.log2(n) + 1),
+      `expected O(L + log n) comparisons, observed ${perSearch} for L=${query.length}`,
+    );
+  }
+});
+
+test("BUG: StringBTree searches cost O(L + log n) counted character comparisons", () => {
+  // The Part 14 B-tree compared full strings linearly within each node, so a
+  // lookup inspected about blockSize * L units per level, none of them counted.
+  const shared = "a".repeat(1_000);
+  const n = 2_048;
+  for (const blockSize of [4, 32]) {
+    const dictionary = new StringBTree<number>({ blockSize });
+    for (let index = 0; index < n - 1; index++) {
+      dictionary.set(shared + String(index).padStart(6, "0"), index);
+    }
+    dictionary.set("b", -1);
+    for (const query of [
+      shared + String(777).padStart(6, "0"),
+      shared + "~",
+      "a".repeat(999) + "~",
+    ]) {
+      dictionary.resetComparisonCounter();
+      dictionary.get(query);
+      dictionary.has(query);
+      dictionary.predecessor(query);
+      dictionary.successor(query);
+      dictionary.indexOf(query);
+      const perSearch = dictionary.characterComparisons / 5;
+      assert.ok(
+        perSearch >= 900 && perSearch <= 2 * (query.length + Math.log2(n) + 1),
+        `blockSize ${blockSize}: expected O(L + log n) counted comparisons, observed ${perSearch}`,
+      );
+    }
+  }
+});
+
+// Drive the shared numeric ordered-map suite through an order-preserving
+// number <-> string encoding, so both dictionaries face the common contract.
+const encodeKey = (key: number): string => String(key + 1_000_000).padStart(8, "0");
+const decodeKey = (key: string): number => Number(key) - 1_000_000;
+const decodeEntry = <V>([key, value]: [string, V]): [number, V] => [decodeKey(key), value];
+
+function numericView(dictionary: StringDictionary<string>): OrderedMap<number, string> {
+  const map = (function* <T, U>(iterator: Iterable<T>, f: (item: T) => U) {
+    for (const item of iterator) {
+      yield f(item);
+    }
+  });
+  const optional = (entry: [string, string] | undefined): [number, string] | undefined =>
+    entry === undefined ? undefined : decodeEntry(entry);
+  const view = {
+    get size() { return dictionary.size; },
+    isEmpty: () => dictionary.isEmpty(),
+    clear: () => dictionary.clear(),
+    validate: () => dictionary.validate(),
+    serialize: () => dictionary.serialize(),
+    toArray: () => dictionary.toArray().map(decodeEntry),
+    [Symbol.iterator]: () => map(dictionary, decodeEntry),
+    get: (key: number) => dictionary.get(encodeKey(key)),
+    has: (key: number) => dictionary.has(encodeKey(key)),
+    set: (key: number, value: string) => { dictionary.set(encodeKey(key), value); return view; },
+    delete: (key: number) => dictionary.delete(encodeKey(key)),
+    min: () => optional(dictionary.min()),
+    max: () => optional(dictionary.max()),
+    predecessor: (key: number) => optional(dictionary.predecessor(encodeKey(key))),
+    successor: (key: number) => optional(dictionary.successor(encodeKey(key))),
+    at: (index: number) => optional(dictionary.at(index)),
+    indexOf: (key: number) => dictionary.indexOf(encodeKey(key)),
+    range: (lo?: number, hi?: number, options?: RangeOptions<number>) =>
+      map(
+        dictionary.range(
+          lo === undefined ? undefined : encodeKey(lo),
+          hi === undefined ? undefined : encodeKey(hi),
+          options as RangeOptions<string> | undefined,
+        ),
+        decodeEntry,
+      ),
+    keys: () => map(dictionary.keys(), decodeKey),
+    values: () => dictionary.values(),
+    entries: () => map(dictionary.entries(), decodeEntry),
+  };
+  return view as unknown as OrderedMap<number, string>;
+}
+
+runOrderedMapConformance({
+  name: "LcpTree (string-encoded)",
+  type: "LcpTree",
+  create: () => numericView(new LcpTree<string>()),
+  deserialize: (json) => numericView(LcpTree.deserialize<string>(json)),
+});
+runOrderedMapConformance({
+  name: "StringBTree (string-encoded)",
+  type: "StringBTree",
+  create: () => numericView(new StringBTree<string>({ blockSize: 3 })),
+  deserialize: (json) => numericView(StringBTree.deserialize<string>(json)),
+});
+
+test("StringBTree validate detects stale B-tree LCPs, minima, and fanout overflow", () => {
+  const build = (): StringBTree<number> => {
+    const dictionary = new StringBTree<number>({ blockSize: 3 });
+    for (let index = 0; index < 40; index++) {
+      dictionary.set(`ab${index.toString(2)}`, index);
+    }
+    assert.equal(dictionary.validate(), true);
+    return dictionary;
+  };
+  type Node = { gaps: number[]; minGap: number; keys: string[]; children: Node[] };
+  const rootOf = (dictionary: StringBTree<number>): Node =>
+    (dictionary as unknown as { _root: Node })._root;
+
+  const staleGap = build();
+  const leaf = rootOf(staleGap).children[1] as Node;
+  leaf.gaps[0] = (leaf.gaps[0] as number) + 1;
+  assert.match(String(staleGap.validate()), /stored LCP/);
+
+  const staleMinimum = build();
+  rootOf(staleMinimum).minGap = 99;
+  assert.match(String(staleMinimum.validate()), /minimum LCP/);
+
+  const overflow = build();
+  const victim = rootOf(overflow).children[0] as Node;
+  victim.keys.push("zz");
+  assert.notEqual(overflow.validate(), true);
+});
+
+test("StringBTree page accounting counts real node visits and modified nodes", () => {
+  const dictionary = new StringBTree<number>({ blockSize: 4 });
+  for (let index = 0; index < 2_000; index++) {
+    dictionary.set(`k${((index * 7919) % 2_000).toString().padStart(4, "0")}`, index);
+    assert.ok(dictionary.writes <= 2 * (dictionary.height + 1) * (index + 1));
+  }
+  const height = dictionary.height;
+  for (let index = 0; index < 200; index++) {
+    dictionary.resetCounters();
+    dictionary.get(`k${(index * 9).toString().padStart(4, "0")}`);
+    assert.ok(dictionary.reads >= 1 && dictionary.reads <= height + 1);
+    assert.equal(dictionary.writes, 0);
+    dictionary.resetCounters();
+    dictionary.set(`n${index}`, index);
+    assert.ok(dictionary.writes >= 1 && dictionary.writes <= 2 * (dictionary.height + 1) + 1);
+    dictionary.resetCounters();
+    dictionary.delete(`n${index}`);
+    assert.ok(dictionary.writes >= 1 && dictionary.writes <= 2 * (height + 1));
+    assert.ok(dictionary.reads <= 3 * (height + 1));
+  }
+  dictionary.resetCounters();
+  assert.equal(dictionary.toArray().length, 2_000);
+  // A full scan reads every node once plus the initial descent.
+  assert.ok(dictionary.reads <= 2_000 / 2 + height + 1);
   assert.equal(dictionary.validate(), true);
 });

@@ -1,5 +1,5 @@
 import { MatcherBase } from "./base.ts";
-import type { PreparedText } from "./options.ts";
+import type { TextView } from "./options.ts";
 import type { MatcherOptions } from "./types.ts";
 
 interface TwoWayTables {
@@ -140,12 +140,11 @@ export class TwoWay extends MatcherBase {
   }
 
   protected override *rawMatches(
-    text: PreparedText,
+    text: TextView,
     from: number,
   ): IterableIterator<number> {
     const pattern = this.patternSymbols;
     const length = pattern.length;
-    const symbols = text.symbols;
     const critPos = this.critPos;
     const period = this.period;
     const longPeriod = this.longPeriod;
@@ -155,7 +154,7 @@ export class TwoWay extends MatcherBase {
       let index = longPeriod ? critPos : Math.max(critPos, memory);
       let failed = false;
       for (; index < length; index++) {
-        if (pattern[index] !== symbols[position + index]) {
+        if (pattern[index] !== text.at(position + index)) {
           position += index - critPos + 1;
           if (!longPeriod) {
             memory = 0;
@@ -170,7 +169,7 @@ export class TwoWay extends MatcherBase {
 
       const leftStart = longPeriod ? 0 : memory;
       for (index = critPos - 1; index >= leftStart; index--) {
-        if (pattern[index] !== symbols[position + index]) {
+        if (pattern[index] !== text.at(position + index)) {
           position += period;
           if (!longPeriod) {
             memory = length - period;
@@ -186,7 +185,8 @@ export class TwoWay extends MatcherBase {
       yield position;
       position += period;
       if (!longPeriod) {
-        memory = 0;
+        // The shifted window's first m - p symbols are the matched suffix.
+        memory = length - period;
       }
     }
   }

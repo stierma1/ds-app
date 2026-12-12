@@ -6,14 +6,15 @@ import {
 } from "./options.ts";
 import type {
   PreparedPattern,
-  PreparedText,
   ResolvedMatcherOptions,
+  SymbolTable,
+  TextView,
 } from "./options.ts";
 import type { MatcherOptions, PatternMatcher } from "./types.ts";
 
 /**
- * Shared matcher plumbing: option resolution, pattern encoding, `from`
- * validation, and the lazy non-overlapping filter. Subclasses only implement
+ * Shared matcher plumbing: option resolution, pattern encoding, lazy text
+ * views, `from` validation, and the lazy non-overlapping filter. Subclasses only implement
  * `rawMatches` (all occurrences, ascending) and `validateTables`.
  */
 export abstract class MatcherBase implements PatternMatcher {
@@ -22,7 +23,7 @@ export abstract class MatcherBase implements PatternMatcher {
   protected readonly preparedPattern: PreparedPattern;
   protected readonly patternUnits: readonly string[];
   protected readonly patternSymbols: Int32Array;
-  protected readonly symbolIndex: ReadonlyMap<string, number>;
+  protected readonly symbolIndex: SymbolTable;
   protected readonly alphabetSize: number;
 
   protected constructor(pattern: string, options?: MatcherOptions) {
@@ -42,7 +43,7 @@ export abstract class MatcherBase implements PatternMatcher {
     return this.patternUnits.length;
   }
 
-  /** O(n): first occurrence at or after `from`, or `-1`. */
+  /** First occurrence at or after `from`, or `-1`; stops at the first match. */
   first(text: string, from?: number): number {
     const position = normalizeFrom(from);
     const prepared = this.prepare(text);
@@ -50,12 +51,12 @@ export abstract class MatcherBase implements PatternMatcher {
     return result.done ? -1 : (result.value as number);
   }
 
-  /** O(n): all occurrences in ascending order. */
+  /** All occurrences in ascending order, at the subclass's search cost. */
   search(text: string, from?: number): number[] {
     return [...this.matches(text, from)];
   }
 
-  /** O(n): number of occurrences. */
+  /** Number of occurrences `search` would report, without building the array. */
   count(text: string, from?: number): number {
     let total = 0;
     for (const _ of this.matches(text, from)) {
@@ -66,7 +67,8 @@ export abstract class MatcherBase implements PatternMatcher {
   }
 
   /**
-   * O(n) worst case. The iterator stops when the consumer stops; in
+   * Lazy scan at the subclass's search cost. The iterator stops when the
+   * consumer stops; in
    * non-overlapping mode occurrences that start inside the previous match are
    * skipped.
    */
@@ -104,9 +106,17 @@ export abstract class MatcherBase implements PatternMatcher {
       if (fresh.alphabetSize !== this.alphabetSize) {
         return "pattern alphabet size changed";
       }
-      for (const [key, symbol] of fresh.index) {
-        if (this.symbolIndex.get(key) !== symbol) {
+      if (fresh.index.size !== this.symbolIndex.size) {
+        return "pattern index size changed";
+      }
+      for (const [key, symbol] of fresh.index.other) {
+        if (this.symbolIndex.other.get(key) !== symbol) {
           return `pattern index entry ${key} changed`;
+        }
+      }
+      for (let code = 0; code < fresh.index.ascii.length; code++) {
+        if (fresh.index.ascii[code] !== this.symbolIndex.ascii[code]) {
+          return `pattern ASCII index entry ${code} changed`;
         }
       }
     } catch (error) {
@@ -115,14 +125,22 @@ export abstract class MatcherBase implements PatternMatcher {
     return this.validateTables();
   }
 
-  /** O(n): encodes text against the pattern alphabet. */
-  protected prepare(text: string): PreparedText {
-    return prepareText(text, this.preparedPattern, this.options);
+  /**
+   * O(n) validation scan, O(m) extra space: a lazy symbol view of the text
+   * whose read window covers the m + 1 symbols every matcher looks at.
+   */
+  protected prepare(text: string): TextView {
+    return prepareText(
+      text,
+      this.symbolIndex,
+      this.options,
+      this.patternLength + 1,
+    );
   }
 
   /** All occurrences, including overlaps, in ascending order. */
   protected abstract rawMatches(
-    text: PreparedText,
+    text: TextView,
     from: number,
   ): IterableIterator<number>;
 

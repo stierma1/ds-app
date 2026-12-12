@@ -1,20 +1,7 @@
 import type { Point } from "../core/index.ts";
-import {
-  assertDimension,
-  boundsIntersect,
-  boundsOfPoints,
-  convexHull2D,
-  cross2,
-  cross3,
-  dot,
-  norm,
-  pointInConvexPolygon,
-  pointInSimplex,
-  readPoint,
-  segmentContains,
-  sub,
-} from "./geometry.ts";
-import type { Bounds, Vector } from "./geometry.ts";
+import { assertDimension, boundsOfPoints, readPoint } from "./geometry.ts";
+import type { Vector } from "./geometry.ts";
+import { prepareQueryRegion, regionCoversBox } from "./query-region.ts";
 import type {
   RangeEntry,
   RangeSearchOptions,
@@ -26,159 +13,11 @@ type PartitionPoint<T> = Point | RangeEntry<T>;
 interface PartitionNode {
   min: number[];
   max: number[];
+  /** Number of points stored in the subtree. */
+  size: number;
   indices: number[] | undefined;
   left: PartitionNode | undefined;
   right: PartitionNode | undefined;
-}
-
-interface PreparedSimplex {
-  bounds: Bounds;
-  contains(point: readonly number[]): boolean;
-}
-
-function toleranceFor(points: readonly (readonly number[])[]): number {
-  let magnitude = 1;
-  for (const point of points) {
-    for (const value of point) {
-      magnitude = Math.max(magnitude, Math.abs(value));
-    }
-  }
-  return Number.EPSILON * 2048 * magnitude;
-}
-
-function pointInTriangle3D(
-  point: readonly number[],
-  a: Vector,
-  b: Vector,
-  c: Vector,
-): boolean {
-  const normal = cross3(sub(b, a), sub(c, a));
-  const length = norm(normal);
-  const tolerance = toleranceFor([point, a, b, c]) * 8;
-  if (length <= tolerance) {
-    return (
-      segmentContains(point, a, b) ||
-      segmentContains(point, b, c) ||
-      segmentContains(point, c, a)
-    );
-  }
-  if (Math.abs(dot(sub(point, a), normal)) / length > tolerance) {
-    return false;
-  }
-  let axis = 0;
-  if (Math.abs(normal[1]) > Math.abs(normal[axis])) {
-    axis = 1;
-  }
-  if (Math.abs(normal[2]) > Math.abs(normal[axis])) {
-    axis = 2;
-  }
-  const first = axis === 0 ? 1 : 0;
-  const second = axis === 2 ? 1 : 2;
-  const project = (value: readonly number[]): Vector => [value[first], value[second]];
-  return pointInConvexPolygon(project(point), [
-    project(a),
-    project(b),
-    project(c),
-  ]);
-}
-
-function pointInConvex3D(
-  point: readonly number[],
-  vertices: readonly Vector[],
-): boolean {
-  const tolerance = toleranceFor([point, ...vertices]) * 16;
-  let sawSupporting = false;
-  for (let i = 0; i < vertices.length; i++) {
-    for (let j = i + 1; j < vertices.length; j++) {
-      for (let k = j + 1; k < vertices.length; k++) {
-        let normal = cross3(
-          sub(vertices[j], vertices[i]),
-          sub(vertices[k], vertices[i]),
-        );
-        const length = norm(normal);
-        if (length <= tolerance) {
-          continue;
-        }
-        normal = normal.map((value) => value / length);
-        const offset = dot(normal, vertices[i]);
-        let positive = false;
-        let negative = false;
-        for (const vertex of vertices) {
-          const value = dot(normal, vertex) - offset;
-          if (value > tolerance) {
-            positive = true;
-          } else if (value < -tolerance) {
-            negative = true;
-          }
-        }
-        if (positive && negative) {
-          continue;
-        }
-        sawSupporting = true;
-        const value = dot(normal, point) - offset;
-        if (positive) {
-          if (value < -tolerance) {
-            return false;
-          }
-        } else if (negative) {
-          if (value > tolerance) {
-            return false;
-          }
-        } else if (Math.abs(value) > tolerance) {
-          return false;
-        }
-      }
-    }
-  }
-  return sawSupporting || pointInSimplex(point, vertices, 3);
-}
-
-function prepareSimplex(simplex: readonly Point[], dimensions: number): PreparedSimplex {
-  if (!Array.isArray(simplex) || simplex.length === 0) {
-    throw new RangeError("simplex must contain at least one vertex");
-  }
-  const vertices = simplex.map((vertex, index) =>
-    readPoint(vertex, dimensions, `simplex[${index}]`));
-  const bounds = boundsOfPoints(vertices);
-  if (vertices.length === 1) {
-    const vertex = vertices[0];
-    const tolerance = toleranceFor([vertex]) * 8;
-    return {
-      bounds,
-      contains: (point) =>
-        vertex.every((value, axis) => Math.abs(value - point[axis]) <= tolerance),
-    };
-  }
-  if (vertices.length === 2) {
-    return {
-      bounds,
-      contains: (point) => segmentContains(point, vertices[0], vertices[1]),
-    };
-  }
-  if (dimensions === 2) {
-    const hull = convexHull2D(vertices);
-    return {
-      bounds,
-      contains: (point) => pointInConvexPolygon(point, hull),
-    };
-  }
-  if (vertices.length === 3) {
-    return {
-      bounds,
-      contains: (point) =>
-        pointInTriangle3D(point, vertices[0], vertices[1], vertices[2]),
-    };
-  }
-  if (vertices.length === 4) {
-    return {
-      bounds,
-      contains: (point) => pointInSimplex(point, vertices, 3),
-    };
-  }
-  return {
-    bounds,
-    contains: (point) => pointInConvex3D(point, vertices),
-  };
 }
 
 function nodeBounds(points: readonly Vector[], indices: readonly number[]): {
@@ -187,6 +26,42 @@ function nodeBounds(points: readonly Vector[], indices: readonly number[]): {
 } {
   const bounds = boundsOfPoints(indices.map((index) => points[index]));
   return { min: [...bounds.min], max: [...bounds.max] };
+}
+
+/**
+ * Expected O(n) selection (Hoare quickselect with a middle pivot over a strict total order):
+ * afterwards every element before `k` compares below every element from `k` on.
+ */
+function selectMedian(values: number[], k: number, compare: (a: number, b: number) => number): void {
+  let low = 0;
+  let high = values.length - 1;
+  while (low < high) {
+    const pivot = values[low + ((high - low) >> 1)];
+    let i = low;
+    let j = high;
+    while (i <= j) {
+      while (compare(values[i], pivot) < 0) {
+        i++;
+      }
+      while (compare(values[j], pivot) > 0) {
+        j--;
+      }
+      if (i <= j) {
+        const temporary = values[i];
+        values[i] = values[j];
+        values[j] = temporary;
+        i++;
+        j--;
+      }
+    }
+    if (k <= j) {
+      high = j;
+    } else if (k >= i) {
+      low = i;
+    } else {
+      return;
+    }
+  }
 }
 
 function buildNode(
@@ -200,6 +75,7 @@ function buildNode(
     return {
       min: bounds.min,
       max: bounds.max,
+      size: indices.length,
       indices: [...indices],
       left: undefined,
       right: undefined,
@@ -214,23 +90,26 @@ function buildNode(
       axis = candidate;
     }
   }
-  const sorted = [...indices].sort((left, right) => {
+  const sorted = [...indices];
+  const middle = Math.max(1, Math.min(sorted.length - 1, Math.floor(sorted.length / 2)));
+  selectMedian(sorted, middle, (left, right) => {
     const difference = points[left][axis] - points[right][axis];
     return difference !== 0 ? difference : left - right;
   });
-  const middle = Math.max(1, Math.min(sorted.length - 1, Math.floor(sorted.length / 2)));
   const leftIndices = sorted.slice(0, middle);
   const rightIndices = sorted.slice(middle);
   return {
     min: bounds.min,
     max: bounds.max,
+    size: indices.length,
     indices: undefined,
     left: buildNode(points, leftIndices, dimensions, leafSize),
     right: buildNode(points, rightIndices, dimensions, leafSize),
   };
 }
 
-function flatten(node: PartitionNode | undefined, output: number[]): void {
+/** Appends every index stored in the subtree. */
+function collect(node: PartitionNode | undefined, output: number[]): void {
   if (node === undefined) {
     return;
   }
@@ -238,11 +117,11 @@ function flatten(node: PartitionNode | undefined, output: number[]): void {
     output.push(...node.indices);
     return;
   }
-  flatten(node.left, output);
-  flatten(node.right, output);
+  collect(node.left, output);
+  collect(node.right, output);
 }
 
-function parseConstruction<T>(
+export function parseConstruction<T>(
   points: readonly PartitionPoint<T>[],
   valuesOrOptions?: readonly T[] | RangeSearchOptions<T>,
   maybeOptions?: RangeSearchOptions<T>,
@@ -312,29 +191,23 @@ function parseConstruction<T>(
 
 function compareNodeToChildren(node: PartitionNode): true | string {
   if (node.indices !== undefined) {
-    return true;
+    return node.size === node.indices.length ? true : "leaf size is stale";
   }
   const left = node.left;
   const right = node.right;
   if (left === undefined || right === undefined) {
     return "internal node is missing a child";
   }
+  if (node.size !== left.size + right.size) {
+    return "internal node size does not match its children";
+  }
   for (let axis = 0; axis < node.min.length; axis++) {
+    // Bounds are minima and maxima of the same doubles, so they compare exactly.
     if (
-      Math.abs(node.min[axis] - Math.min(left.min[axis], right.min[axis])) >
-        toleranceFor([[node.min[axis]], [left.min[axis]], [right.min[axis]]]) ||
-      Math.abs(node.max[axis] - Math.max(left.max[axis], right.max[axis])) >
-        toleranceFor([[node.max[axis]], [left.max[axis]], [right.max[axis]]])
+      node.min[axis] !== Math.min(left.min[axis], right.min[axis]) ||
+      node.max[axis] !== Math.max(left.max[axis], right.max[axis])
     ) {
       return "internal node bounds do not match its children";
-    }
-    if (
-      left.min[axis] < node.min[axis] - toleranceFor([node.min, left.min]) ||
-      left.max[axis] > node.max[axis] + toleranceFor([node.max, left.max]) ||
-      right.min[axis] < node.min[axis] - toleranceFor([node.min, right.min]) ||
-      right.max[axis] > node.max[axis] + toleranceFor([node.max, right.max])
-    ) {
-      return "child bounds leave the parent node";
     }
   }
   return true;
@@ -391,24 +264,51 @@ export class PartitionTree<T = Point> implements SimplexRangeSearch<T> {
   }
 
   query(simplex: readonly Point[]): T[] {
-    const prepared = prepareSimplex(simplex, this.dimensions);
     const found: number[] = [];
+    this.traverse(simplex, (node) => collect(node, found), (index) => found.push(index));
+    found.sort((a, b) => a - b);
+    return found.map((index) => this.values[index]);
+  }
+
+  count(simplex: readonly Point[]): number {
+    let total = 0;
+    this.traverse(
+      simplex,
+      (node) => {
+        total += node.size;
+      },
+      () => {
+        total++;
+      },
+    );
+    return total;
+  }
+
+  /**
+   * Visits the subtrees whose boxes lie inside the closed query region (`covered`) and the
+   * individual points inside it from boxes that straddle the boundary (`point`). Boxes separated
+   * from the region are pruned, so only the nodes crossed by the region boundary are expanded.
+   */
+  private traverse(
+    simplex: readonly Point[],
+    covered: (node: PartitionNode) => void,
+    point: (index: number) => void,
+  ): void {
+    const region = prepareQueryRegion(simplex, this.dimensions);
     const stack: PartitionNode[] = this.root === undefined ? [] : [this.root];
     while (stack.length > 0) {
       const node = stack.pop() as PartitionNode;
-      if (
-        !boundsIntersect(
-          { min: node.min, max: node.max },
-          prepared.bounds,
-          toleranceFor([node.min, node.max, prepared.bounds.min, prepared.bounds.max]),
-        )
-      ) {
+      if (region.separated(node.min, node.max)) {
+        continue;
+      }
+      if (regionCoversBox(region, node.min, node.max)) {
+        covered(node);
         continue;
       }
       if (node.indices !== undefined) {
         for (const index of node.indices) {
-          if (prepared.contains(this.points[index])) {
-            found.push(index);
+          if (region.contains(this.points[index])) {
+            point(index);
           }
         }
         continue;
@@ -420,41 +320,6 @@ export class PartitionTree<T = Point> implements SimplexRangeSearch<T> {
         stack.push(node.right);
       }
     }
-    found.sort((a, b) => a - b);
-    return found.map((index) => this.values[index]);
-  }
-
-  count(simplex: readonly Point[]): number {
-    const prepared = prepareSimplex(simplex, this.dimensions);
-    let total = 0;
-    const stack: PartitionNode[] = this.root === undefined ? [] : [this.root];
-    while (stack.length > 0) {
-      const node = stack.pop() as PartitionNode;
-      if (
-        !boundsIntersect(
-          { min: node.min, max: node.max },
-          prepared.bounds,
-          toleranceFor([node.min, node.max, prepared.bounds.min, prepared.bounds.max]),
-        )
-      ) {
-        continue;
-      }
-      if (node.indices !== undefined) {
-        for (const index of node.indices) {
-          if (prepared.contains(this.points[index])) {
-            total++;
-          }
-        }
-      } else {
-        if (node.left !== undefined) {
-          stack.push(node.left);
-        }
-        if (node.right !== undefined) {
-          stack.push(node.right);
-        }
-      }
-    }
-    return total;
   }
 
   validate(): true | string {
@@ -501,11 +366,7 @@ export class PartitionTree<T = Point> implements SimplexRangeSearch<T> {
           seen.add(index);
           const point = this.points[index];
           for (let axis = 0; axis < this.dimensions; axis++) {
-            const tolerance = toleranceFor([point, node.min, node.max]);
-            if (
-              point[axis] < node.min[axis] - tolerance ||
-              point[axis] > node.max[axis] + tolerance
-            ) {
+            if (point[axis] < node.min[axis] || point[axis] > node.max[axis]) {
               return "leaf point leaves its bounding box";
             }
           }

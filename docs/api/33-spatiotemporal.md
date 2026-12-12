@@ -60,7 +60,8 @@ and closed intervals in time.
   the split heuristics.
 - The HR-tree snapshots the whole index at each `advance` and shares unchanged
   subtrees between versions; `searchAt` for a past time is answered from the
-  matching version.
+  matching version (the newest whose time is at most the query time), and
+  `searchDuring` answers each instant of its interval the same way.
 - A `TrajectoryIndex` stores polylines; `searchDuring` reports trajectories
   that intersect the box at any time in the interval.
 - `validate()` checks containment of time-parameterized rectangles over the
@@ -72,11 +73,16 @@ and closed intervals in time.
 |-----------|---------------------|----------|-----------------------------|-------------|-------|
 | `TPRTree` | O(log n) avg, O(n) worst | O(log n) avg | O(log n + k) avg, O(n) worst | O(log n) avg | O(n) |
 | `TPRStarTree` | O(log n) avg, higher constant | O(log n) avg | O(log n + k) avg, O(n) worst | O(log n) avg | O(n) |
-| `HistoricalRTree` | O(log n) avg per version | O(log n) avg | O(log n + k) avg at any version | O(log n) avg | O(n + u log n) |
+| `HistoricalRTree` | O(log n) avg per version; `advance` O(1) | O(log n) avg | `searchAt` O(log v + log n + k) avg; `searchDuring` O(log v + w (log n) + k) avg | O(log v + log n) avg | O(n + v + u log n) |
 | `ThreeDRTree` (trajectories) | O(s log n) avg | O(s log n) avg | O(log n + k) avg, O(n) worst | — | O(n s) |
 
 Definitions: `n` objects, `k` reported objects, `u` number of updates across
-versions, `s` samples per trajectory. All query bounds are average case, as for
+versions, `v` number of versions (one per `advance`), `w` number of versions
+whose time spans meet the `searchDuring` interval, `s` samples per trajectory.
+Past-time queries first binary-search the version list (the `log v` term);
+subtrees shared by consecutive versions are visited once, so `w` counts only
+versions whose changed paths meet the query box, and `k` counts each reported
+object once. All query bounds are average case, as for
 R-trees; bounding rectangles of moving objects grow with time, so query cost
 degrades toward the horizon.
 
@@ -115,6 +121,6 @@ index.validate();                                    // true
 - Horizon and `advance` behavior are tested with objects that leave and re-enter
   query windows.
 - HR-tree past-version queries match snapshots taken at each version.
-- Trajectory queries match a segment-box intersection scan.
+- Trajectory queries match an exact segment-versus-box intersection scan.
 - `validate()` detects a rectangle that fails to contain its children over the
   horizon and a broken version link.

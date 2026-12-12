@@ -1,5 +1,5 @@
 import { MatcherBase } from "./base.ts";
-import type { PreparedText } from "./options.ts";
+import type { TextView } from "./options.ts";
 import type { MatcherOptions } from "./types.ts";
 import { failureTable } from "./utilities.ts";
 
@@ -17,16 +17,15 @@ export class KnuthMorrisPratt extends MatcherBase {
   }
 
   protected override *rawMatches(
-    text: PreparedText,
+    text: TextView,
     from: number,
   ): IterableIterator<number> {
     const pattern = this.patternSymbols;
     const length = pattern.length;
     const failure = this.failure;
-    const symbols = text.symbols;
     let matched = 0;
     for (let index = from; index < text.length; index++) {
-      const symbol = symbols[index] as number;
+      const symbol = text.at(index);
       while (matched > 0 && pattern[matched] !== symbol) {
         matched = failure[matched - 1] as number;
       }

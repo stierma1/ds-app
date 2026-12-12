@@ -1,11 +1,10 @@
+import { AdjacencyList, dijkstra } from "../src/graphs/index.ts";
+import type { Graph } from "../src/graphs/index.ts";
 import {
-  AdjacencyList,
   buildSpanner,
-  dijkstra,
   landmarkOracle,
   ThorupZwickOracle,
-} from "../src/index.ts";
-import type { Graph } from "../src/index.ts";
+} from "../src/distance-oracles/index.ts";
 
 function seeded(seed: number): () => number {
   let state = seed >>> 0;

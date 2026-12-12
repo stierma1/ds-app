@@ -372,8 +372,6 @@ test("validate detects corrupted matcher tables", () => {
   assert.notEqual(rk.validate(), true);
 
   const shift = new ShiftOr("ababaca");
-  (shift as unknown as { matchBit: number }).matchBit = 0;
-  assert.equal(shift.validate(), true);
   (shift as unknown as { masks: Uint32Array[] }).masks[0][0] = 0;
   assert.notEqual(shift.validate(), true);
 
@@ -384,4 +382,84 @@ test("validate detects corrupted matcher tables", () => {
   const z = new ZMatcher("ababaca");
   (z as unknown as { patternZ: Int32Array }).patternZ[0] = 99;
   assert.notEqual(z.validate(), true);
+});
+
+function timeCount(matcher: PatternMatcher, text: string): number {
+  const start = performance.now();
+  matcher.count(text);
+  return performance.now() - start;
+}
+
+test("BUG: TwoWay stays linear on periodic patterns with many overlapping matches", () => {
+  // After a full match in the short-period case the Crochemore-Perrin memory
+  // must keep the m - p prefix already known to match; resetting it to zero
+  // rescans the whole right half per match, which is O(n·m) on a^m in a^n.
+  const pattern = "a".repeat(2000);
+  const text = "a".repeat(200_000);
+  const linear = timeCount(new KnuthMorrisPratt(pattern), text);
+  const twoWay = timeCount(new TwoWay(pattern), text);
+  assert.ok(
+    twoWay < 10 * linear + 40,
+    `TwoWay took ${twoWay.toFixed(1)}ms vs KMP ${linear.toFixed(1)}ms`,
+  );
+  assert.equal(new TwoWay("aaa").count("aaaaaa"), 4);
+});
+
+test("BUG: BoyerMoore applies Galil's rule so overlapping matches stay O(n + m)", () => {
+  for (const pattern of ["a".repeat(2000), "ab".repeat(1000)]) {
+    const text = pattern.slice(0, 2).repeat(100_000);
+    const linear = timeCount(new KnuthMorrisPratt(pattern), text);
+    const bm = timeCount(new BoyerMoore(pattern), text);
+    assert.ok(
+      bm < 10 * linear + 40,
+      `BoyerMoore took ${bm.toFixed(1)}ms vs KMP ${linear.toFixed(1)}ms`,
+    );
+  }
+});
+
+test("BUG: ShiftOr validate detects a corrupted match bit", () => {
+  const shift = new ShiftOr("ababaca");
+  (shift as unknown as { matchBit: number }).matchBit = 1;
+  assert.notEqual(shift.validate(), true);
+});
+
+test("BUG: matchers scan the text lazily with O(m) extra space, not an O(n) encoding", () => {
+  // The documented extra space is O(1)/O(m)/O(σ) for every matcher except
+  // ZMatcher; encoding the whole text up front allocated 4n bytes (plus an
+  // array of n one-character strings) before the first comparison.
+  const length = 1_000_000;
+  const texts = [
+    "needle" + "x".repeat(length),
+    "needle" + "\u{1F600}x".repeat(length / 2),
+  ];
+  const lazyMatchers = MATCHERS.filter(({ name }) => name !== "ZMatcher");
+  for (const text of texts) {
+    for (const { name, create } of lazyMatchers) {
+      const matcher = create("needle");
+      const before = process.memoryUsage().arrayBuffers;
+      const iterator = matcher.matches(text);
+      assert.equal(iterator.next().value, 0, name);
+      const grown = process.memoryUsage().arrayBuffers - before;
+      assert.ok(grown < length / 4, `${name} allocated ${grown} bytes of buffers`);
+      iterator.return?.();
+    }
+  }
+});
+
+test("BUG: indexOf stays O(n + m) on inputs where the native search is O(n·m)", () => {
+  const half = "a".repeat(1500);
+  const pattern = `${half}b${half}`;
+  const text = "a".repeat(600_000);
+  let start = performance.now();
+  const linear = new KnuthMorrisPratt(pattern).first(text);
+  const kmpTime = performance.now() - start;
+  start = performance.now();
+  const found = indexOf(text, pattern);
+  const indexOfTime = performance.now() - start;
+  assert.equal(found, linear);
+  assert.equal(indexOf(text + pattern, pattern, 5), text.length);
+  assert.ok(
+    indexOfTime < 10 * kmpTime + 40,
+    `indexOf took ${indexOfTime.toFixed(1)}ms vs KMP ${kmpTime.toFixed(1)}ms`,
+  );
 });

@@ -108,6 +108,24 @@ function run(): void {
   }
 
   {
+    // Every position matches: Galil's rule (BoyerMoore) and the Two-Way memory
+    // keep these linear, while Horspool, Sunday, and Rabin-Karp verification
+    // are O(n·m) here as documented.
+    const pattern = "a".repeat(1000);
+    const adversarial = "a".repeat(200_000);
+    const rows = [
+      runMatcher("KnuthMorrisPratt", new KnuthMorrisPratt(pattern), adversarial),
+      runMatcher("BoyerMoore", new BoyerMoore(pattern), adversarial),
+      runMatcher("ZMatcher", new ZMatcher(pattern), adversarial),
+      runMatcher("ShiftOr", new ShiftOr(pattern), adversarial),
+      runMatcher("TwoWay", new TwoWay(pattern), adversarial),
+      runMatcher("BoyerMooreHorspool", new BoyerMooreHorspool(pattern), adversarial),
+    ];
+    console.log("\nAll-overlapping matches (200k 'a', pattern 1000 'a')");
+    console.table(rows);
+  }
+
+  {
     const patterns: string[] = [];
     while (patterns.length < 300) {
       patterns.push(randomText(random, 24, "abcdefghijklmnopqrstuvwxyz "));
@@ -143,6 +161,10 @@ function run(): void {
     const nativeMs = milliseconds(() => {
       indexOf(sample, pattern);
     });
+    const periodicHalf = "a".repeat(1000);
+    const periodicMs = milliseconds(() => {
+      indexOf("a".repeat(200_000), `${periodicHalf}b${periodicHalf}`);
+    });
     const approximate = new ShiftOr(pattern);
     const approximateMs = milliseconds(() => {
       approximate.approximate(text.slice(0, 20_000), 2);
@@ -156,6 +178,10 @@ function run(): void {
       {
         operation: "indexOf 80k",
         "ms": nativeMs.toFixed(2),
+      },
+      {
+        operation: "indexOf 200k 'a', pattern a^1000 b a^1000",
+        "ms": periodicMs.toFixed(2),
       },
       {
         operation: "ShiftOr.approximate 20k, k=2",

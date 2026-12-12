@@ -125,6 +125,59 @@ export function dijkstra(
   return { distance, parent };
 }
 
+/**
+ * Thorup-Zwick cluster growth from `source`: a Dijkstra that only settles
+ * vertices `v` with `d(source, v) < limit[v]` (no bound when `limit` is
+ * undefined) and reports each one through `visit`. Clusters are closed under
+ * shortest-path prefixes, so pruned relaxation still yields exact distances.
+ * State is kept in a Map, so the cost is O(s log s) for `s` relaxations inside
+ * the cluster, independent of `n`.
+ */
+export function clusterDijkstra(
+  graph: IndexedGraph,
+  source: number,
+  limit: Float64Array | undefined,
+  visit: (vertex: number, distance: number) => void,
+): void {
+  if (limit !== undefined && !(0 < limit[source])) {
+    return;
+  }
+  const distance = new Map<number, number>();
+  const settled = new Set<number>();
+  distance.set(source, 0);
+  const heap = new MinHeap<{ vertex: number; distance: number }>((a, b) => {
+    if (a.distance !== b.distance) {
+      return a.distance - b.distance;
+    }
+    return a.vertex - b.vertex;
+  });
+  heap.push({ vertex: source, distance: 0 });
+  while (!heap.isEmpty()) {
+    const current = heap.pop()!;
+    if (settled.has(current.vertex)) {
+      continue;
+    }
+    settled.add(current.vertex);
+    visit(current.vertex, current.distance);
+    for (const arc of graph.adj[current.vertex]) {
+      const next = current.distance + arc.weight;
+      // A sum that overflows to Infinity is treated as unreachable, matching
+      // `dijkstra`, so no bunch ever stores a non-finite distance.
+      if (next === Number.POSITIVE_INFINITY) {
+        continue;
+      }
+      if (limit !== undefined && !(next < limit[arc.to])) {
+        continue;
+      }
+      const known = distance.get(arc.to);
+      if (known === undefined || next < known) {
+        distance.set(arc.to, next);
+        heap.push({ vertex: arc.to, distance: next });
+      }
+    }
+  }
+}
+
 export interface MultiSourceResult {
   distance: Float64Array;
   center: Int32Array;

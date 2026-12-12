@@ -20,11 +20,18 @@ import type {
   TrajectoryIndex,
 } from "./types.ts";
 
+/** One segment stored in the R-tree: samples `index` and `index + 1` of trajectory `id`. */
+interface SegmentRef {
+  id: number;
+  index: number;
+}
+
 interface TrajectoryEntry<T> {
   id: number;
   value: T;
   samples: Sample[];
   boxes: Bounds[];
+  segments: SegmentRef[];
   seq: number;
 }
 
@@ -94,45 +101,78 @@ function trajectoryBoxes(samples: readonly Sample[], dimensions: number): Bounds
   return boxes;
 }
 
-/** O(log s): position at `time`, or `undefined` outside the sampled range. */
-function positionOnTrajectory(
-  samples: readonly Sample[],
-  time: number,
-): Point | undefined {
-  const first = samples[0] as Sample;
-  const last = samples[samples.length - 1] as Sample;
-  if (time < first.time || time > last.time) {
-    return undefined;
-  }
-  let low = 0;
-  let high = samples.length - 1;
-  while (low <= high) {
-    const middle = (low + high) >> 1;
-    const sample = samples[middle] as Sample;
-    if (sample.time === time) {
-      return sample.position;
-    }
-    if (sample.time < time) {
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
-  }
-  const before = samples[high] as Sample;
-  const after = samples[low] as Sample;
-  const span = after.time - before.time;
-  if (span === 0) {
-    return before.position;
-  }
-  const ratio = (time - before.time) / span;
-  const position = new Array<number>(before.position.length);
-  for (let axis = 0; axis < before.position.length; axis++) {
+/** O(d): position on the segment `a`–`b` at a time strictly inside its span. */
+function interpolate(a: Sample, b: Sample, time: number): number[] {
+  const ratio = (time - a.time) / (b.time - a.time);
+  const position = new Array<number>(a.position.length);
+  for (let axis = 0; axis < a.position.length; axis++) {
     position[axis] =
-      (before.position[axis] as number) +
-      ((after.position[axis] as number) - (before.position[axis] as number)) *
-        ratio;
+      (a.position[axis] as number) +
+      ((b.position[axis] as number) - (a.position[axis] as number)) * ratio;
   }
   return position;
+}
+
+/**
+ * O(d): true when the segment from `a` to `b` (consecutive samples, or one
+ * sample twice) is inside the closed box at some time in `[from, to]`. A segment
+ * whose samples share a timestamp is an instantaneous jump and covers every
+ * point between them at that time. Sample positions are tested exactly, and a
+ * single query time uses the same interpolation as the stored polyline.
+ */
+function segmentHits(
+  a: Sample,
+  b: Sample,
+  query: Bounds,
+  from: number,
+  to: number,
+): boolean {
+  const start = Math.max(from, a.time);
+  const end = Math.min(to, b.time);
+  if (start > end) {
+    return false;
+  }
+  if (start === a.time && pointInBounds(a.position, query)) {
+    return true;
+  }
+  if (end === b.time && pointInBounds(b.position, query)) {
+    return true;
+  }
+  const span = b.time - a.time;
+  if (span > 0) {
+    if (start === end) {
+      return pointInBounds(interpolate(a, b, start), query);
+    }
+    if (start !== a.time && pointInBounds(interpolate(a, b, start), query)) {
+      return true;
+    }
+    if (end !== b.time && pointInBounds(interpolate(a, b, end), query)) {
+      return true;
+    }
+  }
+  // Parameter u in [0, 1] along the segment; every constraint is linear in u.
+  let low = span > 0 ? (start - a.time) / span : 0;
+  let high = span > 0 ? (end - a.time) / span : 1;
+  for (let axis = 0; axis < a.position.length; axis++) {
+    const origin = a.position[axis] as number;
+    const slope = (b.position[axis] as number) - origin;
+    const min = query.min[axis] as number;
+    const max = query.max[axis] as number;
+    if (slope === 0) {
+      if (origin < min || origin > max) {
+        return false;
+      }
+      continue;
+    }
+    const first = (min - origin) / slope;
+    const second = (max - origin) / slope;
+    low = Math.max(low, Math.min(first, second));
+    high = Math.min(high, Math.max(first, second));
+    if (low > high) {
+      return false;
+    }
+  }
+  return low <= high;
 }
 
 /** O(d): true when two boxes have identical corners. */
@@ -156,20 +196,21 @@ function boxesEqual(left: Bounds, right: Bounds): boolean {
 
 /**
  * 3D R-tree over stored trajectories. Every consecutive pair of samples becomes
- * a box in (space, time), so range queries are exact segment-box intersection
- * tests answered by the Part 20 R-tree. No position is defined before the first
- * sample or after the last.
+ * a box in (space, time) in a Part 20 R-tree; the R-tree finds candidate
+ * segments and each candidate is then tested exactly against the query box and
+ * time interval. No position is defined before the first sample or after the
+ * last.
  */
 export class ThreeDRTree<T> implements TrajectoryIndex<T> {
   protected readonly _options: ResolvedCapacity;
-  protected readonly _tree: RTree<number>;
+  protected readonly _tree: RTree<SegmentRef>;
   protected _entries = new Map<number, TrajectoryEntry<T>>();
   protected _size = 0;
   protected _nextSeq = 0;
 
   constructor(options: ThreeDRTreeOptions) {
     this._options = resolveTrajectoryOptions(options, "ThreeDRTree");
-    this._tree = new RTree<number>({
+    this._tree = new RTree<SegmentRef>({
       dimensions: this._options.dimensions + 1,
       maxEntries: this._options.maxEntries,
       minEntries: this._options.minEntries,
@@ -196,14 +237,16 @@ export class ThreeDRTree<T> implements TrajectoryIndex<T> {
     }
     const ordered = normalizeSamples(samples, this._options.dimensions);
     const boxes = trajectoryBoxes(ordered, this._options.dimensions);
-    for (const box of boxes) {
-      this._tree.insert(box, id);
+    const segments = boxes.map((_, index) => ({ id, index }));
+    for (let index = 0; index < boxes.length; index++) {
+      this._tree.insert(boxes[index] as Bounds, segments[index] as SegmentRef);
     }
     this._entries.set(id, {
       id,
       value,
       samples: ordered,
       boxes,
+      segments,
       seq: this._nextSeq++,
     });
     this._size++;
@@ -216,46 +259,30 @@ export class ThreeDRTree<T> implements TrajectoryIndex<T> {
     if (entry === undefined) {
       return false;
     }
-    for (const box of entry.boxes) {
-      this._tree.delete(box, id);
+    for (let index = 0; index < entry.boxes.length; index++) {
+      this._tree.delete(entry.boxes[index] as Bounds, entry.segments[index]);
     }
     this._entries.delete(id);
     this._size--;
     return true;
   }
 
-  /** O(log n + k) average: trajectories whose position is inside `bounds` at `time`. */
+  /**
+   * O(log n + k) average: trajectories whose position is inside `bounds` at
+   * `time`. Every segment containing `time` counts, so samples sharing a
+   * timestamp (an instantaneous jump) are all reported.
+   */
   searchAt(bounds: Bounds, time: number): T[] {
     const query = validateBounds(bounds, this._options.dimensions);
     const at = checkTime(time, "time");
-    const box: Bounds = {
-      min: [...query.min, at],
-      max: [...query.max, at],
-    };
-    const candidates = this._tree.search(box);
-    const found: TrajectoryEntry<T>[] = [];
-    const seen = new Set<number>();
-    for (const id of candidates) {
-      if (seen.has(id)) {
-        continue;
-      }
-      seen.add(id);
-      const entry = this._entries.get(id);
-      if (entry === undefined) {
-        continue;
-      }
-      const position = positionOnTrajectory(entry.samples, at);
-      if (position !== undefined && pointInBounds(position, query)) {
-        found.push(entry);
-      }
-    }
-    found.sort((left, right) => left.seq - right.seq);
-    return found.map((entry) => entry.value);
+    return this.collect(query, at, at);
   }
 
   /**
-   * O(log n + k) average: trajectories with a segment box intersecting the
-   * query box at some time in `[from, to]`.
+   * O(log n + k) average, O(n) worst: trajectories whose polyline is inside
+   * `bounds` at some time in the closed interval `[from, to]`. Candidate
+   * segment boxes come from the R-tree and are confirmed by an exact
+   * segment-versus-box test.
    */
   searchDuring(bounds: Bounds, from: number, to: number): T[] {
     const query = validateBounds(bounds, this._options.dimensions);
@@ -264,23 +291,28 @@ export class ThreeDRTree<T> implements TrajectoryIndex<T> {
     if (start > end) {
       throw new RangeError("from must not exceed to");
     }
-    if (start === end) {
-      return this.searchAt(bounds, start);
-    }
+    return this.collect(query, start, end);
+  }
+
+  private collect(query: Bounds, from: number, to: number): T[] {
     const box: Bounds = {
-      min: [...query.min, start],
-      max: [...query.max, end],
+      min: [...query.min, from],
+      max: [...query.max, to],
     };
-    const candidates = this._tree.search(box);
     const found: TrajectoryEntry<T>[] = [];
     const seen = new Set<number>();
-    for (const id of candidates) {
-      if (seen.has(id)) {
+    for (const segment of this._tree.search(box)) {
+      if (seen.has(segment.id)) {
         continue;
       }
-      seen.add(id);
-      const entry = this._entries.get(id);
-      if (entry !== undefined) {
+      const entry = this._entries.get(segment.id);
+      if (entry === undefined) {
+        continue;
+      }
+      const first = entry.samples[segment.index] as Sample;
+      const second = (entry.samples[segment.index + 1] ?? first) as Sample;
+      if (segmentHits(first, second, query, from, to)) {
+        seen.add(segment.id);
         found.push(entry);
       }
     }
@@ -331,15 +363,27 @@ export class ThreeDRTree<T> implements TrajectoryIndex<T> {
       if (expected.length !== entry.boxes.length) {
         return `trajectory ${entry.id} has an inconsistent segment count`;
       }
+      if (entry.segments.length !== expected.length) {
+        return `trajectory ${entry.id} has an inconsistent segment list`;
+      }
       for (let index = 0; index < expected.length; index++) {
         if (!boxesEqual(expected[index] as Bounds, entry.boxes[index] as Bounds)) {
           return `trajectory ${entry.id} has an inconsistent segment box`;
+        }
+        const segment = entry.segments[index] as SegmentRef;
+        if (segment.id !== entry.id || segment.index !== index) {
+          return `trajectory ${entry.id} has an inconsistent segment reference`;
         }
       }
       boxCount += entry.boxes.length;
     }
     if (boxCount !== this._tree.size) {
       return `r-tree holds ${this._tree.size} segments but ${boxCount} are expected`;
+    }
+    for (const segment of this._tree) {
+      if (this._entries.get(segment.id)?.segments[segment.index] !== segment) {
+        return `r-tree holds a stale segment of trajectory ${segment.id}`;
+      }
     }
     return true;
   }

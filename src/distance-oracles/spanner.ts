@@ -66,7 +66,9 @@ function greedySpanner(
   const kept = new Set<number>();
   for (const { edge, index } of order) {
     const current = spannerDistance(adjacency, edge.from, edge.to);
-    if (current > stretch * edge.weight) {
+    // An unreachable pair is always kept: when (2k - 1) w overflows to
+    // Infinity, `Infinity > Infinity` would otherwise drop a bridge.
+    if (current === Number.POSITIVE_INFINITY || current > stretch * edge.weight) {
       kept.add(index);
       adjacency[edge.from].push({ to: edge.to, weight: edge.weight });
       adjacency[edge.to].push({ to: edge.from, weight: edge.weight });

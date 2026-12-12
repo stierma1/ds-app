@@ -19,6 +19,12 @@ function randomInt(random: () => number, min: number, max: number): number {
   return min + Math.floor(random() * (max - min + 1));
 }
 
+/** Transfers divided by the sorting bound (n / B) log_{M/B}(n / B); flat across rows means the bound holds. */
+function sortRatio(transfers: number, n: number, blockSize: number, memorySize: number): string {
+  const bound = (n / blockSize) * Math.max(1, Math.log(n / blockSize) / Math.log(memorySize / blockSize));
+  return (transfers / bound).toFixed(2);
+}
+
 function milliseconds(run: () => void): number {
   const start = performance.now();
   run();
@@ -46,6 +52,7 @@ async function run(): Promise<void> {
       }
       tree.flush();
     });
+    const insertTransfers = store.blockTransfers;
     const queryMs = milliseconds(() => {
       for (let index = 0; index < 5000; index++) {
         sink += tree.minimum()?.[1] === undefined ? 0 : 1;
@@ -75,6 +82,7 @@ async function run(): Promise<void> {
       "validate ms": validateMs.toFixed(1),
       reads: String(store.reads),
       writes: String(store.writes),
+      "xfer/sort bound (insert+flush)": sortRatio(insertTransfers, bufferCount, blockSize, blockSize * 8),
     });
   }
   console.log(`\nBufferTree n=${bufferCount}, 5k minima, 300 ranges`);
@@ -170,6 +178,48 @@ async function run(): Promise<void> {
   }
 
   {
+    // Worst-case layouts for a blocked B-tree: one result per leaf. Arge–Vitter
+    // and Arge–Samoladas–Vitter read O(log_B n + k/B) blocks regardless.
+    const rows: Record<string, string>[] = [];
+    for (const blockSize of [16, 64]) {
+      for (const n of [20_000, 80_000]) {
+        const store = new MemoryBlockStore({ blockSize, memorySize: blockSize * 16 });
+        const scattered = new ExternalIntervalTree<number>({ store });
+        let before = store.blockTransfers;
+        for (let i = 0; i < n; i++) scattered.insert(i, i % blockSize === 0 ? 1e9 : i + 0.5, i);
+        const insertCost = (store.blockTransfers - before) / n;
+        const intervalBlocks = store.pageCount;
+        before = store.reads;
+        const k = scattered.stab(n + 1).length;
+        const stabReads = store.reads - before;
+        const pointStore = new MemoryBlockStore({ blockSize, memorySize: blockSize * 16 });
+        const points = new ExternalPrioritySearchTree<number>({ store: pointStore });
+        before = pointStore.blockTransfers;
+        for (let i = 0; i < n; i++) points.insert(i, i % blockSize === 0 ? 0 : 10, i);
+        const pointInsertCost = (pointStore.blockTransfers - before) / n;
+        before = pointStore.reads;
+        const kp = points.query3Sided(0, n, 5).length;
+        const queryReads = pointStore.reads - before;
+        const bound = Math.log(n) / Math.log(blockSize) + k / blockSize;
+        rows.push({
+          B: String(blockSize),
+          n: String(n),
+          k: String(k),
+          "log_B n + k/B": bound.toFixed(1),
+          "stab reads": String(stabReads),
+          "3-sided reads": `${queryReads} (k=${kp})`,
+          "IT xfers/insert": insertCost.toFixed(1),
+          "PST xfers/insert": pointInsertCost.toFixed(1),
+          "IT blocks/(n/B)": (intervalBlocks / (n / blockSize)).toFixed(1),
+          "PST blocks/(n/B)": (pointStore.pageCount / (n / blockSize)).toFixed(1),
+        });
+      }
+    }
+    console.log("\nScattered results (one per leaf): reads vs log_B n + k/B");
+    console.table(rows);
+  }
+
+  {
     const sortCount = 100_000;
     const input = Array.from({ length: sortCount }, () =>
       randomInt(random, -1_000_000, 1_000_000));
@@ -192,6 +242,7 @@ async function run(): Promise<void> {
         "sort ms": sortMs.toFixed(1),
         reads: String(store.reads),
         writes: String(store.writes),
+        "xfer/sort bound": sortRatio(store.blockTransfers, sortCount, blockSize, blockSize * 8),
         ordered: String(ordered),
       });
     }

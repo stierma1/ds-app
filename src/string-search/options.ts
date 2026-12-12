@@ -9,19 +9,138 @@ export interface ResolvedMatcherOptions {
   readonly overlapping: boolean;
 }
 
+/**
+ * Interned pattern alphabet. `other` maps every folded code point that occurs
+ * in a pattern to its small-integer symbol; `ascii` caches the lookup for raw
+ * code units below `0x80` so the hot loops avoid the map for ASCII text.
+ * Space is O(σ) for the pattern alphabet plus a constant 128-entry cache.
+ */
+export class SymbolTable {
+  readonly caseSensitive: boolean;
+  readonly ascii: Int32Array = new Int32Array(0x80).fill(-1);
+  readonly other: Map<number, number> = new Map();
+
+  constructor(caseSensitive: boolean) {
+    this.caseSensitive = caseSensitive;
+  }
+
+  /** O(1): number of distinct symbols. */
+  get size(): number {
+    return this.other.size;
+  }
+
+  /** O(1) expected: symbol for an already folded code point, adding it if new. */
+  intern(folded: number): number {
+    let symbol = this.other.get(folded);
+    if (symbol === undefined) {
+      symbol = this.other.size;
+      this.other.set(folded, symbol);
+      if (folded < 0x80) {
+        this.ascii[folded] = symbol;
+        if (!this.caseSensitive && folded >= 0x61 && folded <= 0x7a) {
+          this.ascii[folded - 0x20] = symbol;
+        }
+      }
+    }
+    return symbol;
+  }
+
+  /** O(1) expected: symbol of a raw (unfolded) code point, or `-1`. */
+  lookup(code: number): number {
+    if (code < 0x80) {
+      return this.ascii[code] as number;
+    }
+    return this.other.get(foldCode(code, this.caseSensitive)) ?? -1;
+  }
+}
+
 /** Preprocessed pattern shared by every matcher. */
 export interface PreparedPattern {
   readonly units: readonly string[];
-  readonly keys: readonly string[];
+  /** Folded code point (code unit outside Unicode mode) of each unit. */
+  readonly keys: readonly number[];
   readonly symbols: Int32Array;
-  readonly index: ReadonlyMap<string, number>;
+  readonly index: SymbolTable;
   readonly alphabetSize: number;
 }
 
-/** Text encoded against one prepared pattern's alphabet. */
-export interface PreparedText {
-  readonly symbols: Int32Array;
+/**
+ * Lazy symbol view of a text. Nothing proportional to the text is allocated:
+ * code-unit alphabets, and Unicode texts without surrogates, read
+ * `charCodeAt` directly. A Unicode text containing surrogates is decoded
+ * forward into a ring of `window` symbols, so callers may read any index in
+ * `[hi - window + 1, ...)` where `hi` is the largest index read so far. Every
+ * matcher reads inside a sliding window of at most `m + 1` symbols whose start
+ * never moves backwards, so `window = m + 1` suffices.
+ */
+export class TextView {
+  /** Number of symbols (code points in Unicode mode). */
   readonly length: number;
+  private readonly text: string;
+  private readonly table: SymbolTable;
+  private readonly ascii: Int32Array;
+  private readonly ring: Int32Array | null;
+  private decoded = 0;
+  private unit = 0;
+
+  constructor(
+    text: string,
+    table: SymbolTable,
+    alphabet: MatcherAlphabet,
+    window: number,
+  ) {
+    this.text = text;
+    this.table = table;
+    this.ascii = table.ascii;
+    let length = text.length;
+    let surrogates = false;
+    if (alphabet === "unicode") {
+      for (let index = 0; index < text.length; index++) {
+        const code = text.charCodeAt(index);
+        if (code >= 0xd800 && code <= 0xdfff) {
+          surrogates = true;
+          if (code <= 0xdbff && index + 1 < text.length) {
+            const next = text.charCodeAt(index + 1);
+            if (next >= 0xdc00 && next <= 0xdfff) {
+              length--;
+              index++;
+            }
+          }
+        }
+      }
+    }
+    this.length = length;
+    this.ring = surrogates ? new Int32Array(Math.max(1, Math.min(window, length))) : null;
+  }
+
+  /** O(1) amortized: symbol at `index` (`-1` when it is not in the pattern). */
+  at(index: number): number {
+    if (this.ring === null) {
+      const code = this.text.charCodeAt(index);
+      return code < 0x80 ? (this.ascii[code] as number) : this.table.lookup(code);
+    }
+    return this.decodeAt(index);
+  }
+
+  /** O(1) amortized: ring-buffer read for Unicode texts with surrogates. */
+  private decodeAt(index: number): number {
+    const ring = this.ring as Int32Array;
+    const capacity = ring.length;
+    if (index < this.decoded) {
+      if (index < this.decoded - capacity) {
+        throw new Error("text view read outside its window");
+      }
+      return ring[index % capacity] as number;
+    }
+    const text = this.text;
+    while (this.decoded <= index) {
+      const code = text.codePointAt(this.unit) as number;
+      this.unit += code > 0xffff ? 2 : 1;
+      ring[this.decoded % capacity] = this.table.lookup(code);
+      this.decoded++;
+    }
+    return ring[index % capacity] as number;
+  }
 }
 
 /**
@@ -53,17 +172,21 @@ export function resolveMatcherOptions(
 }
 
 /**
- * O(1): case-folds one Unicode code point. Folding is length-preserving: when
+ * O(1): case-folds one code point. Folding is length-preserving: when
  * `toLowerCase()` would change the UTF-16 length (for example `"İ"`), the
  * original code point is kept. This matches the rule used by the trie modules,
  * so match offsets stay aligned across the library.
  */
-export function foldSymbol(char: string, caseSensitive: boolean): string {
+export function foldCode(code: number, caseSensitive: boolean): number {
   if (caseSensitive) {
-    return char;
+    return code;
   }
+  if (code < 0x80) {
+    return code >= 0x41 && code <= 0x5a ? code + 0x20 : code;
+  }
+  const char = String.fromCodePoint(code);
   const folded = char.toLowerCase();
-  return folded.length === char.length ? folded : char;
+  return folded.length === char.length ? (folded.codePointAt(0) as number) : code;
 }
 
 /**
@@ -110,25 +233,15 @@ export function splitUnits(
   return units;
 }
 
-/** O(L): folds an array of units one code point at a time. */
-export function foldUnits(
-  units: readonly string[],
-  caseSensitive: boolean,
-): string[] {
-  const keys: string[] = new Array(units.length);
-  for (let index = 0; index < units.length; index++) {
-    keys[index] = foldSymbol(units[index] as string, caseSensitive);
-  }
-  return keys;
-}
-
 /**
- * O(m): validates the pattern, splits it into units, and interns its symbols so
- * every algorithm can compare small integers instead of strings.
+ * O(m): validates the pattern, splits it into units, and interns its folded
+ * symbols into `table` (a fresh one by default) so every algorithm compares
+ * small integers instead of strings.
  */
 export function preparePattern(
   pattern: string,
   options: ResolvedMatcherOptions,
+  table: SymbolTable = new SymbolTable(options.caseSensitive),
 ): PreparedPattern {
   if (typeof pattern !== "string") {
     throw new TypeError("pattern must be a string");
@@ -138,78 +251,41 @@ export function preparePattern(
     throw new RangeError("pattern must not be empty");
   }
   const units = splitUnits(pattern, options.alphabet);
-  const keys = foldUnits(units, options.caseSensitive);
-  const index = new Map<string, number>();
+  const keys: number[] = new Array(units.length);
   const symbols = new Int32Array(units.length);
-  for (let position = 0; position < keys.length; position++) {
-    const key = keys[position] as string;
-    let symbol = index.get(key);
-    if (symbol === undefined) {
-      symbol = index.size;
-      index.set(key, symbol);
-    }
-    symbols[position] = symbol;
+  for (let position = 0; position < units.length; position++) {
+    const unit = units[position] as string;
+    const code = options.alphabet === "unicode"
+      ? (unit.codePointAt(0) as number)
+      : unit.charCodeAt(0);
+    const key = foldCode(code, options.caseSensitive);
+    keys[position] = key;
+    symbols[position] = table.intern(key);
   }
   return {
     units,
     keys,
     symbols,
-    index,
-    alphabetSize: index.size,
+    index: table,
+    alphabetSize: table.size,
   };
 }
 
 /**
- * O(n): validates the text and encodes each symbol against the pattern's
- * alphabet. Symbols that cannot occur in the pattern become `-1`.
+ * O(n) time, O(window) extra space: validates the text and returns a lazy
+ * symbol view against `table` (see `TextView`).
  */
 export function prepareText(
   text: string,
-  pattern: PreparedPattern,
+  table: SymbolTable,
   options: ResolvedMatcherOptions,
-): PreparedText {
+  window: number,
+): TextView {
   if (typeof text !== "string") {
     throw new TypeError("text must be a string");
   }
   assertAlphabetText(text, options.alphabet, "text");
-  const units = splitUnits(text, options.alphabet);
-  const symbols = new Int32Array(units.length);
-  for (let position = 0; position < units.length; position++) {
-    const key = foldSymbol(units[position] as string, options.caseSensitive);
-    symbols[position] = pattern.index.get(key) ?? -1;
-  }
-  return { symbols, length: units.length };
-}
-
-/**
- * O(n): validates text and returns folded keys without reference to any one
- * pattern. Used by `RabinKarp.multi` to hash many patterns in one scan.
- */
-export function prepareTextKeys(
-  text: string,
-  options: ResolvedMatcherOptions,
-  name = "text",
-): string[] {
-  if (typeof text !== "string") {
-    throw new TypeError(`${name} must be a string`);
-  }
-  assertAlphabetText(text, options.alphabet, name);
-  return foldUnits(splitUnits(text, options.alphabet), options.caseSensitive);
-}
-
-/** O(m): validates and folds a pattern into keys for `RabinKarp.multi`. */
-export function preparePatternKeys(
-  pattern: string,
-  options: ResolvedMatcherOptions,
-): string[] {
-  if (typeof pattern !== "string") {
-    throw new TypeError("pattern must be a string");
-  }
-  assertAlphabetText(pattern, options.alphabet, "pattern");
-  if (pattern.length === 0) {
-    throw new RangeError("pattern must not be empty");
-  }
-  return foldUnits(splitUnits(pattern, options.alphabet), options.caseSensitive);
+  return new TextView(text, table, options.alphabet, window);
 }
 
 /**

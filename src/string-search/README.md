@@ -6,7 +6,7 @@ Part 22 (`AhoCorasick`) and search over a fixed text is Part 23 (`SuffixIndex`).
 The module ships:
 
 - `KnuthMorrisPratt` — failure-function scan with no text backup.
-- `BoyerMoore` — bad-character and strong good-suffix shifts.
+- `BoyerMoore` — bad-character and strong good-suffix shifts with Galil's rule.
 - `BoyerMooreHorspool` — bad-character-only Boyer-Moore.
 - `Sunday` — quick search over the character just after the window.
 - `RabinKarp` — rolling hash with per-window verification, plus `multi`.
@@ -93,15 +93,18 @@ the number of distinct pattern lengths in that set.
 | Matcher | Preprocessing | Search (worst) | Search (average) | Extra space |
 |---------|---------------|----------------|------------------|-------------|
 | `KnuthMorrisPratt` | O(m) | O(n) | O(n) | O(m) |
-| `BoyerMoore` | O(m + σ) | O(n·m) without Galil's rule | O(n/m) best, sublinear typical | O(m + σ) |
+| `BoyerMoore` | O(m + σ) | O(n + m) with Galil's rule | O(n/m) best, sublinear typical | O(m + σ) |
 | `BoyerMooreHorspool` | O(m + σ) | O(n·m) | sublinear typical | O(σ) |
 | `Sunday` | O(m + σ) | O(n·m) | sublinear typical | O(σ) |
-| `RabinKarp` | O(m) | O(n·m) with collisions | O(n + m) expected | O(1) |
+| `RabinKarp` | O(m) | O(n·m) from verifying hash hits | O(n + m) expected | O(1) |
 | `ZMatcher` | O(m) | O(n + m) | O(n + m) | O(n + m) |
 | `ShiftOr` | O(m + σ) | O(n·⌈m/w⌉) | O(n·⌈m/w⌉) | O(σ·⌈m/w⌉) words |
 | `ShiftOr.approximate` | O(m + σ) | O(n·m) | O(n·m) | O(m) |
 | `TwoWay` | O(m) | O(n) | O(n) | O(1) |
 | `RabinKarp.multi` | O(Σm + σ) | O(n·P + Σm) plus verification on hash hits | O(n·P + Σm) expected | O(Σm) |
+
+Extra space excludes the stored pattern. In `unicode` mode a text containing
+surrogate pairs adds an O(m) ring of decoded code points (see Notes).
 
 ## Notes
 
@@ -110,8 +113,9 @@ the number of distinct pattern lengths in that set.
 - **Boyer-Moore family:** the window is checked right to left. `BoyerMoore`
   combines bad-character and good-suffix shifts; Horspool and Sunday keep only
   one shift table and are usually the fastest practical matchers on natural
-  language. The exported `BoyerMoore` does not implement Galil's rule, so its
-  worst case is the documented O(n·m).
+  language. `BoyerMoore` applies Galil's rule: after a full match it shifts by
+  the period and skips the prefix already known to match, so reporting every
+  occurrence is O(n + m) even on `a^m` in `a^n`.
 - **Rabin-Karp:** the rolling hash is only a filter; every candidate window is
   verified symbol by symbol, so a collision never produces a false match.
   `multi` groups patterns by length and scans the text once per group.
@@ -123,9 +127,19 @@ the number of distinct pattern lengths in that set.
 - **Approximate Shift-Or:** the implementation keeps one DP column per pattern
   position and tracks the start of the cheapest alignment, so it reports start
   offsets rather than end offsets.
-- **Two-Way:** maximal suffixes in both orders give the critical factorization;
-  the short-period branch adds the reverse factorization needed to skip whole
-  periods. Preprocessing stores only constants.
+- **Two-Way:** maximal suffixes in both orders give the critical factorization.
+  In the short-period case the scan remembers the `m - p` prefix already known
+  to match after a full match or a left-half mismatch, which keeps overlapping
+  matches linear. Preprocessing stores only constants.
+- **Text access:** matchers never encode the whole text. Code-unit alphabets
+  and Unicode texts without surrogates are read through `charCodeAt`; a
+  Unicode text containing surrogate pairs is decoded forward into a ring of
+  `m + 1` code points, because code-point offsets cannot be addressed randomly
+  in O(1) space. Each search still makes one O(n) validation and length pass.
+  `ZMatcher` builds its O(n + m) concatenation as documented.
+- **indexOf:** patterns up to 32 code units use the engine's
+  `String.prototype.indexOf`; longer ones use a code-unit KMP scan, since
+  engine searches can be O(n·m) on periodic inputs.
 - **Validation:** each class recomputes its failure, shift, mask, hash, or
   critical-factorization tables and reports the first mismatch.
 
