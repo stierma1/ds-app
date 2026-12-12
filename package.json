@@ -16,6 +16,7 @@
     "./depq": "./src/depq/index.ts",
     "./dynamic-graphs": "./src/dynamic-graphs/index.ts",
     "./dynamic-trees": "./src/dynamic-trees/index.ts",
+    "./external-memory": "./src/external-memory/index.ts",
     "./finger-search-trees": "./src/finger-search-trees/index.ts",
     "./graphs": "./src/graphs/index.ts",
     "./hash-tables": "./src/hash-tables/index.ts",
@@ -79,6 +80,7 @@
     "benchmark:phase7-persistent": "node benchmarks/phase7-persistent.ts",
     "benchmark:phase7-dynamic-graphs": "node benchmarks/phase7-dynamic-graphs.ts",
     "benchmark:phase7-cache-oblivious": "node benchmarks/phase7-cache-oblivious.ts",
+    "benchmark:phase7-external-memory": "node benchmarks/phase7-external-memory.ts",
     "benchmark:phase7-kinetic": "node benchmarks/phase7-kinetic.ts",
     "benchmark:phase7-pq-trees": "node benchmarks/phase7-pq-trees.ts",
     "benchmark:phase7-spatiotemporal": "node benchmarks/phase7-spatiotemporal.ts"

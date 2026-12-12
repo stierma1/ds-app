@@ -689,7 +689,21 @@ queries and subtree sharing, matches trajectory queries against segment-box
 scans, and verifies the documented errors, ordering, and corruption detection.
 Run `npm run benchmark:phase7-spatiotemporal` for insertion, range, interval,
 nearest, advance, historical-version, trajectory, query, and validation
-measurements.
+measurements. Part 34 `external-memory` is done. It ships `MemoryBlockStore`
+(an element-sized block device with `reads`/`writes` counters), `BufferTree`
+(buffered `(M/B)`-ary updates with promise-returning batched queries),
+`ExternalPriorityQueue` (stable duplicate ordering over a buffer tree),
+`ExternalIntervalTree` and `ExternalPrioritySearchTree` (blocked augmented
+B-trees whose nodes cache key intervals and secondary measures for pruning),
+and `externalSort` (stable `M`-run, `M/B`-way merge sort). The package root
+aliases the element-oriented store as `ExternalMemoryBlockStore` because Part
+14 already exports a byte-oriented `MemoryBlockStore`. `tests/unit/external-memory.test.ts`
+differential-tests the buffer tree against `Map`, both indexes against
+brute-force scans, checks same-key update order, corruption detection, stable
+external sorting beyond `M`, transfer counts that fall as `B` grows, and the
+documented argument errors. Run `npm run benchmark:phase7-external-memory` for
+buffer-tree, priority-queue, interval, three-sided, and sort measurements plus
+transfer counts across block sizes.
 
 ---
 

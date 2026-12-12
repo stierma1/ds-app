@@ -1,6 +1,6 @@
 # Part 34 — External-Memory Data Structures
 
-**Module:** `ds-app/external-memory` · **Source:** `src/external-memory/` · **Status:** planned
+**Module:** `ds-app/external-memory` · **Source:** `src/external-memory/` · **Status:** done
 
 ## Scope
 

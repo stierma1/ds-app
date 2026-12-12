@@ -7,6 +7,23 @@ export * from "./core/index.ts";
 export * from "./depq/index.ts";
 export * from "./dynamic-graphs/index.ts";
 export * from "./dynamic-trees/index.ts";
+export {
+  BufferTree,
+  ExternalIntervalTree,
+  ExternalPriorityQueue,
+  ExternalPrioritySearchTree,
+  externalSort,
+  MemoryBlockStore as ExternalMemoryBlockStore,
+} from "./external-memory/index.ts";
+export type {
+  BlockStore as ExternalBlockStore,
+  BufferTree as BufferTreeContract,
+  ExternalIntervalIndex,
+  ExternalOptions,
+  ExternalPriorityQueue as ExternalPriorityQueueContract,
+  ExternalPrioritySearchTree as ExternalPrioritySearchTreeContract,
+  MemoryBlockStoreOptions as ExternalMemoryBlockStoreOptions,
+} from "./external-memory/index.ts";
 export * from "./finger-search-trees/index.ts";
 export * from "./graphs/index.ts";
 export {
