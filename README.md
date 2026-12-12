@@ -677,7 +677,19 @@ brute-force permutation enumeration up to seven elements, checks the
 consecutive-ones and interval-graph recognizers, and verifies planarity on
 `K4`, `K5`, `K3,3`, grids, and wheels with every planar embedding passing
 `PlanarGraph.validate()`. Run `npm run benchmark:phase7-pq-trees` for PQ/PC
-reduction, recognition, and planarity measurements.
+reduction, recognition, and planarity measurements. Part 33 `spatiotemporal` is
+done. It ships `TPRTree` (time-parameterized boxes with integrated-area
+insertion and split heuristics), `TPRStarTree` (overlap-aware insertion and
+splits), `HistoricalRTree` (immutable path-copied versions that share unchanged
+subtrees and answer past queries), and `ThreeDRTree` (trajectory segments as
+`(x, y, t)` boxes over the Part 20 R-tree). `tests/unit/spatiotemporal.test.ts`
+differential-tests both moving-object trees against brute-force extrapolation
+after randomized inserts, updates, deletes, and advances, checks past-version
+queries and subtree sharing, matches trajectory queries against segment-box
+scans, and verifies the documented errors, ordering, and corruption detection.
+Run `npm run benchmark:phase7-spatiotemporal` for insertion, range, interval,
+nearest, advance, historical-version, trajectory, query, and validation
+measurements.
 
 ---
 

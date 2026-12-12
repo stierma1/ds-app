@@ -35,6 +35,7 @@
     "./sets": "./src/sets/index.ts",
     "./skew-heaps": "./src/skew-heaps/index.ts",
     "./spatial": "./src/spatial/index.ts",
+    "./spatiotemporal": "./src/spatiotemporal/index.ts",
     "./splay-trees": "./src/splay-trees/index.ts",
     "./succinct": "./src/succinct/index.ts",
     "./suffix": "./src/suffix/index.ts",
@@ -79,7 +80,8 @@
     "benchmark:phase7-dynamic-graphs": "node benchmarks/phase7-dynamic-graphs.ts",
     "benchmark:phase7-cache-oblivious": "node benchmarks/phase7-cache-oblivious.ts",
     "benchmark:phase7-kinetic": "node benchmarks/phase7-kinetic.ts",
-    "benchmark:phase7-pq-trees": "node benchmarks/phase7-pq-trees.ts"
+    "benchmark:phase7-pq-trees": "node benchmarks/phase7-pq-trees.ts",
+    "benchmark:phase7-spatiotemporal": "node benchmarks/phase7-spatiotemporal.ts"
   },
   "engines": {
     "node": ">=22.18"

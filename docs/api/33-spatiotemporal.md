@@ -1,6 +1,6 @@
 # Part 33 — Spatiotemporal Data Structures
 
-**Module:** `ds-app/spatiotemporal` · **Source:** `src/spatiotemporal/` · **Status:** planned
+**Module:** `ds-app/spatiotemporal` · **Source:** `src/spatiotemporal/` · **Status:** done
 
 ## Scope
 
