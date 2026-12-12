@@ -29,6 +29,7 @@
     "./leftist-trees": "./src/leftist-trees/index.ts",
     "./lists": "./src/lists/index.ts",
     "./mwpl-trees": "./src/mwpl-trees/index.ts",
+    "./online-dictionaries": "./src/online-dictionaries/index.ts",
     "./persistent": "./src/persistent/index.ts",
     "./pslg": "./src/pslg/index.ts",
     "./pq-trees": "./src/pq-trees/index.ts",
@@ -89,7 +90,8 @@
     "benchmark:phase7-spatiotemporal": "node benchmarks/phase7-spatiotemporal.ts",
     "benchmark:phase7-string-search": "node benchmarks/phase7-string-search.ts",
     "benchmark:phase7-distance-oracles": "node benchmarks/phase7-distance-oracles.ts",
-    "benchmark:phase7-cuttings": "node benchmarks/phase7-cuttings.ts"
+    "benchmark:phase7-cuttings": "node benchmarks/phase7-cuttings.ts",
+    "benchmark:phase7-online-dictionaries": "node benchmarks/phase7-online-dictionaries.ts"
   },
   "engines": {
     "node": ">=22.18"

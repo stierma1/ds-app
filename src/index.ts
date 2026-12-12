@@ -68,6 +68,7 @@ export * from "./kinetic/index.ts";
 export * from "./leftist-trees/index.ts";
 export * from "./lists/index.ts";
 export * from "./mwpl-trees/index.ts";
+export * from "./online-dictionaries/index.ts";
 export * from "./persistent/index.ts";
 export * from "./pslg/index.ts";
 export * from "./pq-trees/index.ts";

@@ -179,8 +179,8 @@ counted through the comparator):
 | 7 | Advanced structures | 25-38 | v0.7 |
 | 8 | Applications | A1-A15 | v1.0 |
 
-Status legend: `planned` · `in progress` · `done`. Current status: **Phase 7 in
-progress**; Part 15 `spatial` is complete with `KdTree`, `RangeTreeD`,
+Status legend: `planned` · `in progress` · `done`. Current status: **Phase 7 is
+complete through Part 38**; Part 15 `spatial` is complete with `KdTree`, `RangeTreeD`,
 `VantagePointTree`, `MetricTree`, `BallTree`, `CoverTree`, and `SpatialHash`,
 and Part 16 `pslg` is complete with the DCEL `PlanarGraph`, triangulation,
 overlay, and the trapezoidal map, and Part 17 `interval-trees` is complete with
@@ -201,8 +201,8 @@ pairwise overlap). Part 21 `approximate` is complete with `BBDTree`,
 epsilon-bounded range and nearest-neighbour queries, annulus queries, and
 core-set width, diameter, extent, and minimum-enclosing-ball constructions.
 Phase 5 is complete except for the FM-index, which is deferred to Phase 7
-because it depends on Part 26. Phase 7 has started: Part 25 `dynamic-trees` is
-complete with `LinkCutTree`, `EulerTourTree`, and `TopTree`, covering path and
+because it depends on Part 26. Phase 7 is complete through Part 38: Part 25
+`dynamic-trees` is complete with `LinkCutTree`, `EulerTourTree`, and `TopTree`, covering path and
 subtree aggregates, evert/reroot, LCA, lazy path updates, validation, and
 serialization, and Part 26 `succinct` is complete with `RankSelectBitVector`,
 `EliasFanoSequence`, `WaveletTree`, `WaveletMatrix`,
@@ -746,7 +746,20 @@ classification including points on concurrent lines, partition-tree agreement
 with a linear scan in 2D and 3D, and a small 3D cutting and arrangement. Run
 `npm run benchmark:phase7-cuttings` for cutting build/locate/validation,
 hierarchy build/locate/validation, and partition-tree build/query/count/
-validation measurements.
+validation measurements. Part 38 `online-dictionaries` is done. It ships
+`LcpTree` (an AVL tree augmented with predecessor gap LCPs and subtree minima,
+so stored-key LCPs are order-statistic range-minimum queries) and `StringBTree`
+(a Part 14 B-tree whose nodes are logical blocks, with a companion LCP index
+and Part 34 transfer counters), both implementing `StringDictionary<V>` with
+code-unit or code-point collation, longest-prefix matching, prefix ranges,
+order statistics, serialization, and corruption detection.
+`tests/unit/online-dictionaries.test.ts` differential-tests both structures in
+both collations against sorted maps and direct LCP scans, covers empty and
+surrogate-half prefixes, counts character comparisons on long shared prefixes,
+checks serialization and iterator invalidation, and verifies one-read-per-level
+B-tree transfer bounds. Run `npm run benchmark:phase7-online-dictionaries` for
+build, search, prefix, longest-prefix, LCP, validation, and transfer
+measurements.
 
 ---
 
