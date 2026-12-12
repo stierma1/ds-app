@@ -13,6 +13,7 @@
     "./bsp": "./src/bsp/index.ts",
     "./cache-oblivious": "./src/cache-oblivious/index.ts",
     "./core": "./src/core/index.ts",
+    "./cuttings": "./src/cuttings/index.ts",
     "./depq": "./src/depq/index.ts",
     "./distance-oracles": "./src/distance-oracles/index.ts",
     "./dynamic-graphs": "./src/dynamic-graphs/index.ts",
@@ -87,7 +88,8 @@
     "benchmark:phase7-pq-trees": "node benchmarks/phase7-pq-trees.ts",
     "benchmark:phase7-spatiotemporal": "node benchmarks/phase7-spatiotemporal.ts",
     "benchmark:phase7-string-search": "node benchmarks/phase7-string-search.ts",
-    "benchmark:phase7-distance-oracles": "node benchmarks/phase7-distance-oracles.ts"
+    "benchmark:phase7-distance-oracles": "node benchmarks/phase7-distance-oracles.ts",
+    "benchmark:phase7-cuttings": "node benchmarks/phase7-cuttings.ts"
   },
   "engines": {
     "node": ">=22.18"

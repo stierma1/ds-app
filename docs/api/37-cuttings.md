@@ -1,6 +1,6 @@
 # Part 37 — Cuttings
 
-**Module:** `ds-app/cuttings` · **Source:** `src/cuttings/` · **Status:** planned
+**Module:** `ds-app/cuttings` · **Source:** `src/cuttings/` · **Status:** done
 
 ## Scope
 
@@ -52,7 +52,16 @@ export interface CuttingOptions {
   rng?: number;
 }
 
+export interface RangeSearchOptions<T> {
+  dimensions?: number;
+  values?: readonly T[];
+  leafSize?: number;
+  rng?: number;
+}
+
 export function buildCutting(hyperplanes: Hyperplane[], r: number, options: CuttingOptions): Cutting;
+export function buildArrangementLocator(hyperplanes: Hyperplane[], options: CuttingOptions): ArrangementLocator;
+export function buildPartitionTree<T>(points: Point[], options?: RangeSearchOptions<T>): SimplexRangeSearch<T>;
 ```
 
 Cuttings are static and not `Container`s.

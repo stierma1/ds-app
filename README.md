@@ -731,6 +731,22 @@ weights, space scaling, reproducibility, corruption detection, landmark
 bounds, and both spanner algorithms on all pairs. Run
 `npm run benchmark:phase7-distance-oracles` for oracle build/query/space
 measurements, greedy versus Baswana-Sen spanner builds, and landmark bounds.
+Part 37 `cuttings` is done. It ships `buildCutting` (a `(1/r)`-cutting of a
+bounding simplex with per-cell crossing and below data), `HierarchicalCutting`/
+`buildArrangementLocator` (a hierarchy of `(1/2)`-cuttings that classifies a
+point against every hyperplane by descending only the cells on its path), and
+`PartitionTree`/`buildPartitionTree` (a linear-space median-split partition
+tree for closed-simplex range queries and counts, accepting plain points,
+parallel value arrays, or `{ point, value }` entries). Construction supports
+two and three dimensions, duplicates, parallel and concurrent hyperplanes, and
+seeded reproducibility. `tests/unit/cuttings.test.ts` checks the documented
+example, the `n/r` crossing bound, cell coverage and disjointness, boundary tie
+breaking, corruption and overlap detection, arrangement agreement with direct
+classification including points on concurrent lines, partition-tree agreement
+with a linear scan in 2D and 3D, and a small 3D cutting and arrangement. Run
+`npm run benchmark:phase7-cuttings` for cutting build/locate/validation,
+hierarchy build/locate/validation, and partition-tree build/query/count/
+validation measurements.
 
 ---
 
