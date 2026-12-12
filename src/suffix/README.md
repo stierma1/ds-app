@@ -1,8 +1,8 @@
 # suffix — suffix trees and suffix arrays
 
 Static string indexes from Part 23. This module ships `SuffixTree`, `SuffixArray`,
-and `LCPArray`, all implementing `SuffixIndex`, which extends the shared
-`StringIndex` contract.
+`LCPArray`, and `FMIndex`, all implementing `SuffixIndex`, which extends the
+shared `StringIndex` contract.
 
 ## Contract
 
@@ -26,6 +26,7 @@ new SuffixArray("mississippi");
 new SuffixArray("mississippi", { algorithm: "doubling" });
 new SuffixTree("mississippi");
 new LCPArray("mississippi");
+new FMIndex("mississippi");
 ```
 
 - `textLength`, `size`, `toArray`, and iteration. Iteration yields suffix start
@@ -71,29 +72,38 @@ sentinel `0`, so the configured terminator does not affect suffix order.
 | `SuffixTree` | Ukkonen's implicit suffix tree with suffix links; edges are `[start, end]` ranges over the encoded text and leaves cache subtree counts. |
 | `SuffixArray` | SA-IS by default; `algorithm: "doubling"` selects prefix doubling. |
 | `LCPArray` | Kasai LCP array backed by an SA-IS suffix array. |
+| `FMIndex` | BWT in a Part 26 wavelet tree, a cumulative symbol table, and suffix-array samples every 32 text positions; backward search counts, LF mapping locates. |
 
 ## Complexity
 
 `n` is the text length, `m` the pattern length, `k` the number of occurrences,
 and `σ` the alphabet size.
 
-| Operation | `SuffixTree` | `SuffixArray` (doubling) | `SuffixArray` (SA-IS) | `LCPArray` |
-|-----------|--------------|--------------------------|-----------------------|------------|
-| Build | O(n) constant alphabet, O(n log σ) general | O(n log n) | O(n) | O(n) |
-| `contains` | O(m) | O(m log n) | O(m log n) | O(m log n) |
-| `count` | O(m) | O(m log n) | O(m log n) | O(m log n) |
-| `search` | O(m + k log k) | O(m log n + k log k) | O(m log n + k log k) | O(m log n + k log k) |
-| `lcp(i, j)` | O(1) after lazy preprocessing | O(1) after lazy preprocessing | O(1) after lazy preprocessing | O(1) after lazy preprocessing |
-| `longestRepeatedSubstring` | O(n) | O(n) | O(n) | O(n) |
-| `longestCommonSubstring` | O(n + m) | O(n + m) | O(n + m) | O(n + m) |
-| `bwt` | O(n) | O(n) | O(n) | O(n) |
-| Space | O(n) | O(n) | O(n) | O(n) |
+| Operation | `SuffixTree` | `SuffixArray` (doubling) | `SuffixArray` (SA-IS) | `LCPArray` | `FMIndex` |
+|-----------|--------------|--------------------------|-----------------------|------------|-----------|
+| Build | O(n) constant alphabet, O(n log σ) general | O(n log n) | O(n) | O(n) | O(n log σ) |
+| `contains` | O(m) | O(m log n) | O(m log n) | O(m log n) | O(m log σ) |
+| `count` | O(m) | O(m log n) | O(m log n) | O(m log n) | O(m log σ) |
+| `search` | O(m + k log k) | O(m log n + k log k) | O(m log n + k log k) | O(m log n + k log k) | O(m log σ + k log k) |
+| `lcp(i, j)` | O(1) after lazy preprocessing | O(1) after lazy preprocessing | O(1) after lazy preprocessing | O(1) after lazy preprocessing | O(1) after lazy preprocessing |
+| `longestRepeatedSubstring` | O(n) | O(n) | O(n) | O(n) | O(n) |
+| `longestCommonSubstring` | O(n + m) | O(n + m) | O(n + m) | O(n + m) | O(n + m) |
+| `bwt` | O(n) | O(n) | O(n) | O(n) | O(n log σ) |
+| Space | O(n) | O(n) | O(n) | O(n) | O(n) words plus `n log σ` BWT bits |
 
 The suffix array and LCP array are O(n). `lcp(i, j)` uses a sparse table over the
 LCP array that is built lazily on the first query or `validate()` call: queries
 are then O(1), at the cost of O(n log n) auxiliary space. The shared Part 17
 `RangeMinimumQuery` can replace the private sparse table; the current Part 17
 implementation also uses a sparse table.
+
+`FMIndex` stores the BWT of the text plus its terminator in a Part 26
+`WaveletTree`, a cumulative table `C` where `C[s]` counts symbols smaller than
+`s`, and the suffix-array position of every 32nd text offset. Backward search
+uses `C` and wavelet `rank` and never scans the text; reporting walks the LF
+mapping to a sample. The shared base still keeps the suffix array and Kasai LCP
+array so `suffixArray`, `lcpArray`, `lcp`, and longest-substring queries match the
+other indexes.
 
 ## Invariants
 
@@ -113,7 +123,7 @@ suite calls it after construction and after deliberate corruption.
 ## Example
 
 ```js
-import { SuffixArray, SuffixTree } from 'ds-app/suffix';
+import { FMIndex, SuffixArray, SuffixTree } from 'ds-app/suffix';
 
 const index = new SuffixArray('mississippi');
 index.search('issi');                // [1, 4]
@@ -126,6 +136,11 @@ index.validate();                    // true
 
 const tree = new SuffixTree('mississippi');
 tree.search('issi');                 // [1, 4]
+
+const fm = new FMIndex('mississippi');
+fm.count('issi');                    // 2, backward search only
+fm.search('issi');                   // [1, 4]
+fm.bwt().last;                       // 'ipssm\0pissii'
 
 const bw = index.bwt();
 bw.last;                             // 'ipssm\0pissii'
@@ -143,13 +158,13 @@ index.longestCommonSubstring(new SuffixArray('ananasso'));
   inputs. It covers `lcp` for all pairs, longest repeated and common substrings,
   BWT inversion, serialization round trips and malformed payloads, alphabet and
   terminator options, fresh-array copies, iterator invalidation after `clear`,
-  and deliberate suffix-array, LCP, and tree corruption.
+  and deliberate suffix-array, LCP, tree, and FM-index corruption.
 - `npm run benchmark:phase5-suffix` compares SA-IS, prefix doubling, the
-  Ukkonen tree, and `LCPArray` on 2,000, 10,000, and 50,000-character texts for
-  construction, search, counting, misses, LCP queries, longest repeat, and BWT.
-  It also runs single-character and periodic adversarial texts and compares
-  SA-IS counting against a brute-force scanner.
+  Ukkonen tree, `LCPArray`, and `FMIndex` on 2,000, 10,000, and 50,000-character
+  texts for construction, search, counting, misses, LCP queries, longest repeat,
+  and BWT. It also runs single-character and periodic adversarial texts and
+  compares SA-IS counting against a brute-force scanner.
 
 The FM-index described in the Part 23 contract stores its BWT in a Part 26
-wavelet tree and therefore ships with Phase 7, the only permitted forward
-dependency.
+wavelet tree; that Part 26 dependency was the only permitted forward one, and
+the FM-index completes Phase 7.

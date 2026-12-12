@@ -1,6 +1,6 @@
 # Part 23 — Suffix Trees and Suffix Arrays
 
-**Module:** `ds-app/suffix` · **Source:** `src/suffix/` · **Status:** done (FM-index ships with Phase 7)
+**Module:** `ds-app/suffix` · **Source:** `src/suffix/` · **Status:** done
 
 ## Scope
 
@@ -69,7 +69,7 @@ export interface SuffixOptions {
 | `SuffixArray` (prefix doubling) | O(n log n) | O(m log n + k log k) | O(m log n) | O(n) | O(n) |
 | `SuffixArray` (SA-IS) | O(n) | O(m log n + k log k) | O(m log n) | O(n) | O(n) |
 | `LCPArray` (Kasai) | O(n) | O(m log n + k log k) | O(m log n) | O(n) | O(n) |
-| `FMIndex` | O(n) expected, O(n log σ) worst | O(m + k) | O(m) | O(n log n) | O(n) compressed |
+| `FMIndex` | O(n log σ) | O(m log σ + k log k) | O(m log σ) | O(n) | O(n) plus `n log σ` BWT bits |
 
 Definitions: `n` = text length, `m` = pattern length, `k` = number of
 occurrences, `σ` = alphabet size. `search` sorts the reported start positions
@@ -96,9 +96,12 @@ also uses a sparse table).
   The module lazily builds its own sparse table, so `lcp(i, j)` is `O(1)` after
   the first query using the same sparse-table technique as Part 17.
 - **FM-index:** stores the BWT in a Part 26 wavelet tree over rank/select bit
-  vectors, plus sampled suffix-array values; pattern counting is `O(m)` and
-  reporting is `O(m + k)`. Because Part 26 ships in Phase 7, the FM-index is
-  the one Part 23 structure delivered with that phase.
+  vectors, plus a cumulative symbol table and suffix-array samples at every
+  32nd text position. Backward search scans the pattern right to left, so
+  counting never touches the text; each step costs one wavelet `rank` in
+  `O(log σ)`. Reporting maps every matched row back to a text position through
+  the LF mapping and at most 32 steps to a sample. Because Part 26 ships in
+  Phase 7, the FM-index is the one Part 23 structure delivered with that phase.
 - `search` on a suffix array uses binary search over suffix order. Each step
   compares up to `m` code units, so the lower and upper bounds are found in
   `O(m log n)`; the implementation does not use the LCP array to accelerate the
@@ -107,7 +110,7 @@ also uses a sparse table).
 ## Example
 
 ```js
-import { SuffixArray } from 'ds-app/suffix';
+import { FMIndex, SuffixArray } from 'ds-app/suffix';
 
 const index = new SuffixArray('mississippi');
 index.search('issi');   // [1, 4]
@@ -116,6 +119,12 @@ index.contains('miss'); // true
 index.longestRepeatedSubstring(); // { start: 1, length: 4 } -> 'issi'
 index.suffixArray();    // Int32Array of suffix starts
 index.validate();       // true
+
+const fm = new FMIndex('mississippi');
+fm.count('issi');       // 2, backward search without reporting
+fm.search('issi');      // [1, 4]
+fm.bwt().last;          // 'ipssm\0pissii'
+fm.validate();          // true
 ```
 
 ## Conformance checklist
@@ -128,5 +137,7 @@ index.validate();       // true
 - `longestRepeatedSubstring` and `longestCommonSubstring` match brute force on
   small inputs.
 - BWT inversion recovers the original text.
-- `validate()` detects a misordered suffix, an inconsistent LCP, and a broken
-  suffix-tree edge.
+- The FM-index agrees with the suffix array and the brute-force scanner, and
+  its `count` never locates occurrences.
+- `validate()` detects a misordered suffix, an inconsistent LCP, a broken
+  suffix-tree edge, and corrupted BWT, cumulative, sample, or primary-row data.

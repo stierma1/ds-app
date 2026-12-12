@@ -1,4 +1,5 @@
 import {
+  FMIndex,
   LCPArray,
   SuffixArray,
   SuffixTree,
@@ -77,6 +78,7 @@ for (const size of sizes) {
     },
     { name: "SuffixTree", create: () => new SuffixTree(text) },
     { name: "LCPArray", create: () => new LCPArray(text) },
+    { name: "FM-index", create: () => new FMIndex(text) },
   ];
 
   for (const implementation of implementations) {
@@ -207,7 +209,7 @@ for (const size of sizes) {
 }
 
 console.log(
-  "Suffix indexes: SA-IS, prefix doubling, Ukkonen tree, Kasai LCP; 400 patterns per size",
+  "Suffix indexes: SA-IS, prefix doubling, Ukkonen tree, Kasai LCP, FM-index; 400 patterns per size",
 );
 console.table(rows);
 
@@ -225,6 +227,7 @@ for (const text of adversarial) {
       create: () => new SuffixArray(text, { algorithm: "doubling" }),
     },
     { name: "tree", create: () => new SuffixTree(text) },
+    { name: "FM-index", create: () => new FMIndex(text) },
   ]) {
     const before = process.memoryUsage().heapUsed;
     let index!: SuffixIndex;

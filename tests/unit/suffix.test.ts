@@ -2,9 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   ConcurrentModificationError,
+  FMIndex,
   LCPArray,
   SuffixArray,
   SuffixTree,
+  WaveletTree,
 } from "../../src/index.ts";
 import type { StringIndex } from "../../src/core/index.ts";
 import type {
@@ -45,6 +47,12 @@ const variants: SuffixVariant[] = [
     type: "LCPArray",
     create: (text, options) => new LCPArray(text, options),
     deserialize: (json, options) => LCPArray.deserialize(json, options),
+  },
+  {
+    name: "FMIndex",
+    type: "FMIndex",
+    create: (text, options) => new FMIndex(text, options),
+    deserialize: (json, options) => FMIndex.deserialize(json, options),
   },
 ];
 
@@ -521,6 +529,44 @@ test("BWT inversion recovers the text and terminator", () => {
     last: "annb\0aa",
     primaryIndex: 4,
   });
+});
+
+test("FM-index backward search agrees with brute force and detects corruption", () => {
+  const text = "mississippi";
+  const index = new FMIndex(text);
+  assert.equal(index.validate(), true);
+  for (const pattern of ["issi", "s", "mississippi", "ipp", "zz"]) {
+    const expected = bruteSearch(text, pattern);
+    assert.deepEqual(index.search(pattern), expected, pattern);
+    assert.equal(index.count(pattern), expected.length, pattern);
+    assert.equal(index.contains(pattern), expected.length > 0, pattern);
+  }
+  assert.throws(() => index.search(""), RangeError);
+  assert.deepEqual(index.search("\0"), []);
+  assert.deepEqual(index.search("issi\0"), []);
+
+  const custom = new FMIndex("banana", { terminator: "~" });
+  assert.equal(custom.validate(), true);
+  const transform = custom.bwt();
+  assert.equal(inverseBwt(transform.last, transform.primaryIndex), "banana~");
+  assert.deepEqual(custom.search("ana"), [1, 3]);
+
+  const cumulative = new FMIndex("banana");
+  (cumulative as unknown as { cumulative: Int32Array }).cumulative[0] = 99;
+  assert.notEqual(cumulative.validate(), true);
+
+  const samples = new FMIndex("banana");
+  (samples as unknown as { sampleValues: Int32Array }).sampleValues[0] = 99;
+  assert.notEqual(samples.validate(), true);
+
+  const primary = new FMIndex("banana");
+  (primary as unknown as { primaryIndex: number }).primaryIndex = 99;
+  assert.notEqual(primary.validate(), true);
+
+  const wavelet = new FMIndex("banana");
+  (wavelet as unknown as { wavelet: WaveletTree }).wavelet =
+    WaveletTree.fromSequence([0, 1, 2, 3, 0, 1, 2], 4);
+  assert.notEqual(wavelet.validate(), true);
 });
 
 test("serialization round-trips every structure", () => {

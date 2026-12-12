@@ -200,8 +200,8 @@ pairwise overlap). Part 21 `approximate` is complete with `BBDTree`,
 `ApproximateKdTree`, `AnnulusIndex`, and `EpsilonKernel`, covering
 epsilon-bounded range and nearest-neighbour queries, annulus queries, and
 core-set width, diameter, extent, and minimum-enclosing-ball constructions.
-Phase 5 is complete except for the FM-index, which is deferred to Phase 7
-because it depends on Part 26. Phase 7 is complete through Part 38: Part 25
+Phase 5 is complete, including the FM-index that ships with Phase 7 because it
+depends on Part 26. Phase 7 is complete through Part 38: Part 25
 `dynamic-trees` is complete with `LinkCutTree`, `EulerTourTree`, and `TopTree`, covering path and
 subtree aggregates, evert/reroot, LCA, lazy path updates, validation, and
 serialization, and Part 26 `succinct` is complete with `RankSelectBitVector`,
@@ -242,7 +242,7 @@ and `b-trees` ships the general B-tree, the linked-leaf B+-tree, the
 two-to-three-split B*-tree, and the 2-3-4 tree, plus simulated disk pages,
 block-transfer counters, and a Promise API. Phases 1-4 are done; Part 22
 `tries` and Part 23 `suffix` complete the Phase 5 work, with the FM-index
-deferred to Phase 7 because it depends on Part 26.
+shipped in Phase 7 because it depends on Part 26.
 
 Dependencies flow left to right and top to bottom: trees before search trees,
 heaps before priority-queue variants, spatial indexes before GIS and collision
@@ -405,7 +405,7 @@ binary, Unicode); memory behavior is measured on large inputs. The FM-index
 depends on Part 26 and ships with Phase 7; it is the one permitted forward
 dependency.
 
-**Status:** done, except for the FM-index. `tries` ships `StandardTrie` (one node per code unit),
+**Status:** done. `tries` ships `StandardTrie` (one node per code unit),
 `CompressedTrie` (radix tree with substring edge labels), `PatriciaTrie` (binary
 radix tree over sentinel-terminated 17-bit code-unit encodings),
 `TernarySearchTrie` (per-position left/equal/right children), `DoubleArrayTrie`
@@ -421,20 +421,24 @@ Unicode key alphabets; run `npm run benchmark:phase5-tries` for insertion, looku
 prefix, longest-prefix, deletion, heap-growth, and Aho-Corasick versus brute-force
 measurements. `suffix` ships `SuffixArray` with SA-IS by default and prefix
 doubling via `algorithm: "doubling"`, `SuffixTree` with Ukkonen's implicit suffix
-links and cached subtree leaf counts, and `LCPArray` backed by Kasai's O(n) LCP
+links and cached subtree leaf counts, `LCPArray` backed by Kasai's O(n) LCP
 construction plus a shared RMQ preprocess that is built lazily on the first LCP
-query or `validate()` call.
-All three implement `SuffixIndex` with binary-search or tree traversal over a
+query or `validate()` call, and `FMIndex`, which stores the BWT of the text plus
+its terminator in a Part 26 wavelet tree, a cumulative symbol table, and
+suffix-array samples every 32 positions for backward-search counting and LF
+reporting.
+All four implement `SuffixIndex` with binary-search, tree traversal, or
+backward search over a
 fixed text, `contains`/`count`/`search`, longest repeated and common substrings,
 O(1) `lcp(i, j)` queries, the Burrows-Wheeler transform with a configurable
 terminator, binary/ASCII/Unicode alphabet gates, serialization, and
 `validate()`. `tests/unit/suffix.test.ts` differential-tests the suffix arrays,
-tree, and LCP index against brute-force suffix sorting and scanning on
+tree, LCP index, and FM-index against brute-force suffix sorting and scanning on
 randomized single-character, periodic, empty, binary, ASCII, and Unicode texts; run
-`npm run benchmark:phase5-suffix` for SA-IS, doubling, Ukkonen, and LCP build,
-search, count, LCP-query, repeat, BWT, memory, and adversarial-text
-measurements. The FM-index stores its BWT in a Part 26 wavelet tree and ships
-with Phase 7.
+`npm run benchmark:phase5-suffix` for SA-IS, doubling, Ukkonen, LCP, and FM-index
+build, search, count, LCP-query, repeat, BWT, memory, and adversarial-text
+measurements. The FM-index depends on Part 26 and is the one permitted forward
+dependency; it completes Phase 7.
 
 ---
 
@@ -769,7 +773,10 @@ surrogate-half prefixes, counts character comparisons on long shared prefixes,
 checks serialization and iterator invalidation, and verifies one-read-per-level
 B-tree transfer bounds. Run `npm run benchmark:phase7-online-dictionaries` for
 build, search, prefix, longest-prefix, LCP, validation, and transfer
-measurements.
+measurements. Part 23's `FMIndex` also completes Phase 7: it stores the BWT in a
+Part 26 wavelet tree, counts by backward search, and reports through sampled
+suffix-array positions, with coverage in `tests/unit/suffix.test.ts` and
+`npm run benchmark:phase5-suffix`.
 
 
 ### Known performance gaps (Phase 7)
