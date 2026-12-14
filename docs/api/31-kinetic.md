@@ -158,5 +158,5 @@ time always sees the failure, so no tolerance is involved.
 from-scratch recomputation over randomized operations, including flight-plan
 updates, exact ties, simultaneous crossings, collinear and duplicate hull
 points, the empty and single-object cases, and corruption detection. Run
-`npm run benchmark:phase7-kinetic` for insertion, advancement, validation,
+`npm run benchmark:kinetic` for insertion, advancement, validation,
 event-count, and hull-size measurements.

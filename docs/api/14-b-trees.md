@@ -124,7 +124,7 @@ the full family; every column is implemented.
 - The B*-tree uses two-to-three redistribution before splitting, raising measured
   average occupancy above the nominal two-thirds target and reducing space
   overhead. The average-fill test in `tests/unit/b-trees-bstar.test.ts` and
-  `npm run benchmark:phase4-b-trees` report the measured values. An overflowing
+  `npm run benchmark:b-trees` report the measured values. An overflowing
   node first rebalances with a sibling that has room; when both are full, the
   pair and its parent separator become three nodes.
 - The 2-3-4 tree is the order-4 special case; it is isomorphic to a red-black
@@ -137,7 +137,7 @@ the full family; every column is implemented.
 - `validate()` is O(n) and is intended for tests, not hot paths.
 - Page counters are logical, not wall-clock measurements: one node equals one
   block. They make the `O(log_B n)` and `O(log_B n + k/B)` bounds observable in
-  tests and in `npm run benchmark:phase4-b-trees`. `MemoryBlockStore` adds real
+  tests and in `npm run benchmark:b-trees`. `MemoryBlockStore` adds real
   asynchronous page I/O on top of the same model.
 
 ## Example
@@ -240,4 +240,4 @@ store.blockTransfers;         // 2
   range transfers, bulk-load writes, Promise API parity, and that wider orders
   reduce lookup transfers.
 - Large loads are benchmarked for block-transfer counts as well as time; run
-  `npm run benchmark:phase4-b-trees` for the current B-tree comparisons.
+  `npm run benchmark:b-trees` for the current B-tree comparisons.

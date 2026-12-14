@@ -285,7 +285,7 @@ hash.range([3, 4], 2);                     // [{ value: 'b', distance: Math.SQRT
   leaf buckets, cover-tree duplicate buckets, hash cell boundaries, malformed
   arguments and payloads, serialization round trips, and deliberate structural
   corruption for `validate()`.
-- `npm run benchmark:phase6-spatial` compares build, k-NN, box-search, and
+- `npm run benchmark:spatial` compares build, k-NN, box-search, and
   radius-query times for 2D and 3D point sets against a linear scan.
 
 ## Phase 6 status

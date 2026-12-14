@@ -184,5 +184,5 @@ hash.search({ min: [0, 0], max: [3, 3] }); // ['a']
 including duplicate-point ties, BallTree leaf buckets, CoverTree duplicate
 buckets, SpatialHash cell boundaries, 2D and 3D queries, custom metrics,
 serialization, malformed input, and deliberate structural corruption.
-`npm run benchmark:phase6-spatial` reports 2D, 3D, and 4D build, k-NN,
+`npm run benchmark:spatial` reports 2D, 3D, and 4D build, k-NN,
 box-search, and radius-query times against a linear scan.

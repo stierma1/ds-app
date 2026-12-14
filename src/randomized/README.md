@@ -126,6 +126,6 @@ seed sequence and record the seed of every randomized differential run.
   all three maps, randomized differential checks, height and level bounds,
   reproducibility, corruption of priorities/spans/sizes, heap drain order,
   meld ownership, serialization, and iterator invalidation.
-- `npm run benchmark:phase4-randomized` compares the randomized maps against an
+- `npm run benchmark:randomized` compares the randomized maps against an
   unbalanced BST for random and sorted input, and the randomized meldable heap
   against `PairingHeap` and `BinaryHeap` on push/drain workloads.

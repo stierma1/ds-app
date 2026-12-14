@@ -214,5 +214,5 @@ rooted forest after every random `link`, `cut`, `evert`, `reroot`, `set`,
 `pathAggregate`, `lca`, subtree, and tree query; it also checks lazy path
 updates (including non-additive `apply` callbacks and non-invertible monoids),
 serialization round trips, corruption detection, timing guards for the
-amortized bounds, and a 100,000-node path built without recursion. Run `npm run benchmark:phase7-dynamic-trees` for
+amortized bounds, and a 100,000-node path built without recursion. Run `npm run benchmark:dynamic-trees` for
 construction, path, LCA, subtree, and reroot measurements.

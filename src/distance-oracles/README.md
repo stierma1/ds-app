@@ -149,6 +149,6 @@ for `k = 1..4`, checks the `2k − 1` two-sided stretch bound, verifies that
 `n²` space signature, exercises seeded reproducibility and corruption
 detection, and covers landmark upper bounds, empty and duplicate landmarks, both
 spanner algorithms on all pairs, and the documented errors. Run
-`npm run benchmark:phase7-distance-oracles` for oracle build, query, and space
+`npm run benchmark:distance-oracles` for oracle build, query, and space
 measurements at several `k`, greedy versus Baswana-Sen spanner builds, and
 landmark bounds at several landmark counts.

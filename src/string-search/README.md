@@ -150,6 +150,6 @@ naive scanner on random and adversarial binary, ASCII, and Unicode texts,
 including surrogate pairs, periodic patterns, case folding, `from` offsets,
 overlapping and non-overlapping modes, and multiword Shift-Or. It also covers
 `RabinKarp.multi`, approximate matching bounds, the documented errors, and
-corruption detection. Run `npm run benchmark:phase7-string-search` for build,
+corruption detection. Run `npm run benchmark:string-search` for build,
 search, validation, multi-pattern, and approximate timings on random and
 adversarial texts.

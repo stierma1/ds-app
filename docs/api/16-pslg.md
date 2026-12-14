@@ -214,5 +214,5 @@ removal with a `validate()` pass after every mutation, Euler's formula over
 isolated vertices, bridges, and disconnected and nested components, indexed
 `locate` parity with the linear scan, simple and holed polygon triangulation,
 and overlay of disjoint, touching, crossing, and coincident edges.
-`npm run benchmark:phase6-pslg` reports grid construction, naive and indexed
+`npm run benchmark:pslg` reports grid construction, naive and indexed
 point location, triangulation, trapezoidal-map queries, and overlay times.

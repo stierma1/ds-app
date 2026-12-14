@@ -209,5 +209,5 @@ store.blockTransfers;  // 2
   height, size, and B+-tree leaf-link corruption.
 - `tests/unit/b-trees-disk.test.ts` covers transfer counts, the Promise API,
   page-store accounting, and the effect of order on lookup traffic.
-- `npm run benchmark:phase4-b-trees` reports time, comparisons, heights, and
+- `npm run benchmark:b-trees` reports time, comparisons, heights, and
   simulated page reads/writes for point lookups, range scans, and bulk loads.

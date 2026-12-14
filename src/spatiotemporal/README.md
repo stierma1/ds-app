@@ -186,7 +186,7 @@ each structure. Regression tests pin query cost after mass updates (TPR and
 HR), HR deletion cost, HR `searchDuring` cost, and interval queries after a
 large reference time.
 
-Run `npm run benchmark:phase7-spatiotemporal` for TPR insertion, range,
+Run `npm run benchmark:spatiotemporal` for TPR insertion, range,
 interval, nearest, advance, and validation timings; TPR* insertion and queries;
 historical build, advance/update, past-query, and validation timings; and 3D
 trajectory build, query, and validation timings.

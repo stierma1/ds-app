@@ -270,6 +270,6 @@ kernel.validate();                       // true
 - The same file checks `EpsilonKernel` width on exhaustive two-dimensional
   directions, exact extent and diameter, minimum-enclosing-ball accuracy
   against a brute-force circle, higher-dimensional sampling, and validation.
-- `npm run benchmark:phase6-approximate` compares build, k-NN, box-search, and
+- `npm run benchmark:approximate` compares build, k-NN, box-search, and
   annulus-query times for epsilon 0, 0.1, and 0.5 in 2D, 3D, and 4D against a
   linear scan.

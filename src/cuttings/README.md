@@ -264,7 +264,7 @@ carrying; bad-input rejection; a small 3D cutting and arrangement; deterministic
 cells / r² and sign tests / (n r), corruption detection, 3D); and the cutting tree
 (differential tests against the linear-space tree and brute force in 2D and 3D, values and
 entries, determinism and corruption detection, pinned query work / log³ n and storage). Run
-`npm run benchmark:phase7-cuttings` for cutting build, locate, and validation;
+`npm run benchmark:cuttings` for cutting build, locate, and validation;
 hierarchical build, locate, and validation; partition-tree build, query, count, and
 validation; deterministic cutting size and work ratios; and cutting-tree storage, query
 work, and query time against the kd partition tree.

@@ -207,6 +207,6 @@ kernel.minimumEnclosingBall();
   width directions, exact extent and diameter, a brute-force minimum enclosing
   ball, large three-dimensional sampling, defensive copies, and validation
   failures.
-- `npm run benchmark:phase6-approximate` compares build, k-NN, box-search, and
+- `npm run benchmark:approximate` compares build, k-NN, box-search, and
   annulus-query times at epsilon 0, 0.1, and 0.5 in 2D, 3D, and 4D against a
   linear scan.

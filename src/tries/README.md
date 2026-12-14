@@ -161,7 +161,7 @@ ac.search('ushers');
   including overlapping and empty patterns, rebuilding after `add`, case
   folding, alphabet restrictions, serialization with duplicate patterns, and
   corrupted failure links.
-- `npm run benchmark:phase5-tries` compares insertion, hit and miss lookup,
+- `npm run benchmark:tries` compares insertion, hit and miss lookup,
   prefix enumeration, `longestPrefix`, deletion, and approximate heap growth on
   20,000 random keys. It also compares Aho-Corasick against a brute-force scan
   over 2,000 patterns and a 60,000-character text.

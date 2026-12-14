@@ -201,5 +201,5 @@ octree.nearest([0, 0, 0], 1); // [{ value: 'near', distance: Math.sqrt(14) }]
   3D, duplicate and collinear distributions at a depth limit, linear-versus-PR
   parity, malformed options and payloads, serialization round trips, custom
   metrics, and deliberate structural corruption for `validate()`.
-- `npm run benchmark:phase6-quadtrees` compares build, k-NN, and box-search
+- `npm run benchmark:quadtrees` compares build, k-NN, and box-search
   times against a linear scan for 2D quadtrees and the octree.

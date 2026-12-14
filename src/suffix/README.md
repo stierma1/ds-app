@@ -159,7 +159,7 @@ index.longestCommonSubstring(new SuffixArray('ananasso'));
   BWT inversion, serialization round trips and malformed payloads, alphabet and
   terminator options, fresh-array copies, iterator invalidation after `clear`,
   and deliberate suffix-array, LCP, tree, and FM-index corruption.
-- `npm run benchmark:phase5-suffix` compares SA-IS, prefix doubling, the
+- `npm run benchmark:suffix` compares SA-IS, prefix doubling, the
   Ukkonen tree, `LCPArray`, and `FMIndex` on 2,000, 10,000, and 50,000-character
   texts for construction, search, counting, misses, LCP queries, longest repeat,
   and BWT. It also runs single-character and periodic adversarial texts and

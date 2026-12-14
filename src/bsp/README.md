@@ -225,6 +225,6 @@ const remaining = tree.difference(other);
   by 1e9, a wall through the origin, degenerate polygons, a failing random
   source during `build`, and delete cost with duplicate values and coplanar
   tiles have dedicated tests.
-- `npm run benchmark:phase6-bsp` reports build, traversal, classification,
+- `npm run benchmark:bsp` reports build, traversal, classification,
   height, split, and heap measurements for all four splitters, a CSG chain, and
   `query`, `delete`, and `clip` timings on balanced and degenerate trees.

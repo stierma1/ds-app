@@ -577,10 +577,10 @@ hilbert.validate();                           // true
   nodes than the median build on a benchmark mesh, that the median build sorts
   no more than `n` elements in total, and that every build keeps O(log n)
   height on geometrically spaced centroids.
-- `npm run benchmark:phase6-r-trees` compares incremental and bulk-loaded
+- `npm run benchmark:r-trees` compares incremental and bulk-loaded
   R-trees with both split heuristics against a linear scan for window search and
-  nearest-neighbour queries in 2D and 3D. `npm run benchmark:phase6-r-plus-trees`
+  nearest-neighbour queries in 2D and 3D. `npm run benchmark:r-plus-trees`
   reports the same workloads for the R+-tree,
-  `npm run benchmark:phase6-r-star-trees` compares the R\*-tree with the
-  quadratic R-tree baseline, and `npm run benchmark:phase6-hilbert-r-trees`
+  `npm run benchmark:r-star-trees` compares the R\*-tree with the
+  quadratic R-tree baseline, and `npm run benchmark:hilbert-r-trees`
   compares the Hilbert R-tree with the same baseline.

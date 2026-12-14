@@ -315,5 +315,5 @@ rmq.minimum(2, 5);               // 1
   nested, point, and duplicate intervals, differential-tests the aggregate
   segment tree under point and lazy range updates, and checks the range tree,
   priority search tree, Fenwick tree, sparse table, and RMQ.
-- `npm run benchmark:phase6-interval` compares stabbing, range aggregates,
+- `npm run benchmark:interval` compares stabbing, range aggregates,
   closed key ranges, and three-sided queries against linear scans at two sizes.

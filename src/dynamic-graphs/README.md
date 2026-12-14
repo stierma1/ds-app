@@ -210,5 +210,5 @@ weights, disconnected components, replacement-edge searches, and the
 delete-only sealing rule. It also checks the documented exceptions and the
 validation surface.
 
-Run `npm run benchmark:phase7-dynamic-graphs` for insert, delete, query,
+Run `npm run benchmark:dynamic-graphs` for insert, delete, query,
 forest, shortest-path, validation, and deferred-rebuild measurements.

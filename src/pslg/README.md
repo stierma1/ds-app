@@ -163,5 +163,5 @@ and `TrapezoidalMap` parity with a direct above/below scan including shared
 endpoints and vertical segments. It also corrupts a twin link and a face cycle
 to check `validate()`.
 
-`npm run benchmark:phase6-pslg` reports grid construction, naive and indexed
+`npm run benchmark:pslg` reports grid construction, naive and indexed
 point location, triangulation, trapezoidal-map queries, and overlay times.

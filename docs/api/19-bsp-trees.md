@@ -155,5 +155,5 @@ a 100 KB stack for `clip` and `union`). Randomized CSG chains on integer boxes
 (coplanar, touching, and nested faces) check exact volume, closure, and
 `classify` against the composed membership predicate; random rays check that
 `back-to-front` is a painter's order. CSG fragment counts are not checked.
-Run `npm run benchmark:phase6-bsp` for build, traversal, classification, height,
+Run `npm run benchmark:bsp` for build, traversal, classification, height,
 split, and CSG measurements.

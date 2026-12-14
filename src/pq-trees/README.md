@@ -171,7 +171,7 @@ overflow), argument validation on null trees, linear degree scaling in
 planarity, O(V + E) clique extraction on many small cliques, and rejection of
 non-planar rotation systems.
 
-Run `npm run benchmark:phase7-pq-trees` for PQ reductions, PC reductions,
+Run `npm run benchmark:pq-trees` for PQ reductions, PC reductions,
 frontier counting, consecutive-ones ordering, interval-graph recognition
 (random intervals and 4096 disjoint `K8`s), and planarity on a 36×36 grid and
 on wheels with 1000 and 100 000 spokes.

@@ -179,5 +179,5 @@ rejection, exercises serialization round-trips and malformed payloads,
 corrupts a timestamp or version parent to confirm `validate()` reports it,
 measures nodes copied per update, and pins adversarial cases (keys in treap
 priority order, repeated pops of one old deque version). Run
-`npm run benchmark:phase7-persistent` for build, read, update, deletion,
+`npm run benchmark:persistent` for build, read, update, deletion,
 validation, version-history, and branching measurements.

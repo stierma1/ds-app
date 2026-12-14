@@ -123,5 +123,5 @@ or the new key is not strictly smaller.
 `tests/unit/integer-keys.test.ts` differential-tests all three mutable maps
 against a sorted `Map` over randomized operations, covers 32-bit boundary keys,
 range inclusivity, serialization, invalid payloads, and corruption detection.
-Run `npm run benchmark:phase7-integer-keys` for build, lookup, predecessor,
+Run `npm run benchmark:integer-keys` for build, lookup, predecessor,
 successor, deletion, validation, static-build, and priority-queue timings.

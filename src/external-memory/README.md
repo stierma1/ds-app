@@ -228,6 +228,6 @@ against the sorting bound as `n`, `B`, and `M` vary, logarithmic height at
 `c (log_B n + k/B)` on scattered layouts, amortized update transfers and
 space after many inserts and deletes, a brute-force fuzz at `B = 1..6`, stable external sorting beyond `M` with comparator failures, and the
 documented argument errors. Run
-`npm run benchmark:phase7-external-memory` for buffer-tree, queue, interval,
+`npm run benchmark:external-memory` for buffer-tree, queue, interval,
 three-sided, and sort timings plus transfer counts across block sizes,
 including reads against `log_B n + k/B` for results scattered one per leaf.

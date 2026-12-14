@@ -195,5 +195,5 @@ coefficients. It also checks the right-limit tie rules, event counting,
 argument errors, and corruption detection for a stale order, a wrong tournament
 winner, a violated heap, a wrong hull, and a missing certificate.
 
-Run `npm run benchmark:phase7-kinetic` for insertion, advancement, validation,
+Run `npm run benchmark:kinetic` for insertion, advancement, validation,
 event-count, and hull-size measurements on linear motion.

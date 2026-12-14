@@ -154,5 +154,5 @@ transfers of searches, PMA and B-tree updates, and `funnelSort` against their
 bounds and across block sizes, compares `funnelSort` on random, sorted,
 reversed, duplicate-heavy, and string input, and covers serialization,
 corruption detection, and iterator invalidation. Run
-`npm run benchmark:phase7-cache-oblivious` for build, search, range, rebalance,
+`npm run benchmark:cache-oblivious` for build, search, range, rebalance,
 heap, and sort timings plus transfer counts across block sizes.
