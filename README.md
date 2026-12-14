@@ -146,6 +146,244 @@ Every ordered tree passes one shared ordered-map conformance suite.
 `core` (`ds-app/core`) holds the shared comparators, iterator helpers, error
 types, invariant helpers, and the seeded PRNG.
 
+### Practical or teaching?
+
+The book covers both workhorse structures and structures that matter mainly
+for teaching or for theoretical bounds. This table marks each one:
+
+- **Practical**: a reasonable choice for real workloads today. *Uses* lists
+  typical applications.
+- **Teaching/theory**: worth studying, or important for asymptotic results,
+  but rarely the best choice in practice.
+
+*Superseded by* names what is usually used instead, when something has
+replaced it. Pure algorithms (traversals, shortest paths, flows, sorts) are
+left out, except where the module exposes them as a structure.
+
+#### Fundamental structures
+
+| Module | Structure | Status | Superseded by | Uses |
+|--------|-----------|--------|---------------|------|
+| `lists` | Array list (dynamic array) | Practical | — | Default sequence, stacks, buffers |
+| | Singly linked list | Practical | — | Free lists, intrusive queues, hash chains |
+| | Doubly linked list | Practical | — | LRU caches, O(1) removal by handle |
+| | Circular linked list | Practical | — | Round-robin scheduling, rings of buffers |
+| | Sorted list | Teaching/theory | Balanced trees, skip lists, sorted arrays | — |
+| | Cursor list (array-backed links) | Practical | — | Linked lists in arenas or pools without per-node allocation |
+| | XOR-linked list | Teaching/theory | Doubly linked list (the saving is minor, and it defeats GC and debuggers) | — |
+| | Ring-buffer deque | Practical | — | Queues, sliding windows, BFS frontiers, I/O buffers |
+| | Order-maintenance list | Practical | — | Order queries in persistent and incremental structures, sequence CRDTs |
+| | Generalized list | Teaching/theory | Nested arrays, trees, JSON | — |
+| | Orthogonal list (sparse matrix) | Teaching/theory | CSR/CSC sparse formats | — |
+| `trees` | Binary and n-ary trees | Practical | — | ASTs, DOMs, file hierarchies |
+| | Threaded tree | Teaching/theory | Parent pointers or an explicit stack | — |
+| | Binary search tree (unbalanced) | Teaching/theory | Balanced trees, treaps | — |
+| | Static LCA (Euler tour + RMQ) | Practical | — | Phylogenetics, merge bases, tree-distance queries |
+| | Binary lifting | Practical | — | LCA and k-th ancestor queries |
+| `graphs` | Adjacency list | Practical | — | Sparse graphs: networks, dependencies, road maps |
+| | Adjacency matrix | Practical | — | Dense or small graphs, Floyd–Warshall |
+
+#### Hashing and sets
+
+| Module | Structure | Status | Superseded by | Uses |
+|--------|-----------|--------|---------------|------|
+| `hash-tables` | Separate chaining | Practical | — | General maps (Java `HashMap`, C++ `unordered_map`) |
+| | Linear probing | Practical | — | Fast cache-friendly maps (the basis of Swiss tables) |
+| | Quadratic probing | Practical | — | Open-addressing maps that resist clustering |
+| | Double hashing | Teaching/theory | Linear probing and Robin Hood (better cache locality) | — |
+| | Coalesced hashing | Teaching/theory | Open addressing, Robin Hood | — |
+| | Robin Hood hashing | Practical | — | High-load-factor maps with low probe variance |
+| | Cuckoo hashing | Practical | — | Worst-case O(1) lookups, network and hardware tables |
+| | Universal hashing | Practical | — | Hash families that resist adversarial inputs, sketches |
+| | Perfect hashing (static) | Practical | Modern minimal perfect hashing (CHD, BBHash, PTHash) is more compact | Keyword tables, static lookup tables |
+| | Extendible hashing | Practical | Mostly B+-trees and LSM-trees | Disk-based hash indexes |
+| | Dynamic (linear) hashing | Practical | — | Database hash indexes (Berkeley DB, PostgreSQL) |
+| | Ordered hash map | Practical | — | Insertion-ordered maps (JS `Map`, Python `dict`) |
+| `sets` | Set ADT, bitset | Practical | — | Membership, flags, bitmap indexes |
+| | Union-find, quick-find and quick-union | Teaching/theory | Weighted union-find with path compression | — |
+| | Union-find, weighted with path compression | Practical | — | Kruskal's MST, connected components, image labeling |
+| | Interval set | Practical | — | Calendars, IP ranges, allocators |
+| | Bloom filter | Practical | — | LSM-tree SSTable filters, cache admission, dedup |
+| | Counting Bloom filter | Practical | Often cuckoo filters | Filters that need deletion |
+| | Partitioned Bloom filter | Practical | — | Parallel or hardware filters |
+| | Scalable Bloom filter | Practical | — | Filters for sets of unknown size |
+| | Cuckoo filter | Practical | — | Filters with deletion and low false-positive rates |
+| | k-way merge over sorted runs | Practical | — | External sort, merging posting lists, LSM compaction |
+
+#### Priority queues
+
+| Module | Structure | Status | Superseded by | Uses |
+|--------|-----------|--------|---------------|------|
+| `leftist-trees` | Leftist heap (height- and weight-biased; min, max, double-ended) | Teaching/theory | Pairing heap, or a binary heap when meld isn't needed | — |
+| `skew-heaps` | Skew heap | Teaching/theory | Pairing heap | — |
+| `heaps` | Binary heap | Practical | — | Schedulers, top-k, Dijkstra, heapsort |
+| | d-ary heap | Practical | — | Cache-friendlier priority queues, Dijkstra |
+| | Pairing heap | Practical | — | Meldable heaps, fast decrease-key in practice |
+| | Binomial heap | Teaching/theory | Pairing heap | — |
+| | Fibonacci heap | Teaching/theory | Pairing or binary heaps (Fibonacci heaps give the theoretical Dijkstra and Prim bounds) | — |
+| | Indexed heap with decrease-key | Practical | — | Dijkstra, Prim, event updates |
+| | Bucket queue | Practical | — | Small integer priorities: Dial's algorithm, graph degeneracy |
+| | Radix heap | Practical | — | Monotone integer keys, such as Dijkstra with integer weights |
+| | Calendar queue | Practical | — | Discrete-event simulation |
+| | Hierarchical timing wheel | Practical | — | OS and network timers (Linux, Kafka, Netty) |
+| `depq` | Min-max heap | Practical | — | Double-ended priority queues, bounded top-k from both ends |
+| | Deap | Teaching/theory | Min-max heap, interval heap | — |
+| | Interval heap | Practical | — | Double-ended priority queues, external quicksort buffers |
+| | Symmetric min-max heap | Teaching/theory | Interval heap | — |
+| `mwpl-trees` | Huffman coding | Practical | — | DEFLATE, JPEG, entropy coding |
+| | Adaptive Huffman coding | Teaching/theory | Adaptive arithmetic coding, ANS | — |
+| | Length-limited Huffman (package-merge) | Practical | — | Codecs that cap code lengths (DEFLATE, zstd, Brotli) |
+| | Hu–Tucker optimal alphabetic tree | Teaching/theory | Garsia–Wachs (same result, simpler) | — |
+| | Minimum weighted path length tree | Teaching/theory | Balanced or self-adjusting trees | — |
+
+#### Search trees
+
+| Module | Structure | Status | Superseded by | Uses |
+|--------|-----------|--------|---------------|------|
+| `balanced-trees` | AVL tree | Practical | — | Read-heavy ordered maps |
+| | Red-black tree | Practical | — | Ordered maps (`std::map`, Java `TreeMap`, the Linux kernel) |
+| | Weight-balanced tree (BB[α]) | Practical | — | Functional ordered sets with fast join/split (Haskell `Data.Map`) |
+| `finger-search-trees` | Level-linked (2,4)-tree | Teaching/theory | B-trees, skip lists | — |
+| | Finger treap | Teaching/theory | Treaps with join/split | — |
+| `splay-trees` | Bottom-up splay tree | Teaching/theory | Top-down splay tree | — |
+| | Top-down splay tree | Practical | — | Caches with access locality, memory-region maps, ropes |
+| `randomized` | Treap | Practical | — | Simple balanced BST with split/join, implicit sequences |
+| | Randomized BST | Teaching/theory | Treap | — |
+| | Skip list | Practical | — | Redis sorted sets, LSM memtables, concurrent ordered maps |
+| | Randomized meldable heap | Teaching/theory | Pairing heap | — |
+| `b-trees` | B-tree | Practical | — | Filesystems, databases |
+| | B+-tree | Practical | — | Database indexes, range scans |
+| | B*-tree | Practical | Usually folded into B+-tree implementations | Filesystem catalogs (HFS+) |
+| | 2-3-4 tree | Teaching/theory | Red-black tree (equivalent) | — |
+
+#### String indexes
+
+| Module | Structure | Status | Superseded by | Uses |
+|--------|-----------|--------|---------------|------|
+| `tries` | Standard trie | Practical | — | Autocomplete, small-alphabet dictionaries |
+| | Compressed trie | Practical | — | Prefix maps, routing tables |
+| | Patricia trie | Practical | — | IP longest-prefix match, kernel radix trees |
+| | Ternary search trie | Practical | — | Autocomplete, spell-check dictionaries |
+| | Double-array trie | Practical | — | Compact static dictionaries, morphological analyzers |
+| | Aho–Corasick automaton | Practical | — | Multi-pattern search: `grep -F`, intrusion detection, antivirus |
+| `suffix` | Suffix array (SA-IS) | Practical | — | Genome indexing, compression, full-text search |
+| | Suffix array (prefix doubling) | Teaching/theory | SA-IS, libdivsufsort | — |
+| | Suffix tree (Ukkonen) | Teaching/theory | Suffix array + LCP, FM-index (far less memory) | — |
+| | LCP array (Kasai) | Practical | — | Repeat finding, suffix-tree emulation |
+| | FM-index | Practical | — | Read alignment (BWA, Bowtie), compressed full-text search |
+| | Burrows–Wheeler transform | Practical | — | Compression (bzip2), FM-index |
+
+#### Spatial and geometric structures
+
+| Module | Structure | Status | Superseded by | Uses |
+|--------|-----------|--------|---------------|------|
+| `spatial` | k-d tree | Practical | — | Low-dimensional k-NN, point clouds, range queries |
+| | d-dimensional range tree | Teaching/theory | k-d trees, R-trees (less space) | — |
+| | Vantage-point tree | Practical | — | Similarity search in general metric spaces |
+| | Metric tree | Practical | — | k-NN in metric spaces |
+| | Ball tree | Practical | — | k-NN in moderate dimensions (scikit-learn) |
+| | Cover tree | Practical | — | k-NN with guarantees on intrinsically low-dimensional data |
+| | Spatial hash | Practical | — | Particles, game broad phase, neighbor search |
+| `pslg` | DCEL planar graph | Practical | — | Mesh and map topology, overlay |
+| | Slab point location | Teaching/theory | Trapezoidal map (O(n) vs O(n²) space) | — |
+| | Trapezoidal map | Practical | — | Point location in planar subdivisions |
+| | Ear-clipping triangulation | Practical | — | Polygon rendering and filling (earcut) |
+| | Segment intersection, overlay | Practical | — | GIS overlay, CAD |
+| `interval-trees` | Centered interval tree | Practical | — | Static stabbing queries, genomic intervals |
+| | Augmented interval tree | Practical | — | Dynamic interval overlap: schedulers, kernel memory maps |
+| | Segment tree (lazy propagation) | Practical | — | Range update and range query aggregates |
+| | 1D range tree | Teaching/theory | Balanced BST range iteration | — |
+| | d-dimensional range tree | Teaching/theory | k-d trees, R-trees | — |
+| | Priority search tree | Teaching/theory | k-d trees, R-trees for 3-sided queries | — |
+| | Fenwick tree | Practical | — | Prefix sums, frequency tables, arithmetic coding |
+| | Sparse table, RMQ | Practical | — | Static range minimum, LCA |
+| `quadtrees` | Point quadtree | Teaching/theory | k-d tree, PR quadtree | — |
+| | PR quadtree | Practical | — | 2D games, Barnes–Hut, spatial indexing |
+| | Region quadtree | Practical | — | Image compression, terrain level of detail |
+| | Linear quadtree | Practical | — | Map tiles, Morton-order indexes |
+| | Octree | Practical | — | Voxels, point clouds, 3D Barnes–Hut |
+| `bsp` | BSP tree | Practical | Z-buffer + BVH for visibility ordering | CSG modeling, polygon clipping |
+| `r-trees` | R-tree (quadratic and linear splits) | Practical | R*-tree for most dynamic workloads | Spatial database indexes |
+| | R+-tree | Teaching/theory | R*-tree | — |
+| | R*-tree | Practical | — | Spatial indexes (SQLite, Boost.Geometry) |
+| | Hilbert R-tree | Practical | — | Dynamic spatial indexes with good packing |
+| | STR tree (packed) | Practical | — | Static spatial indexes (JTS, Shapely) |
+| | BVH | Practical | — | Ray tracing, collision broad phase |
+| `approximate` | BBD tree | Teaching/theory | k-d trees with ε search; graph-based ANN (HNSW) in high dimensions | — |
+| | Approximate k-d tree | Practical | — | Approximate nearest neighbor (FLANN-style) |
+| | Annulus index | Teaching/theory | — | — |
+| | ε-kernel (core-sets) | Teaching/theory | — | — |
+
+#### Advanced structures
+
+| Module | Structure | Status | Superseded by | Uses |
+|--------|-----------|--------|---------------|------|
+| `dynamic-trees` | Link-cut tree | Teaching/theory | Push-relabel flow without dynamic trees is faster in practice | — |
+| | Euler tour tree | Teaching/theory | — | — |
+| | Top tree | Teaching/theory | — | — |
+| `succinct` | Rank/select bit vector | Practical | — | Succinct indexes, FM-indexes, bitmap indexes |
+| | Elias–Fano sequence | Practical | — | Posting lists, monotone integer sequences |
+| | Wavelet tree | Practical | Wavelet matrix for large alphabets | FM-indexes, rank/select over sequences |
+| | Wavelet matrix | Practical | — | Large-alphabet rank/select, compressed text indexes |
+| | Balanced-parentheses tree | Practical | — | Succinct XML/JSON and tree indexes |
+| | LOUDS tree | Practical | — | Compact static tries (marisa-trie, input-method dictionaries) |
+| `integer-keys` | van Emde Boas tree | Teaching/theory | Hash tables, B-trees, radix trees on machine words | — |
+| | X-fast trie | Teaching/theory | Y-fast trie (and the same practical alternatives) | — |
+| | Y-fast trie | Teaching/theory | Hash tables, B-trees, radix trees | — |
+| | Fusion tree | Teaching/theory | B-trees, radix trees | — |
+| | Integer priority queue | Teaching/theory | Radix heap, bucket queue | — |
+| `persistent` | Persistent list | Practical | — | Functional programming, immutable sharing |
+| | Persistent vector | Practical | — | Immutable collections (Clojure, Immutable.js) |
+| | Persistent deque | Practical | — | Functional queues |
+| | Persistent map | Practical | — | Immutable state, undo/redo, snapshots |
+| | Partially persistent map (fat node / node copying) | Teaching/theory | Path-copying persistent maps | — |
+| | Fully persistent map (node splitting) | Teaching/theory | Path-copying persistent maps | — |
+| `dynamic-graphs` | Incremental connectivity | Practical | — | Online union-find, network merges |
+| | Decremental forest connectivity | Teaching/theory | — | — |
+| | Dynamic connectivity | Teaching/theory | Recomputation, or offline divide-and-conquer | — |
+| | Dynamic MSF | Teaching/theory | Recomputation | — |
+| | Frederickson MSF | Teaching/theory | Dynamic MSF via dynamic connectivity | — |
+| | Incremental SSSP | Practical | — | Routing updates after edge changes, incremental builds |
+| | Dynamic APSP | Teaching/theory | Recomputation or distance oracles | — |
+| `cache-oblivious` | vEB-layout tree | Teaching/theory | Eytzinger or B-tree layouts for static search | — |
+| | Packed memory array | Practical | — | Sorted arrays with fast inserts, dynamic graph storage (PCSR) |
+| | Cache-oblivious B-tree | Teaching/theory | Tuned B-trees, B^ε-trees | — |
+| | Funnel heap | Teaching/theory | Binary/d-ary heaps, external priority queues | — |
+| | Funnelsort | Teaching/theory | Tuned multiway mergesort | — |
+| | Simulated block model | Teaching/theory | — | — |
+| `kinetic` | Kinetic sorted list, tournament, heap, convex hull | Teaching/theory | Time-stepped simulation with rebuilds | — |
+| `pq-trees` | PQ-tree | Practical | — | Consecutive-ones testing (genome mapping, seriation) |
+| | PC-tree | Practical | — | Circular-ones testing, planarity |
+| | Interval graph recognition | Practical | — | Scheduling, physical mapping |
+| | Planarity testing (embedding or Kuratowski) | Practical | — | Graph drawing, circuit layout |
+| `spatiotemporal` | TPR-tree | Teaching/theory | TPR*-tree; grids rebuilt each period in practice | — |
+| | TPR*-tree | Teaching/theory | Grids rebuilt each period | — |
+| | Historical R-tree | Teaching/theory | MV3R-tree, temporal databases | — |
+| | 3D R-tree (time as a dimension) | Practical | — | Trajectory and time-range indexing |
+| `external-memory` | Buffer tree | Teaching/theory | B^ε-trees, LSM-trees | — |
+| | External priority queue | Practical | — | Large Dijkstra, time-forward processing |
+| | External interval tree | Teaching/theory | — | — |
+| | External priority search tree | Teaching/theory | — | — |
+| | External sort | Practical | — | Sorting data larger than memory, bulk loading |
+| `string-search` | Knuth–Morris–Pratt | Teaching/theory | Two-Way, Boyer–Moore family | — |
+| | Boyer–Moore | Practical | — | Long-pattern search (GNU grep) |
+| | Boyer–Moore–Horspool | Practical | — | General substring search (`memmem`) |
+| | Sunday | Practical | — | Short-text substring search |
+| | Rabin–Karp | Practical | — | Multi-pattern and plagiarism detection, rolling hashes (rsync) |
+| | Z algorithm | Teaching/theory | — | — |
+| | Shift-Or (bitap) | Practical | — | Fuzzy and short-pattern matching (agrep) |
+| | Two-Way | Practical | — | Constant-space substring search (glibc `strstr`, Rust `str::find`) |
+| `distance-oracles` | Thorup–Zwick oracle | Teaching/theory | Landmark/ALT, contraction hierarchies | — |
+| | Landmark oracle | Practical | — | Route planning (ALT), social-network distance estimates |
+| | Greedy spanner | Practical | — | Sparse network design, geometric spanners |
+| | Baswana–Sen spanner | Teaching/theory | Greedy spanner (sparser) | — |
+| `cuttings` | (1/r)-cutting | Teaching/theory | — | — |
+| | Hierarchical cutting | Teaching/theory | Trapezoidal maps in 2D; direct classification | — |
+| | Partition tree (linear space) | Practical | — | Triangle and simplex range counting and reporting |
+| | Cutting partition tree (polylog query) | Teaching/theory | Partition tree, k-d tree, BVH (polylog queries only pay off where O(n^d) space is unaffordable) | — |
+| `online-dictionaries` | LCP tree | Teaching/theory | Tries, prefix-compressed B-trees | — |
+| | String B-tree | Teaching/theory | Prefix-compressed B+-trees, LSM-trees | — |
+
 ### Known performance gaps
 
 These are known shortfalls against the bounds in `docs/api/`. They are deferred
