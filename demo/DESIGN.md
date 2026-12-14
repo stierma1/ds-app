@@ -6,7 +6,7 @@ root `tsconfig.json`, `tests/`) is never modified, and the demo adds **no runtim
 dependencies**.
 
 - Scope: README phases **1–7**. All seven phases are complete: every module is at its expected
-  count (197 structures across 38 modules), including the Phase 6 geometry indexes in `spatial`,
+  count (198 structures across 38 modules), including the Phase 6 geometry indexes in `spatial`,
   `pslg`, `interval-trees`, `quadtrees`, `bsp`, `r-trees` and `approximate`, and the fourteen
   Phase 7 modules from `cache-oblivious` to `succinct` plus the `suffix` FM-index.
 - UI: vanilla TypeScript + CSS. No framework.
@@ -107,16 +107,16 @@ demo/
 | **W1** (done) | `lists/` (15 remaining; keep `array-list.ts`), `trees/` (4), `graphs/` (4) | 23 | 0 |
 | **W2** (done) | `hash-tables/` (13), `sets/` (12) | 25 | 0 |
 | **W3** (done) | `heaps/` (11), `leftist-trees/` (3), `skew-heaps/` (2) | 16 | 0 |
-| **W4** (done) | `depq/` (7), `mwpl-trees/` (4) | 11 | 0 |
+| **W4** (done) | `depq/` (7), `mwpl-trees/` (5) | 12 | 0 |
 | **W5** (done) | `balanced-trees/` (3), `splay-trees/` (2), `randomized/` (4), `finger-search-trees/` (2) | 11 | 0 |
 | **W6** (done) | `b-trees/` (4), `tries/` (6), `suffix/` (3) | 13 | 0 |
 | **W7** (done) | `spatial/` (7: kd-tree, range-tree, vantage-point, metric, ball, cover, spatial hash) | 7 | 0 |
 | **W8** (done) | `pslg/` (2), `interval-trees/` (10), `quadtrees/` (4), `bsp/` (1), `r-trees/` (6), `approximate/` (4) | 27 | 0 |
 | **W9** (done) | `cache-oblivious/` (5), `cuttings/` (3), `distance-oracles/` (2), `dynamic-graphs/` (7), `dynamic-trees/` (3), `external-memory/` (5), `integer-keys/` (5), `kinetic/` (4), `online-dictionaries/` (2), `persistent/` (6), `pq-trees/` (2), `spatiotemporal/` (4), `string-search/` (8), `succinct/` (6), plus the fourth `suffix/` structure (`fm-index`) | 63 | 0 |
-| **Total** | 38 modules | **197** | **0** |
+| **Total** | 38 modules | **198** | **0** |
 
 W9 is the largest batch (the 14 Phase 7 modules plus the FM-index). W1 carried all of Phase 1
-alongside the reference adapter. Targets sum to 197: W0's reference is counted once, inside W1's
+alongside the reference adapter. Targets sum to 198: W0's reference is counted once, inside W1's
 23 remaining, and W9's 63 includes the +1 for `suffix`'s FM-index (14 modules × their targets = 62,
 plus 1).
 

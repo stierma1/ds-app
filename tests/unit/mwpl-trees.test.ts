@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   AdaptiveHuffmanCode,
+  GarsiaWachsCode,
   HuffmanCode,
   HuTuckerCode,
   LengthLimitedHuffman,
@@ -224,38 +225,70 @@ test("LengthLimitedHuffman rejects infeasible and invalid limits", () => {
   }
 });
 
-test("HuTuckerCode preserves symbol order and matches the alphabetic optimum", () => {
-  const random = seeded(0x9abc);
-  for (let trial = 0; trial < 700; trial++) {
-    const count = 1 + Math.floor(random() * 9);
-    const symbols = alphabetOf(count);
-    const weights = symbols.map(() => 1 + Math.floor(random() * 15));
-    const frequencies = new Map(symbols.map((symbol, index) => [symbol, weights[index] as number]));
-    const code = HuTuckerCode.fromFrequencies(frequencies);
-    assert.equal(code.weightedPathLength, bruteAlphabetic(weights), `weights ${weights.join(",")}`);
-    assert.equal(code.validate(), true);
+const alphabeticBuilders = [
+  { name: "HuTuckerCode", build: <S extends string>(map: Map<S, number>) => HuTuckerCode.fromFrequencies(map) },
+  { name: "GarsiaWachsCode", build: <S extends string>(map: Map<S, number>) => GarsiaWachsCode.fromFrequencies(map) },
+] as const;
 
+for (const { name, build } of alphabeticBuilders) {
+  test(`${name} preserves symbol order and matches the alphabetic optimum`, () => {
+    const random = seeded(0x9abc);
+    for (let trial = 0; trial < 700; trial++) {
+      const count = 1 + Math.floor(random() * 9);
+      const symbols = alphabetOf(count);
+      const weights = symbols.map(() => 1 + Math.floor(random() * 15));
+      const frequencies = new Map(symbols.map((symbol, index) => [symbol, weights[index] as number]));
+      const code = build(frequencies);
+      assert.equal(code.weightedPathLength, bruteAlphabetic(weights), `weights ${weights.join(",")}`);
+      assert.equal(code.validate(), true);
+
+      const words = symbols.map((symbol) => code.codes().get(symbol) as string);
+      for (let index = 1; index < words.length; index++) {
+        assert.equal((words[index - 1] as string) < (words[index] as string), true);
+      }
+      assert.deepEqual(code.decode(code.encode(symbols)), symbols);
+    }
+  });
+
+  test(`${name} handles equal weights and single symbols`, () => {
+    const symbols = alphabetOf(6);
+    const code = build(new Map(symbols.map((symbol) => [symbol, 1])));
+    assert.equal(code.validate(), true);
     const words = symbols.map((symbol) => code.codes().get(symbol) as string);
     for (let index = 1; index < words.length; index++) {
       assert.equal((words[index - 1] as string) < (words[index] as string), true);
     }
-    assert.deepEqual(code.decode(code.encode(symbols)), symbols);
+
+    const single = build(new Map([["x", 4]]));
+    assert.deepEqual([...single.codes()], [["x", "0"]]);
+    assert.equal(single.weightedPathLength, 4);
+    assert.equal(single.validate(), true);
+  });
+}
+
+test("HuTuckerCode and GarsiaWachsCode agree on cost, including heavy ties", () => {
+  const random = seeded(0x4a17);
+  for (let trial = 0; trial < 500; trial++) {
+    const count = 1 + Math.floor(random() * 40);
+    const symbols = Array.from({ length: count }, (_, index) => `s${String(index).padStart(2, "0")}`);
+    const spread = trial % 2 === 0 ? 3 : 1000;
+    const frequencies = new Map(symbols.map((symbol) => [symbol, 1 + Math.floor(random() * spread)]));
+    const hu = HuTuckerCode.fromFrequencies(frequencies);
+    const gw = GarsiaWachsCode.fromFrequencies(frequencies);
+    assert.equal(hu.weightedPathLength, gw.weightedPathLength, [...frequencies.values()].join(","));
+    assert.equal(hu.validate(), true);
+    assert.equal(gw.validate(), true);
   }
 });
 
-test("HuTuckerCode handles equal weights and single symbols", () => {
-  const symbols = alphabetOf(6);
-  const code = HuTuckerCode.fromFrequencies(new Map(symbols.map((symbol) => [symbol, 1])));
-  assert.equal(code.validate(), true);
-  const words = symbols.map((symbol) => code.codes().get(symbol) as string);
-  for (let index = 1; index < words.length; index++) {
-    assert.equal((words[index - 1] as string) < (words[index] as string), true);
-  }
-
-  const single = HuTuckerCode.fromFrequencies(new Map([["x", 4]]));
-  assert.deepEqual([...single.codes()], [["x", "0"]]);
-  assert.equal(single.weightedPathLength, 4);
-  assert.equal(single.validate(), true);
+test("HuTuckerCode and GarsiaWachsCode reach the A–Z English-letter optimum", () => {
+  const table = new Map([
+    ["a", 82], ["b", 15], ["c", 28], ["d", 43], ["e", 127], ["f", 22], ["g", 20], ["h", 61],
+    ["i", 70], ["l", 40], ["m", 24], ["n", 67], ["o", 75], ["p", 19], ["r", 60], ["s", 63],
+    ["t", 91], ["u", 28], ["w", 20], ["y", 20],
+  ]);
+  assert.equal(HuTuckerCode.fromFrequencies(table).weightedPathLength, 4027);
+  assert.equal(GarsiaWachsCode.fromFrequencies(table).weightedPathLength, 4027);
 });
 
 test("AdaptiveHuffmanCode starts at a single NYT and covers the alphabet", () => {

@@ -1,5 +1,6 @@
 import {
   AdaptiveHuffmanCode,
+  GarsiaWachsCode,
   HuffmanCode,
   HuTuckerCode,
   LengthLimitedHuffman,
@@ -36,6 +37,7 @@ const factories: StaticFactory[] = [
     create: () => LengthLimitedHuffman.fromFrequencies(frequencies, 12),
   },
   { name: "HuTuckerCode", create: () => HuTuckerCode.fromFrequencies(frequencies) },
+  { name: "GarsiaWachsCode", create: () => GarsiaWachsCode.fromFrequencies(frequencies) },
 ];
 
 const rows: Array<Record<string, string | number>> = [];

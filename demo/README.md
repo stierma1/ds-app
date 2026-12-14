@@ -95,7 +95,7 @@ path-parent pointers and the auxiliary decomposition table.
 
 ## What is implemented
 
-All seven phases are complete: **197 / 197 structures registered across 38 modules**, every module
+All seven phases are complete: **198 / 198 structures registered across 38 modules**, every module
 at its target, so the sidebar shows `n/n` for each one. The counts below are the ones
 `registryStats()` reports at runtime; the demo derives its coverage badges from that function
 rather than from hand-maintained numbers.
@@ -111,7 +111,7 @@ rather than from hand-maintained numbers.
 | leftist-trees | 3 |
 | skew-heaps | 2 |
 | depq | 7 |
-| mwpl-trees | 4 |
+| mwpl-trees | 5 |
 | balanced-trees | 3 |
 | splay-trees | 2 |
 | randomized | 4 |
@@ -140,7 +140,7 @@ rather than from hand-maintained numbers.
 | spatiotemporal | 4 |
 | string-search | 8 |
 | succinct | 6 |
-| **total** | **197 registered / 197 expected** |
+| **total** | **198 registered / 198 expected** |
 
 Every module in the sidebar is fully populated with adapters, covering each public structure plus
 the algorithm functions (for example, the 27 graph algorithms). Phase 6 adds the geometry and

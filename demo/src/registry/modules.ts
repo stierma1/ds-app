@@ -159,8 +159,8 @@ export const MODULES: readonly ModuleManifest[] = [
     phase: 3,
     title: "Prefix Codes",
     blurb:
-      "Huffman, adaptive Huffman, length-limited Huffman and Hu–Tucker optimal alphabetic codes.",
-    expected: 4,
+      "Huffman, adaptive Huffman, length-limited Huffman, and Hu–Tucker and Garsia–Wachs optimal alphabetic codes.",
+    expected: 5,
     owner: "W4",
   },
   {

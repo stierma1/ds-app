@@ -91,7 +91,7 @@ generic contract is in [`docs/api/`](./docs/api/README.md).
 | 5 | `skew-heaps` | Self-adjusting meldable heap with recursive and iterative meld. |
 | 6 | `heaps` | Binary and d-ary heaps, pairing, binomial, and Fibonacci heaps, indexed heaps with decrease-key, bucket queue and radix heap, calendar queue and hierarchical timing wheel. |
 | 7 | `depq` | Double-ended priority queues: min-max heap, deap, interval heap, symmetric variants. |
-| 13 | `mwpl-trees` | Huffman, adaptive Huffman, and length-limited Huffman coding, Hu-Tucker optimal alphabetic trees, minimum weighted path length trees. |
+| 13 | `mwpl-trees` | Huffman, adaptive Huffman, and length-limited Huffman coding, Hu-Tucker and Garsia–Wachs optimal alphabetic trees, minimum weighted path length trees. |
 
 ### Search trees
 
@@ -234,6 +234,7 @@ left out, except where the module exposes them as a structure.
 | | Adaptive Huffman coding | Teaching/theory | Adaptive arithmetic coding, ANS | — |
 | | Length-limited Huffman (package-merge) | Practical | — | Codecs that cap code lengths (DEFLATE, zstd, Brotli) |
 | | Hu–Tucker optimal alphabetic tree | Teaching/theory | Garsia–Wachs (same result, simpler) | — |
+| | Garsia–Wachs optimal alphabetic tree | Practical | — | Order-preserving codes for sorted keys, optimal alphabetic search trees |
 | | Minimum weighted path length tree | Teaching/theory | Balanced or self-adjusting trees | — |
 
 #### Search trees

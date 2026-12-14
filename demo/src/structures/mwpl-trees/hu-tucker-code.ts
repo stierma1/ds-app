@@ -1,5 +1,5 @@
 /**
- * HuTuckerCode — the optimal *alphabetic* prefix code, built with the Garsia–Wachs construction.
+ * HuTuckerCode — the optimal *alphabetic* prefix code, built with the three Hu–Tucker phases.
  *
  * The extra teaching point over Huffman: the input map's order is the required alphabetical order,
  * and the resulting codewords sort in exactly that order, so the tree's leaves read left to right in
@@ -81,11 +81,11 @@ export const huTuckerCode = defineStructure<HuTuckerCode<string>>({
     family: "Prefix code (optimal alphabetic)",
     state: "plain",
     summary:
-      "An optimal alphabetic prefix code: codewords are assigned in symbol order so they sort alphabetically, with the same leaf depths as the Hu–Tucker algorithm, built here with Garsia–Wachs.",
+      "An optimal alphabetic prefix code: codewords are assigned in symbol order so they sort alphabetically, built by the Hu–Tucker algorithm: combine minimum compatible pairs, read off leaf levels, recombine alphabetically.",
     useCases:
-      "Choose Hu–Tucker when the code must preserve order, not just minimize bits: alphabetic codes let a decoder compare codewords as binary strings in symbol order, which is what ordered dictionaries, range scans and some database and search formats need. A plain Huffman code is cheaper or equal in weighted path length but permutes the alphabet, so it cannot support ordered lookup without an auxiliary table. Compared with the original Hu–Tucker algorithm, the Garsia–Wachs construction used here produces the same leaf depths with much simpler code, which is why most implementations reach for it. The trade-offs are a heavier build than Huffman (the implementation here is O(n²) worst case rather than the O(n log n) a balanced Garsia–Wachs sequence would give), a weighted path length that can exceed Huffman's by a small margin, and the sharp requirement that the frequency map's insertion order is the alphabetic order. Use plain Huffman when order does not matter, and the length-limited variant when the decoder's table size, not order, is the constraint.",
+      "Choose Hu–Tucker when the code must preserve order, not just minimize bits: alphabetic codes let a decoder compare codewords as binary strings in symbol order, which is what ordered dictionaries, range scans and some database and search formats need. A plain Huffman code is cheaper or equal in weighted path length but permutes the alphabet, so it cannot support ordered lookup without an auxiliary table. Garsia–Wachs (the next page) reaches the same optimal cost with a simpler rule, which is why most implementations reach for it; Hu–Tucker is here because it is the classic algorithm and its compatible-pair rule is the idea the later ones build on. The trade-offs are a heavier build than Huffman (O(n²) here, against Huffman's O(n log n)), a weighted path length that can exceed Huffman's by a small margin, and the sharp requirement that the frequency map's insertion order is the alphabetic order. Use plain Huffman when order does not matter, and the length-limited variant when the decoder's table size, not order, is the constraint.",
     complexity: [
-      { operation: "build (Garsia–Wachs)", bound: "O(n²) worst case", note: "linear scan for the combination point per step" },
+      { operation: "build (Hu–Tucker)", bound: "O(n²)", note: "one sweep for the minimum compatible pair per step" },
       { operation: "codes()", bound: "O(n + Σℓ)", note: "alphabetic words assigned in symbol order" },
       { operation: "encode", bound: "O(ℓ) per symbol" },
       { operation: "decode", bound: "O(bits)", note: "one trie step per bit" },
@@ -96,11 +96,11 @@ export const huTuckerCode = defineStructure<HuTuckerCode<string>>({
       "Hu–Tucker requires the alphabet in sorted order, and the library does not sort for you: the insertion order of the frequency map IS the alphabetic order. This page seeds the table A–Z (a b c d e f g h i l m n o p r s t u w y), so the codewords come out non-decreasing across that same sequence.",
       "Because the library trusts insertion order, a table keyed in frequency order (e t a o i n …) would still build a valid code — but one that is alphabetic in that arbitrary order, not in A–Z. The invariant is only meaningful against a sorted seed.",
       "An alphabetic code is optimal only among alphabetic codes: on this A–Z table its weighted path length is 4027 bits against plain Huffman's 3992, so preserving order costs 35 bits (0.9%). Seeded in frequency order the two coincide at 3992 — but that is an artifact of the input order, not evidence that the constraint is free.",
-      "The implementation is Garsia–Wachs with a linear scan per combination, so it is O(n²) worst case rather than O(n log n).",
+      "Each combination sweeps the working sequence once, so the build is O(n²). GarsiaWachsCode reaches the same cost with a simpler rule; with tied weights the two can pick different, equally optimal codes.",
       "Codes are only valid for the alphabet they were built from; decode() consumes a complete bit string.",
       "This is a codec, not a Container (no size/toArray), and the adapter marks the state panel as non-container.",
     ],
-    tags: ["prefix code", "hu-tucker", "alphabetic", "garsia-wachs", "compression", "ordered"],
+    tags: ["prefix code", "hu-tucker", "alphabetic", "compression", "ordered"],
   },
 
   factory: {

@@ -11,7 +11,7 @@
  *   2. Import it below and add ONE entry to `structures`.
  *   3. Run `npm run typecheck && npm run build` inside demo/.
  *
- * Target for this module: 4 structures. Currently registered: 4.
+ * Target for this module: 5 structures. Currently registered: 5.
  *
  * NOTES FOR THIS MODULE
  * Prefix codes are codecs, not Containers: `meta.state` is "plain" for every entry.
@@ -20,6 +20,7 @@
  */
 import type { StructureGroup } from "../../registry/types.ts";
 import { adaptiveHuffmanCode } from "./adaptive-huffman-code.ts";
+import { garsiaWachsCode } from "./garsia-wachs-code.ts";
 import { huTuckerCode } from "./hu-tucker-code.ts";
 import { huffmanCode } from "./huffman-code.ts";
 import { lengthLimitedHuffman } from "./length-limited-huffman.ts";
@@ -29,7 +30,7 @@ export const group: StructureGroup = {
   phase: 3,
   title: "Prefix Codes",
   blurb:
-    "Huffman, adaptive Huffman, length-limited Huffman and Hu–Tucker optimal alphabetic codes.",
+    "Huffman, adaptive Huffman, length-limited Huffman, and Hu–Tucker and Garsia–Wachs optimal alphabetic codes.",
   owner: "W4",
-  structures: [huffmanCode, adaptiveHuffmanCode, lengthLimitedHuffman, huTuckerCode],
+  structures: [huffmanCode, adaptiveHuffmanCode, lengthLimitedHuffman, huTuckerCode, garsiaWachsCode],
 };
