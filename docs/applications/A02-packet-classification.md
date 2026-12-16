@@ -1,6 +1,6 @@
 # A2 — Multi-Dimensional Packet Classification
 
-**Module:** `ds-app/applications/packet-classification` · **Status:** planned ·
+**Module:** `ds-app/applications/packet-classifier` · **Status:** implemented ·
 **Builds on:** Part 22 (tries), Part 8 (hash tables), Part 24 (bit sets), Part 17 (intervals)
 
 ## Use case

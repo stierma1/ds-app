@@ -5,7 +5,7 @@ A dependency-free JavaScript library of data structures, implemented from the
 eds.). It covers all 38 structure parts of the book with one consistent API,
 documented complexity guarantees, and tests that pin behavior to the published
 algorithms. The book's application areas are next on the roadmap; A1 (IP router
-tables) is implemented.
+tables) and A2 (multi-dimensional packet classification) are implemented.
 
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
@@ -425,13 +425,13 @@ and will be revisited if an application needs the performance.
 ## Applications
 
 The applications compose the structures above. Each has a write-up in
-[`docs/applications/`](./docs/applications/README.md). A1 is implemented; A2-A15
-are planned.
+[`docs/applications/`](./docs/applications/README.md). A1 and A2 are implemented;
+A3-A15 are planned.
 
 | # | Module | Scope |
 |---|--------|-------|
 | A1 | `applications/ip-router` | Longest-prefix matching for IPv4/IPv6: binary trie, path-compressed trie, multibit trie, LC-trie, Lulea-style compressed trie, update support. |
-| A2 | `applications/packet-classification` | Multi-dimensional packet classification: hierarchical tries, tuple-space search, decision trees, HiCuts/HyperCuts, incremental updates. |
+| A2 | `applications/packet-classifier` | Multi-dimensional packet classification: hierarchical tries, tuple-space search, decision trees, HiCuts/HyperCuts, incremental updates. |
 | A3 | `applications/web-graph` | Dynamic web graph: gap-encoded adjacency over Elias-Fano sequences, reachability, PageRank/HITS; link updates and connectivity delegate to `dynamic-graphs`. |
 | A4 | `applications/layout` | VLSI layout: corner stitching, rectangle overlap and neighbor queries; point location uses the `pslg` trapezoidal map. |
 | A5 | `applications/floorplan` | Floorplan representation: slicing trees, mosaic floorplans, sequence pairs, area/perimeter optimization hooks. |
@@ -559,7 +559,7 @@ one with `npm run benchmark:<name>`:
 | String indexes | `tries`, `suffix` |
 | Spatial and geometric | `spatial`, `pslg`, `interval`, `quadtrees`, `bsp`, `r-trees`, `r-plus-trees`, `r-star-trees`, `hilbert-r-trees`, `approximate` |
 | Advanced structures | `dynamic-trees`, `succinct`, `integer-keys`, `persistent`, `dynamic-graphs`, `cache-oblivious`, `kinetic`, `pq-trees`, `spatiotemporal`, `external-memory`, `string-search`, `distance-oracles`, `cuttings`, `online-dictionaries` |
-| Applications | `ip-router` |
+| Applications | `ip-router`, `packet-classifier` |
 
 ### Contributing
 

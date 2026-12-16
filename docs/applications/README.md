@@ -3,14 +3,14 @@
 One document per application module (Phase 8 of the roadmap). Each write-up
 explains the use case, states the problem precisely, walks through how the
 problem is solved, lists the parts it composes, and names the data used to
-validate and benchmark it. A1 is implemented under `src/applications/ip-router/`
-with its API contract in that module's README; the remaining documents are
-sketches.
+validate and benchmark it. A1 and A2 are implemented under `src/applications/ip-router/` and
+`src/applications/packet-classifier/` with their API contracts in those
+modules' READMEs; the remaining documents are sketches.
 
 | # | Document | Module | Composes |
 |---|----------|--------|----------|
 | A1 | [IP Router Tables](./A01-ip-router.md) | `applications/ip-router` | 22, 26, 8 |
-| A2 | [Packet Classification](./A02-packet-classification.md) | `applications/packet-classification` | 22, 8, 24, 17 |
+| A2 | [Packet Classification](./A02-packet-classification.md) | `applications/packet-classifier` | 22, 8, 24, 17 |
 | A3 | [The Web as a Dynamic Graph](./A03-web-graph.md) | `applications/web-graph` | 3, 26, 29, 24 |
 | A4 | [VLSI Layout](./A04-layout.md) | `applications/layout` | 16, 17, 20 |
 | A5 | [Floorplan Representation](./A05-floorplan.md) | `applications/floorplan` | 2, 3, 27, 9 |
