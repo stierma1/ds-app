@@ -4,7 +4,7 @@
 //   dist/types/             .d.ts declarations emitted by tsc
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
-import { readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,10 +13,21 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const src = join(root, "src");
 const dist = join(root, "dist");
 
-const modules = readdirSync(src).filter((name) => {
-  const dir = join(src, name);
-  return statSync(dir).isDirectory() && readdirSync(dir).includes("index.ts");
-});
+const isModuleDir = (dir) =>
+  statSync(dir).isDirectory() && readdirSync(dir).includes("index.ts");
+
+const modules = readdirSync(src)
+  .filter((name) => name !== "applications")
+  .filter((name) => isModuleDir(join(src, name)));
+
+const applications = join(src, "applications");
+if (existsSync(applications)) {
+  modules.push(
+    ...readdirSync(applications)
+      .filter((name) => isModuleDir(join(applications, name)))
+      .map((name) => `applications/${name}`),
+  );
+}
 
 rmSync(dist, { recursive: true, force: true });
 

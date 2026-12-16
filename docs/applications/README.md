@@ -3,8 +3,9 @@
 One document per application module (Phase 8 of the roadmap). Each write-up
 explains the use case, states the problem precisely, walks through how the
 problem is solved, lists the parts it composes, and names the data used to
-validate and benchmark it. API contracts for these modules are added when
-Phase 8 begins; the examples here are sketches.
+validate and benchmark it. A1 is implemented under `src/applications/ip-router/`
+with its API contract in that module's README; the remaining documents are
+sketches.
 
 | # | Document | Module | Composes |
 |---|----------|--------|----------|

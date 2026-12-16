@@ -1,6 +1,6 @@
 # A1 — IP Router Tables
 
-**Module:** `ds-app/applications/ip-router` · **Status:** planned ·
+**Module:** `ds-app/applications/ip-router` · **Status:** implemented ·
 **Builds on:** Part 22 (tries), Part 26 (rank/select), Part 8 (hash tables)
 
 ## Use case

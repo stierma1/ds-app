@@ -169,6 +169,10 @@
       "types": "./dist/types/tries/index.d.ts",
       "default": "./dist/tries/index.js"
     },
+    "./applications/ip-router": {
+      "types": "./dist/types/applications/ip-router/index.d.ts",
+      "default": "./dist/applications/ip-router/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -217,7 +221,8 @@
     "benchmark:string-search": "node benchmarks/phase7-string-search.ts",
     "benchmark:distance-oracles": "node benchmarks/phase7-distance-oracles.ts",
     "benchmark:cuttings": "node benchmarks/phase7-cuttings.ts",
-    "benchmark:online-dictionaries": "node benchmarks/phase7-online-dictionaries.ts"
+    "benchmark:online-dictionaries": "node benchmarks/phase7-online-dictionaries.ts",
+    "benchmark:ip-router": "node benchmarks/phase8-ip-router.ts"
   },
   "engines": {
     "node": ">=22.18"

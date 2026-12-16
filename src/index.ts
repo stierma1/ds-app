@@ -85,3 +85,4 @@ export * from "./succinct/index.ts";
 export * from "./suffix/index.ts";
 export * from "./trees/index.ts";
 export * from "./tries/index.ts";
+export * from "./applications/ip-router/index.ts";

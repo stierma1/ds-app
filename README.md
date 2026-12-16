@@ -4,7 +4,8 @@ A dependency-free JavaScript library of data structures, implemented from the
 *Handbook of Data Structures and Applications* (Dinesh P. Mehta and Sartaj Sahni,
 eds.). It covers all 38 structure parts of the book with one consistent API,
 documented complexity guarantees, and tests that pin behavior to the published
-algorithms. The book's application areas are next on the roadmap.
+algorithms. The book's application areas are next on the roadmap; A1 (IP router
+tables) is implemented.
 
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
@@ -421,10 +422,11 @@ and will be revisited if an application needs the performance.
 
 ---
 
-## Applications (planned)
+## Applications
 
 The applications compose the structures above. Each has a write-up in
-[`docs/applications/`](./docs/applications/README.md).
+[`docs/applications/`](./docs/applications/README.md). A1 is implemented; A2-A15
+are planned.
 
 | # | Module | Scope |
 |---|--------|-------|
@@ -519,6 +521,7 @@ npm run build       # minified ESM + declarations into dist/
 
 ```text
 src/<module>/      one directory per part, each with index.ts and a README
+src/applications/  one directory per application, each with index.ts and a README
 src/core/          comparators, iterators, errors, invariant helpers, seeded RNG
 src/index.ts       root barrel
 tests/unit/        unit, conformance, and differential tests
@@ -556,6 +559,7 @@ one with `npm run benchmark:<name>`:
 | String indexes | `tries`, `suffix` |
 | Spatial and geometric | `spatial`, `pslg`, `interval`, `quadtrees`, `bsp`, `r-trees`, `r-plus-trees`, `r-star-trees`, `hilbert-r-trees`, `approximate` |
 | Advanced structures | `dynamic-trees`, `succinct`, `integer-keys`, `persistent`, `dynamic-graphs`, `cache-oblivious`, `kinetic`, `pq-trees`, `spatiotemporal`, `external-memory`, `string-search`, `distance-oracles`, `cuttings`, `online-dictionaries` |
+| Applications | `ip-router` |
 
 ### Contributing
 
