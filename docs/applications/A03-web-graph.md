@@ -1,6 +1,6 @@
 # A3 — The Web as a Dynamic Graph
 
-**Module:** `ds-app/applications/web-graph` · **Status:** planned ·
+**Module:** `ds-app/applications/web-graph` · **Status:** implemented ·
 **Builds on:** Part 3 (graphs), Part 26 (Elias-Fano), Part 29 (dynamic graphs), Part 24 (filters)
 
 ## Use case

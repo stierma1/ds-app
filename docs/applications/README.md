@@ -3,9 +3,9 @@
 One document per application module (Phase 8 of the roadmap). Each write-up
 explains the use case, states the problem precisely, walks through how the
 problem is solved, lists the parts it composes, and names the data used to
-validate and benchmark it. A1 and A2 are implemented under `src/applications/ip-router/` and
-`src/applications/packet-classifier/` with their API contracts in those
-modules' READMEs; the remaining documents are sketches.
+validate and benchmark it. A1-A3 are implemented under `src/applications/ip-router/`,
+`src/applications/packet-classifier/`, and `src/applications/web-graph/` with their API contracts
+in those modules' READMEs; the remaining documents are sketches.
 
 | # | Document | Module | Composes |
 |---|----------|--------|----------|

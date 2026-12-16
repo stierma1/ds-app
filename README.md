@@ -425,8 +425,8 @@ and will be revisited if an application needs the performance.
 ## Applications
 
 The applications compose the structures above. Each has a write-up in
-[`docs/applications/`](./docs/applications/README.md). A1 and A2 are implemented;
-A3-A15 are planned.
+[`docs/applications/`](./docs/applications/README.md). A1-A3 are implemented;
+A4-A15 are planned.
 
 | # | Module | Scope |
 |---|--------|-------|
@@ -559,7 +559,7 @@ one with `npm run benchmark:<name>`:
 | String indexes | `tries`, `suffix` |
 | Spatial and geometric | `spatial`, `pslg`, `interval`, `quadtrees`, `bsp`, `r-trees`, `r-plus-trees`, `r-star-trees`, `hilbert-r-trees`, `approximate` |
 | Advanced structures | `dynamic-trees`, `succinct`, `integer-keys`, `persistent`, `dynamic-graphs`, `cache-oblivious`, `kinetic`, `pq-trees`, `spatiotemporal`, `external-memory`, `string-search`, `distance-oracles`, `cuttings`, `online-dictionaries` |
-| Applications | `ip-router`, `packet-classifier` |
+| Applications | `ip-router`, `packet-classifier`, `web-graph` |
 
 ### Contributing
 
