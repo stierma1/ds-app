@@ -88,3 +88,4 @@ export * from "./tries/index.ts";
 export * from "./applications/ip-router/index.ts";
 export * from "./applications/packet-classifier/index.ts";
 export * from "./applications/web-graph/index.ts";
+export * from "./applications/layout/index.ts";

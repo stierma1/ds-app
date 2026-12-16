@@ -181,6 +181,10 @@
       "types": "./dist/types/applications/web-graph/index.d.ts",
       "default": "./dist/applications/web-graph/index.js"
     },
+    "./applications/layout": {
+      "types": "./dist/types/applications/layout/index.d.ts",
+      "default": "./dist/applications/layout/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -232,7 +236,8 @@
     "benchmark:online-dictionaries": "node benchmarks/phase7-online-dictionaries.ts",
     "benchmark:ip-router": "node benchmarks/phase8-ip-router.ts",
     "benchmark:packet-classifier": "node benchmarks/phase8-packet-classifier.ts",
-    "benchmark:web-graph": "node benchmarks/phase8-web-graph.ts"
+    "benchmark:web-graph": "node benchmarks/phase8-web-graph.ts",
+    "benchmark:layout": "node benchmarks/phase8-layout.ts"
   },
   "engines": {
     "node": ">=22.18"

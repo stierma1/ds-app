@@ -1,0 +1,7 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "limit": {
+    "context": 1000000,
+    "output": 128000 
+  }
+}

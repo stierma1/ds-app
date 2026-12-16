@@ -1,7 +1,12 @@
 # A4 — VLSI Layout Data Structures
 
-**Module:** `ds-app/applications/layout` · **Status:** planned ·
+**Module:** `ds-app/applications/layout` · **Status:** implemented ·
 **Builds on:** Part 16 (trapezoidal map), Part 17 (interval trees), Part 20 (R-trees)
+
+The module ships `CornerStitchedPlane` (the interactive stitched plane), `LayoutSolver` (multi-layer
+stateful solver with lazy static indexes and DRC spacing checks), `StaticPointLocator` (Part 16
+polygon point location), and the `StaticLayoutIndex` / `findClosePairs` / `findCrossLayerPairs`
+helpers. See `src/applications/layout/README.md` for the full API contract and performance table.
 
 ## Use case
 
@@ -94,5 +99,10 @@ metal1.validate();                    // true: maximal strips, consistent stitch
 - The stitched plane is differential-tested against a brute-force rectangle
   list for point, neighbor, and window queries after random insert/delete
   sequences; `validate()` checks stitch consistency and maximal strips.
-- Benchmarks use MCNC/ISPD benchmark layouts and synthetic layouts up to 10^6
-  rectangles, reporting edit latency and queries per second.
+- Static point location is tested against a ray-casting reference on
+  axis-aligned and 45-degree polygons; spacing checks are compared with
+  brute-force Euclidean box distances within and across layers.
+- `npm run benchmark:layout` uses synthetic grid layouts (default 5000
+  rectangles, configurable) and reports edit latency, point-location and window
+  queries per second, static STR index build/query time, spacing-sweep time, and
+  validation time. MCNC/ISPD layout files are not bundled.
