@@ -1,7 +1,14 @@
 # A5 — Floorplan Representation in VLSI
 
-**Module:** `ds-app/applications/floorplan` · **Status:** planned ·
-**Builds on:** Part 2 (trees), Part 3 (graphs), Part 27 (integer keys), Part 9 (ordered maps)
+**Module:** `ds-app/applications/floorplan` · **Status:** implemented ·
+**Builds on:** Part 1 (lists), Part 2 (trees), Part 3 (graphs), Part 27 (integer keys), Part 9 (ordered maps)
+
+The module ships `FloorplanSolver` (stateful module/netlist/representation solver with cached
+packings, rotations, and simulated annealing), `PolishExpression`/`SlicingFloorplan`,
+`SequencePair` (vEB, red-black, and constraint-graph decoders), `CornerBlockList`/
+`MosaicFloorplan`, cost hooks (`computeHpwl`, `evaluatePacking`, `validatePacking`), and
+standalone `anneal`. See `src/applications/floorplan/README.md` for the full API contract,
+performance table, and benchmark instructions.
 
 ## Use case
 
@@ -59,6 +66,7 @@ be evaluated in time close to linear in `n`.
 
 | Part | Structure | Role |
 |------|-----------|------|
+| 1 | `DoublyLinkedList` | Corner-block placement stacks |
 | 2 | `BinaryTree` | Slicing tree |
 | 3 | `AdjacencyList`, DAG longest path | Constraint graphs for sequence pairs |
 | 27 | `VanEmdeBoasTree` | Weighted LCS decoder for sequence pairs |
@@ -80,9 +88,9 @@ import { SequencePair, anneal } from 'ds-app/applications/floorplan';
 
 const modules = [{ id: 'cpu', w: 40, h: 30 }, { id: 'ram', w: 20, h: 50, soft: true }, { id: 'io', w: 10, h: 10 }];
 const sp = SequencePair.initial(modules, { rng: 1 });
-const packing = sp.decode();          // { positions, width, height }
+const packing = sp.decode();          // { positions, width, height, area }
 const best = anneal(sp, { nets, cost: (p) => p.width * p.height + 0.5 * p.hpwl, iterations: 1e6 });
-best.decode().width * best.decode().height; // minimized area
+best.packing.width * best.packing.height; // minimized area
 ```
 
 ## Validation and benchmark data
