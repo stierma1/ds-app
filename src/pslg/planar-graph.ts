@@ -810,6 +810,49 @@ export class PlanarGraph {
     return OUTER_FACE;
   }
 
+  /** O(1): coordinates of an active vertex. Unknown or removed handles throw `RangeError`. */
+  vertexPoint(v: VertexId): [number, number] {
+    this.assertVertex(v);
+    const record = this._vertices[v] as VertexRecord;
+    return [record.x, record.y];
+  }
+
+  /**
+   * O(cycle length): a fresh copy of a face's outer boundary ring. Bounded faces are returned in
+   * counterclockwise order; the outer face returns an empty array.
+   */
+  faceRing(face: FaceId): [number, number][] {
+    const record = this.getFace(face);
+    return record.ring.map((point) => [point[0], point[1]]);
+  }
+
+  /**
+   * O(total hole boundary length): fresh copies of a face's hole rings. Bounded faces with no holes
+   * return an empty array; the outer face returns an empty array.
+   */
+  faceHoleRings(face: FaceId): [number, number][][] {
+    const record = this.getFace(face);
+    return record.holeRings.map((ring) =>
+      ring.map((point) => [point[0], point[1]])
+    );
+  }
+
+  /** O(1): cached positive area of a bounded face; `0` for the outer face. */
+  faceArea(face: FaceId): number {
+    return this.getFace(face).area;
+  }
+
+  private getFace(face: FaceId): FaceRecord {
+    if (
+      !Number.isInteger(face) ||
+      face < 0 ||
+      face >= this._faces.length
+    ) {
+      throw new RangeError("unknown face handle");
+    }
+    return this._faces[face] as FaceRecord;
+  }
+
   private _invalidateLocation(): void {
     this._locationBuilt = false;
     this._locXs = [];
@@ -894,7 +937,7 @@ export class PlanarGraph {
       }
       for (const [from, to] of earClip(
         outer,
-        (id) => this.vertexPoint(result, id),
+        (id) => this.resultVertexPoint(result, id),
       )) {
         diagonals.push([from, to]);
       }
@@ -908,13 +951,13 @@ export class PlanarGraph {
    * diagonal was added.
    */
   private appendEarDiagonals(result: PlanarGraph, ring: VertexId[]): boolean {
-    const points = ring.map((id) => this.vertexPoint(result, id));
-    const diagonals = earClip(ring, (id) => this.vertexPoint(result, id)).filter(
+    const points = ring.map((id) => this.resultVertexPoint(result, id));
+    const diagonals = earClip(ring, (id) => this.resultVertexPoint(result, id)).filter(
       ([from, to]) => {
         // The midpoint must not be outside the face ring (a weak ring's ear test alone does not
         // rule out a diagonal through another face).
-        const a = this.vertexPoint(result, from);
-        const b = this.vertexPoint(result, to);
+        const a = this.resultVertexPoint(result, from);
+        const b = this.resultVertexPoint(result, to);
         return pointInPolygon([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], points) !== -1;
       },
     );
@@ -941,16 +984,16 @@ export class PlanarGraph {
       if (!this.diagonalAllowed(result, from, to)) {
         continue;
       }
-      const a = this.vertexPoint(result, from);
-      const b = this.vertexPoint(result, to);
+      const a = this.resultVertexPoint(result, from);
+      const b = this.resultVertexPoint(result, to);
       let clear = true;
       for (const [otherFrom, otherTo] of accepted) {
         if (
           !bridgeIntersectionAllowed(
             a,
             b,
-            this.vertexPoint(result, otherFrom),
-            this.vertexPoint(result, otherTo),
+            this.resultVertexPoint(result, otherFrom),
+            this.resultVertexPoint(result, otherTo),
             sharesVertex(from, to, otherFrom, otherTo),
           )
         ) {
@@ -1070,7 +1113,7 @@ export class PlanarGraph {
       if (boundary.has(vertex) || (result._outgoing[vertex]?.length ?? 0) > 0) {
         continue;
       }
-      const point = this.vertexPoint(result, vertex);
+      const point = this.resultVertexPoint(result, vertex);
       if (this.insideFace(result, point, outer, holes)) {
         return vertex;
       }
@@ -1085,11 +1128,11 @@ export class PlanarGraph {
     outer: readonly VertexId[],
     holes: readonly VertexId[][],
   ): [VertexId, VertexId] | null {
-    const a = this.vertexPoint(result, interior);
+    const a = this.resultVertexPoint(result, interior);
     let best: { to: VertexId; length: number } | null = null;
     const candidates = [...outer, ...holes.flat()];
     for (const to of candidates) {
-      const b = this.vertexPoint(result, to);
+      const b = this.resultVertexPoint(result, to);
       const length = distanceSquared(a, b);
       if (best !== null && length >= best.length) {
         continue;
@@ -1115,9 +1158,9 @@ export class PlanarGraph {
     let best: { from: VertexId; to: VertexId; length: number } | null = null;
     for (const hole of holes) {
       for (const from of outer) {
-        const a = this.vertexPoint(result, from);
+        const a = this.resultVertexPoint(result, from);
         for (const to of hole) {
-          const b = this.vertexPoint(result, to);
+          const b = this.resultVertexPoint(result, to);
           if (samePoint(a, b, EPSILON)) {
             continue;
           }
@@ -1146,7 +1189,7 @@ export class PlanarGraph {
   ): [VertexId, VertexId] | null {
     let best: { from: VertexId; to: VertexId; length: number } | null = null;
     const count = cycle.length;
-    const rings = cycle.map((id) => this.vertexPoint(result, id));
+    const rings = cycle.map((id) => this.resultVertexPoint(result, id));
     for (let first = 0; first < count; first++) {
       for (let second = first + 2; second < count; second++) {
         if (first === 0 && second === count - 1) {
@@ -1180,7 +1223,7 @@ export class PlanarGraph {
   }
 
   /** O(1): the stored coordinates of a vertex in `result`. */
-  private vertexPoint(graph: PlanarGraph, vertex: VertexId): XY {
+  private resultVertexPoint(graph: PlanarGraph, vertex: VertexId): XY {
     const record = graph._vertices[vertex] as VertexRecord;
     return [record.x, record.y];
   }
@@ -1192,12 +1235,12 @@ export class PlanarGraph {
     outer: readonly VertexId[],
     holes: readonly VertexId[][],
   ): boolean {
-    const outerRing = outer.map((id) => this.vertexPoint(result, id));
+    const outerRing = outer.map((id) => this.resultVertexPoint(result, id));
     if (pointInPolygon(point, outerRing) !== 1) {
       return false;
     }
     for (const hole of holes) {
-      const ring = hole.map((id) => this.vertexPoint(result, id));
+      const ring = hole.map((id) => this.resultVertexPoint(result, id));
       if (pointInPolygon(point, ring) !== -1) {
         return false;
       }
@@ -1211,8 +1254,8 @@ export class PlanarGraph {
     from: VertexId,
     to: VertexId,
   ): boolean {
-    const a = this.vertexPoint(result, from);
-    const b = this.vertexPoint(result, to);
+    const a = this.resultVertexPoint(result, from);
+    const b = this.resultVertexPoint(result, to);
     if (samePoint(a, b, EPSILON)) {
       return false;
     }
@@ -1220,15 +1263,15 @@ export class PlanarGraph {
       if (vertex === from || vertex === to) {
         continue;
       }
-      if (pointOnSegment(this.vertexPoint(result, vertex), a, b)) {
+      if (pointOnSegment(this.resultVertexPoint(result, vertex), a, b)) {
         return false;
       }
     }
     for (const base of result.activeEdgeBases()) {
       const halfEdge = result._halfEdges[base] as HalfEdgeRecord;
       const twin = result._halfEdges[halfEdge.twin] as HalfEdgeRecord;
-      const c = this.vertexPoint(result, halfEdge.origin);
-      const d = this.vertexPoint(result, twin.origin);
+      const c = this.resultVertexPoint(result, halfEdge.origin);
+      const d = this.resultVertexPoint(result, twin.origin);
       if (
         !bridgeIntersectionAllowed(
           a,

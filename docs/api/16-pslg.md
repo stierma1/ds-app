@@ -41,6 +41,11 @@ export interface PlanarGraph {
   incidentHalfEdges(v: VertexId): Iterable<HalfEdgeId>;
   outerFace(): FaceId;
 
+  vertexPoint(v: VertexId): [number, number];
+  faceRing(face: FaceId): [number, number][];
+  faceHoleRings(face: FaceId): [number, number][][];
+  faceArea(face: FaceId): number;
+
   readonly locationBuilt: boolean;
   buildLocation(options?: { rng?: number }): void;
   locate(point: Point): FaceId | undefined;

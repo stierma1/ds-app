@@ -6,7 +6,7 @@ eds.). It covers all 38 structure parts of the book with one consistent API,
 documented complexity guarantees, and tests that pin behavior to the published
 algorithms. The book's application areas are next on the roadmap; A1 (IP router
 tables), A2 (multi-dimensional packet classification), A3 (dynamic web graph), A4 (VLSI
-layout), A5 (floorplan representation), and A6 (computer graphics) are implemented.
+layout), A5 (floorplan representation), A6 (computer graphics), and A7 (GIS) are implemented.
 
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
@@ -428,8 +428,8 @@ and will be revisited if an application needs the performance.
 ## Applications
 
 The applications compose the structures above. Each has a write-up in
-[`docs/applications/`](./docs/applications/README.md). A1-A6 are implemented;
-A7-A15 are planned.
+[`docs/applications/`](./docs/applications/README.md). A1-A7 are implemented;
+A8-A15 are planned.
 
 | # | Module | Scope |
 |---|--------|-------|
@@ -562,7 +562,7 @@ one with `npm run benchmark:<name>`:
 | String indexes | `tries`, `suffix` |
 | Spatial and geometric | `spatial`, `pslg`, `interval`, `quadtrees`, `bsp`, `r-trees`, `r-plus-trees`, `r-star-trees`, `hilbert-r-trees`, `approximate` |
 | Advanced structures | `dynamic-trees`, `succinct`, `integer-keys`, `persistent`, `dynamic-graphs`, `cache-oblivious`, `kinetic`, `pq-trees`, `spatiotemporal`, `external-memory`, `string-search`, `distance-oracles`, `cuttings`, `online-dictionaries` |
-| Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan`, `graphics` |
+| Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan`, `graphics`, `gis` |
 
 ### Contributing
 

@@ -1,6 +1,6 @@
 # A7 — Geographic Information Systems
 
-**Module:** `ds-app/applications/gis` · **Status:** planned ·
+**Module:** `ds-app/applications/gis` · **Status:** implemented ·
 **Builds on:** Part 20 (R-trees), Part 18 (quadtrees), Part 16 (PSLG), Part 14 (B+-trees), A9 (geometry)
 
 ## Use case
@@ -66,11 +66,14 @@ Coordinates are planar; map projections are out of scope.
 | Operation | Cost |
 |-----------|------|
 | Layer import (STR) | O(n log n) |
-| Window query | O(log n + k) average |
-| Nearest feature | O(log n) average |
-| TIN build / point elevation | O(n log n) expected / O(log n) expected |
-| Overlay of two layers | O((n + k) log n) |
-| Hilbert-keyed range scan | O(log_B n + k/B) block transfers |
+| Window query | O(log n + k) average after lazy STR build; exact predicate per candidate |
+| Nearest feature | O((log n + c) log n) typical; candidate doubling certifies exact geometry distance |
+| TIN build / point elevation | O(n²) worst (Bowyer-Watson), O(n log n) expected typical; elevation O(log t) typical |
+| Overlay of two layers | O((n + k)²) for the shipped Part 16 pairwise overlay, plus O(F·(log n + c)) attribute joins |
+| Hilbert-keyed range scan | O(b·log_B n + k) for `b` quadtree blocks covering the window (one block for a full-universe scan) |
+
+The implementation is in `src/applications/gis/` with its API contract and full performance table
+in that module's README.
 
 ## Example
 
