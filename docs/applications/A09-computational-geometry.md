@@ -1,6 +1,6 @@
 # A9 — Computational Geometry
 
-**Module:** `ds-app/applications/computational-geometry` · **Status:** planned ·
+**Module:** `ds-app/applications/computational-geometry` · **Status:** implemented ·
 **Builds on:** Part 16 (PSLG), Part 15 (kd-tree), Part 9 (ordered maps), Part 6 (heaps)
 
 ## Use case

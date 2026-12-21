@@ -201,6 +201,10 @@
       "types": "./dist/types/applications/collision/index.d.ts",
       "default": "./dist/applications/collision/index.js"
     },
+    "./applications/computational-geometry": {
+      "types": "./dist/types/applications/computational-geometry/index.d.ts",
+      "default": "./dist/applications/computational-geometry/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -257,7 +261,8 @@
     "benchmark:floorplan": "node benchmarks/phase8-floorplan.ts",
     "benchmark:graphics": "node benchmarks/phase8-graphics.ts",
     "benchmark:gis": "node benchmarks/phase8-gis.ts",
-    "benchmark:collision": "node benchmarks/phase8-collision.ts"
+    "benchmark:collision": "node benchmarks/phase8-collision.ts",
+    "benchmark:computational-geometry": "node benchmarks/phase8-computational-geometry.ts"
   },
   "engines": {
     "node": ">=22.18"
