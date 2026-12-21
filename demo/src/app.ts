@@ -25,6 +25,9 @@ import { badge, byId, errorMessage, hashString, htmlEl, panel } from "./ui/dom.t
 import { formatResult, parseParam, preview } from "./ui/format.ts";
 import type { FormattedResult } from "./ui/format.ts";
 import type { ResultKind } from "./registry/types.ts";
+import { APPS, APP_BY_ID } from "./apps/index.ts";
+import type { AppDefinition, AppInstance } from "./apps/types.ts";
+import "./apps/kit.css";
 
 interface ActiveViz {
   def: AnyStructure;
@@ -40,6 +43,8 @@ interface AppState {
   activeViz: ActiveViz | null;
   vizHost: HTMLElement | null;
   stateBody: HTMLElement | null;
+  activeApp: AppInstance | null;
+  activeAppId: string | null;
 }
 
 const state: AppState = {
@@ -51,6 +56,8 @@ const state: AppState = {
   activeViz: null,
   vizHost: null,
   stateBody: null,
+  activeApp: null,
+  activeAppId: null,
 };
 
 let fieldCounter = 0;
@@ -98,6 +105,18 @@ function disposeActiveViz(): void {
     // A broken dispose must never block navigation.
   }
   state.activeViz = null;
+}
+
+function disposeActiveApp(): void {
+  if (state.activeApp) {
+    try {
+      state.activeApp.dispose();
+    } catch {
+      // A broken dispose must never block navigation.
+    }
+  }
+  state.activeApp = null;
+  state.activeAppId = null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -154,10 +173,17 @@ function kindTone(kind: ResultKind): "accent" | "muted" | "hot" | "good" | "bad"
 /* Routing                                                                     */
 /* -------------------------------------------------------------------------- */
 
-function readHash(): { moduleId?: string; structureId?: string } {
+interface ParsedHash {
+  appId?: string;
+  moduleId?: string;
+  structureId?: string;
+}
+
+function readHash(): ParsedHash {
   const raw = location.hash.replace(/^#\/?/, "").trim();
   if (raw === "") return {};
   const parts = raw.split("/").filter(Boolean);
+  if (parts[0] === "apps") return { appId: parts[1] ?? "" };
   const [, ...rest] = parts;
   return { moduleId: parts[0], structureId: rest[0] };
 }
@@ -172,8 +198,31 @@ function writeHash(moduleId: string, structureId: string, replace = false): void
   }
 }
 
+function writeAppHash(appId: string, replace = false): void {
+  const hash = `#/apps/${appId}`;
+  if (location.hash === hash) return;
+  if (replace) {
+    history.replaceState(null, "", hash);
+  } else {
+    location.hash = hash;
+  }
+}
+
 function route(): void {
-  const { moduleId, structureId } = readHash();
+  const { appId, moduleId, structureId } = readHash();
+
+  if (appId !== undefined) {
+    const id = appId || APPS[0]?.id || "";
+    const app = id ? APP_BY_ID.get(id) : undefined;
+    if (app) {
+      if (appId === "") writeAppHash(app.id, true);
+      renderApp(app);
+      return;
+    }
+    renderAppMissing(appId);
+    return;
+  }
+
   let def: AnyStructure | undefined;
 
   if (structureId) {
@@ -212,11 +261,89 @@ function route(): void {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Page: application workbench                                                 */
+/* -------------------------------------------------------------------------- */
+
+function renderApp(app: AppDefinition): void {
+  disposeActiveViz();
+  disposeActiveApp();
+  state.activeDef = null;
+  state.selectedId = null;
+
+  const page = htmlEl("div", { className: "page app-page" });
+  const host = htmlEl("div", { className: "app-host" });
+  page.append(host);
+  const main = byId("main");
+  main.replaceChildren(page);
+  main.scrollTop = 0;
+
+  let instance: AppInstance | null = null;
+  try {
+    instance = app.mount(host);
+  } catch (error) {
+    // An app owns its DOM; a mount failure must not take the shell down. The error is reported
+    // in place and the previous app has already been disposed.
+    host.replaceChildren(
+      htmlEl("div", {
+        className: "viz-error",
+        text: `Application failed to mount — ${errorMessage(error)}`,
+      }),
+    );
+    console.error(error);
+  }
+  state.activeApp = instance;
+  state.activeAppId = app.id;
+
+  byId("crumb").replaceChildren(
+    htmlEl("a", { className: "crumb-link", text: "Applications", attrs: { href: "#/apps" } }),
+    htmlEl("span", { className: "crumb-sep", text: "/" }),
+    htmlEl("span", { className: "crumb-current", text: `${app.code} · ${app.name}` }),
+  );
+  byId("topbar-note").textContent = `Applications · ${app.code} · ${app.solver}`;
+  document.title = `${app.code} ${app.name} · ds-app applications`;
+  renderSidebar();
+}
+
+function renderAppMissing(appId: string): void {
+  disposeActiveViz();
+  disposeActiveApp();
+  state.activeDef = null;
+  state.selectedId = null;
+
+  const page = htmlEl("div", { className: "page app-page" });
+  page.append(
+    htmlEl("header", { className: "page-head" }, [
+      htmlEl("h1", { text: "Application not found" }),
+      htmlEl("p", {
+        className: "summary",
+        text: `No workbench is registered for ${JSON.stringify(appId)}. The Applications list has the five available workbenches.`,
+      }),
+    ]),
+  );
+  const grid = htmlEl("div", { className: "pending-modules" });
+  for (const app of APPS) {
+    grid.append(
+      htmlEl("a", { className: "pending-card", attrs: { href: `#/apps/${app.id}` } }, [
+        htmlEl("span", { className: "pending-card-title", text: `${app.code} · ${app.name}` }),
+        htmlEl("span", { className: "pending-card-count", text: app.solver }),
+      ]),
+    );
+  }
+  page.append(grid);
+  byId("main").replaceChildren(page);
+  byId("crumb").replaceChildren(htmlEl("span", { className: "crumb-current", text: "Applications" }));
+  byId("topbar-note").textContent = "Applications";
+  document.title = "Application not found · ds-app applications";
+  renderSidebar();
+}
+
+/* -------------------------------------------------------------------------- */
 /* Page: structure                                                             */
 /* -------------------------------------------------------------------------- */
 
 function renderStructure(def: AnyStructure): void {
   disposeActiveViz();
+  disposeActiveApp();
   state.activeDef = def;
   state.selectedId = def.meta.id;
 
@@ -970,6 +1097,7 @@ function apiSection(def: AnyStructure): HTMLElement {
 
 function renderPendingModule(module: ModuleManifest): void {
   disposeActiveViz();
+  disposeActiveApp();
   state.activeDef = null;
   state.selectedId = null;
   const group = groupForModule(module.id);
@@ -1049,6 +1177,7 @@ function renderPendingModule(module: ModuleManifest): void {
 
 function renderEmptyApp(): void {
   disposeActiveViz();
+  disposeActiveApp();
   state.activeDef = null;
   const page = htmlEl("div", { className: "page" }, [
     htmlEl("h1", { text: "No structures registered" }),
@@ -1065,10 +1194,51 @@ function renderEmptyApp(): void {
 /* Sidebar                                                                     */
 /* -------------------------------------------------------------------------- */
 
+function appHaystack(app: AppDefinition): string {
+  return [app.id, app.code, app.name, app.tagline, app.summary, app.solver]
+    .join(" ")
+    .toLowerCase();
+}
+
+function appsSection(query: string): HTMLElement | null {
+  const matching = APPS.filter((app) => !query || appHaystack(app).includes(query));
+  if (matching.length === 0) return null;
+  const section = htmlEl("section", {
+    className: "nav-apps",
+    attrs: { "aria-label": "Applications" },
+  });
+  const head = htmlEl("div", { className: "nav-apps-head" });
+  head.append(
+    htmlEl("span", { className: "nav-apps-title", text: "Applications" }),
+    htmlEl("span", { className: "nav-apps-count", text: "A1–A5" }),
+  );
+  section.append(head);
+  for (const app of matching) {
+    const active = state.activeAppId === app.id;
+    const button = htmlEl("button", {
+      className: `nav-app${active ? " is-active" : ""}`,
+      attrs: { type: "button", title: `${app.code} · ${app.solver} — ${app.tagline}` },
+    });
+    button.append(
+      htmlEl("span", { className: "nav-app-code", text: app.code }),
+      htmlEl("span", { className: "nav-app-name", text: app.name }),
+    );
+    button.addEventListener("click", () => {
+      closeSidebar();
+      if (state.activeAppId === app.id) renderApp(app);
+      else writeAppHash(app.id);
+    });
+    section.append(button);
+  }
+  return section;
+}
+
 function renderSidebar(): void {
   const nav = byId("nav");
   nav.replaceChildren();
   const query = state.search.trim().toLowerCase();
+  const appsNav = appsSection(query);
+  if (appsNav) nav.append(appsNav);
   let visibleModules = 0;
 
   for (const { phase, modules } of modulesByPhase()) {
@@ -1102,9 +1272,12 @@ function renderSidebar(): void {
     nav.append(phaseBlock);
   }
 
-  if (visibleModules === 0) {
+  if (visibleModules === 0 && !appsNav) {
     nav.append(
-      htmlEl("div", { className: "nav-empty", text: `No structures match “${state.search.trim()}”.` }),
+      htmlEl("div", {
+        className: "nav-empty",
+        text: `No structures or applications match “${state.search.trim()}”.`,
+      }),
     );
   }
 

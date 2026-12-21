@@ -221,11 +221,12 @@ test("registry invariants and stats", () => {
   // Phase 7 is complete: all 38 module manifests are at their expected counts and every module
   // has adapters, so `registered` reaches `expected` and every module counts as complete.
   //
-  // Arithmetic: the 24 Phase 1-6 modules sum to 134 expected, the 14 Phase 7 modules add 62, and
-  // `suffix` grows from 3 to 4 for the FM-index: 134 + 62 + 1 = 197.
+  // Arithmetic: the 24 Phase 1-6 modules sum to 134 expected, the 14 Phase 7 modules add 62,
+  // `suffix` grows from 3 to 4 for the FM-index, and `mwpl-trees` grows from 4 to 5 for the
+  // Garsia–Wachs code: 134 + 62 + 1 + 1 = 198.
   assert.equal(stats.modules, 38);
-  assert.ok(stats.registered >= 197, `registered ${stats.registered} >= 197`);
-  assert.equal(stats.expected, 197);
+  assert.ok(stats.registered >= 198, `registered ${stats.registered} >= 198`);
+  assert.equal(stats.expected, 198);
   assert.equal(stats.completeModules, 38);
 });
 

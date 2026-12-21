@@ -1674,3 +1674,84 @@ h1 {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* --------------------------- Applications nav ---------------------------- */
+
+.nav-apps {
+  margin: 0 0 6px;
+  padding: 10px 10px 8px;
+  border: 1px solid rgba(76, 194, 255, 0.28);
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(76, 194, 255, 0.08), rgba(76, 194, 255, 0.02));
+}
+
+.nav-apps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 6px;
+}
+
+.nav-apps-title {
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.nav-apps-count {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.nav-app {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-app:hover {
+  border-color: rgba(76, 194, 255, 0.22);
+  background: rgba(76, 194, 255, 0.08);
+}
+
+.nav-app.is-active {
+  border-color: rgba(76, 194, 255, 0.45);
+  background: var(--accent-soft);
+}
+
+.nav-app-code {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  padding: 1px 5px;
+  border: 1px solid rgba(76, 194, 255, 0.35);
+  border-radius: 5px;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.nav-app-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -189,6 +189,10 @@
       "types": "./dist/types/applications/floorplan/index.d.ts",
       "default": "./dist/applications/floorplan/index.js"
     },
+    "./applications/graphics": {
+      "types": "./dist/types/applications/graphics/index.d.ts",
+      "default": "./dist/applications/graphics/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -242,7 +246,8 @@
     "benchmark:packet-classifier": "node benchmarks/phase8-packet-classifier.ts",
     "benchmark:web-graph": "node benchmarks/phase8-web-graph.ts",
     "benchmark:layout": "node benchmarks/phase8-layout.ts",
-    "benchmark:floorplan": "node benchmarks/phase8-floorplan.ts"
+    "benchmark:floorplan": "node benchmarks/phase8-floorplan.ts",
+    "benchmark:graphics": "node benchmarks/phase8-graphics.ts"
   },
   "engines": {
     "node": ">=22.18"

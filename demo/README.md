@@ -80,6 +80,50 @@ path-parent pointers and the auxiliary decomposition table.
 `[t, t+horizon]` envelopes that make them conservative, and the two hits drawn green at the slice.
 <img src="docs/screenshots/tpr-tree.png" alt="TPRTree page after a searchAt query showing motion boxes, horizon envelopes and two query hits" width="720">
 
+Applications (captured with the sidebar hidden so each workbench fills the frame):
+
+**A1 · IP Router** — after a lookup resolves `10.1.20.37` to `10.1.20.0/24 → lab-switch`, with the
+matched route highlighted and the lookup path drawn in the trie.
+<img src="docs/screenshots/app-a1-ip-router.png" alt="A1 IP Router workbench after a lookup: matched prefix, highlighted route and trie path" width="720">
+
+**A2 · Packet Classifier** — the default corporate packet classified as `deny · block-bad-host`, with
+the rule table, evaluation trace and matched rule in the inspector.
+<img src="docs/screenshots/app-a2-packet-classifier.png" alt="A2 Packet Classifier workbench after classifying a packet: rule table, evaluation trace and matched rule" width="720">
+
+**A3 · Web Graph** — mid-PageRank after four steps, with node colours driven by the current ranks,
+the L1 residual in the stats panel and the rank table below.
+<img src="docs/screenshots/app-a3-web-graph.png" alt="A3 Web Graph workbench mid-PageRank: coloured nodes, rank table and residual" width="720">
+
+**A4 · VLSI Layout** — after clicking the stage: the located metal2 rectangle `M2-1` is selected,
+its bounds appear in the inspector and the topmost layer is reported.
+<img src="docs/screenshots/app-a4-layout.png" alt="A4 VLSI Layout workbench with a clicked rectangle selected and its bounds and locate hit in the inspector" width="720">
+
+**A5 · VLSI Floorplan** — after two proposed moves and an anneal, with the updated packing, area,
+HPWL and cost in the stats panel and the operational log expanded below.
+<img src="docs/screenshots/app-a5-floorplan.png" alt="A5 VLSI Floorplan workbench after proposing moves and annealing: packing drawing and updated area, HPWL and cost" width="720">
+
+## Applications
+
+A top-level **Applications** group (`#/apps/<id>`) adds solver workbenches that are intentionally
+different from the structure demos: each one is an interactive simulator with editable input, a
+solver transport (Play / Pause / Step / Reset / speed), a live stage that changes at every step,
+an inspector, and an operation log.
+
+| Code | Route | Workbench | What it lets you do | Solver | Status |
+| --- | --- | --- | --- | --- | --- |
+| A1 | `#/apps/ip-router` | IP Router | Enter destinations and routes, run longest-prefix lookups, and step the bit walk through the trie. | `IpRoutingSolver` | implemented |
+| A2 | `#/apps/packet-classifier` | Packet Classifier | Edit the firewall rule table and packet headers, then classify a packet and step the rule scan. | `PacketClassificationSolver` | implemented |
+| A3 | `#/apps/web-graph` | Web Graph | Edit a link graph, step PageRank iterations, and compare ranks, HITS, bow-tie roles or SCCs. | `WebGraphSolver` | implemented |
+| A4 | `#/apps/layout` | VLSI Layout | Click the layout to locate rectangles, run neighbor, window and overlap queries, and probe DRC. | `VlsiLayoutSolver` | implemented |
+| A5 | `#/apps/floorplan` | VLSI Floorplan | Propose moves or rotate modules and anneal a floorplan, watching packing, area, cost and HPWL. | `VlsiFloorplanSolver` | implemented |
+
+Every app implements `AppDefinition` from `src/apps/types.ts` and owns its DOM. Build against the
+shared toolkit in `src/apps/kit.ts` (`createWorkbench`, `createTransport`, `createToolbar`,
+`createInspector`, `createLog`, `createStage`, `legend`, `badge`, `heatColor`, `createTicker`).
+Application ids are deliberately not in the structure registry, so the coverage counter above is
+unchanged. All five workbenches are implemented; A1 is the reference implementation and A2–A5
+follow the same pattern against their `src/apps/<id>.ts` file.
+
 ## Scripts
 
 | Command | What it does |

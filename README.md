@@ -6,7 +6,7 @@ eds.). It covers all 38 structure parts of the book with one consistent API,
 documented complexity guarantees, and tests that pin behavior to the published
 algorithms. The book's application areas are next on the roadmap; A1 (IP router
 tables), A2 (multi-dimensional packet classification), A3 (dynamic web graph), A4 (VLSI
-layout), and A5 (floorplan representation) are implemented.
+layout), A5 (floorplan representation), and A6 (computer graphics) are implemented.
 
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
@@ -60,7 +60,9 @@ across subpaths. TypeScript picks up the matching declarations from
 The root barrel renames two exports that would otherwise collide:
 `external-memory`'s element-oriented `MemoryBlockStore` is exported from the
 root as `ExternalMemoryBlockStore`, because `b-trees` already exports a
-byte-oriented `MemoryBlockStore`.
+byte-oriented `MemoryBlockStore`; `applications/graphics`'s `RayHit` is
+exported from the root as `GraphicsRayHit`, because `r-trees` already exports
+a generic `RayHit`.
 
 ---
 
@@ -426,8 +428,8 @@ and will be revisited if an application needs the performance.
 ## Applications
 
 The applications compose the structures above. Each has a write-up in
-[`docs/applications/`](./docs/applications/README.md). A1-A5 are implemented;
-A6-A15 are planned.
+[`docs/applications/`](./docs/applications/README.md). A1-A6 are implemented;
+A7-A15 are planned.
 
 | # | Module | Scope |
 |---|--------|-------|
@@ -436,7 +438,7 @@ A6-A15 are planned.
 | A3 | `applications/web-graph` | Dynamic web graph: gap-encoded adjacency over Elias-Fano sequences, reachability, PageRank/HITS; link updates and connectivity delegate to `dynamic-graphs`. |
 | A4 | `applications/layout` | VLSI layout: corner stitching, rectangle overlap and neighbor queries; point location uses the `pslg` trapezoidal map. |
 | A5 | `applications/floorplan` | Floorplan representation: slicing trees, mosaic floorplans, sequence pairs, area/perimeter optimization hooks. |
-| A6 | `applications/graphics` | Scene graphs, BSP-based visibility, BVH and kd-tree ray-tracing accelerators, spatial hashing. |
+| A6 | `applications/graphics` | Scene graphs with instancing and frustum culling, BSP-based visibility, BVH and kd-tree ray-tracing accelerators, spatial hashing for particles, mesh subdivision and quadric decimation. |
 | A7 | `applications/gis` | Spatial indexing for maps: R-tree/quadtree indexes, TIN and DEM helpers, map overlay, nearest-feature queries, geohash and Hilbert tiling. Projections are out of scope. |
 | A8 | `applications/collision` | Broad phase with BVH, sweep-and-prune, uniform grids, octrees; narrow-phase primitive tests; continuous collision support. |
 | A9 | `applications/computational-geometry` | Convex hull, Delaunay triangulation and Voronoi diagrams, closest pair, rotating calipers, polygon booleans, point location and proximity queries. |
@@ -560,7 +562,7 @@ one with `npm run benchmark:<name>`:
 | String indexes | `tries`, `suffix` |
 | Spatial and geometric | `spatial`, `pslg`, `interval`, `quadtrees`, `bsp`, `r-trees`, `r-plus-trees`, `r-star-trees`, `hilbert-r-trees`, `approximate` |
 | Advanced structures | `dynamic-trees`, `succinct`, `integer-keys`, `persistent`, `dynamic-graphs`, `cache-oblivious`, `kinetic`, `pq-trees`, `spatiotemporal`, `external-memory`, `string-search`, `distance-oracles`, `cuttings`, `online-dictionaries` |
-| Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan` |
+| Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan`, `graphics` |
 
 ### Contributing
 

@@ -1,7 +1,8 @@
 # A6 — Computer Graphics
 
-**Module:** `ds-app/applications/graphics` · **Status:** planned ·
-**Builds on:** Part 19 (BSP), Part 20 (BVH), Part 15 (kd-tree, spatial hash), Part 16 (meshes), Part 2 (trees)
+**Module:** `ds-app/applications/graphics` · **Status:** implemented in
+`src/applications/graphics/` · **Builds on:** Part 19 (BSP), Part 20 (BVH), Part 15 (kd-tree,
+spatial hash), Part 16 (`PlanarGraph`), Part 2 (`GeneralTree`), Part 6 (`BinaryHeap`)
 
 ## Use case
 
@@ -76,21 +77,67 @@ particles and dynamic objects.
 ## Example
 
 ```js
-import { Scene, RayTracer } from 'ds-app/applications/graphics';
+import {
+  GraphicsSolver,
+  boxMesh,
+  parseObj,
+  cameraRay,
+} from 'ds-app/applications/graphics';
 
-const scene = new Scene();
-const bunny = scene.addMesh(loadObj('bunny.obj'));
-scene.instance(bunny, { translate: [1, 0, 0] });
-const tracer = new RayTracer(scene, { accelerator: 'bvh', build: 'sah' });
-const hit = tracer.trace({ origin: [0, 0, 5], direction: [0, 0, -1] });
-hit?.t;          // distance to the first triangle
-scene.cull(camera).length; // nodes inside the frustum
+const solver = new GraphicsSolver({ accelerator: 'bvh', build: 'sah' });
+const bunnyMesh = parseObj(objText, { id: 'bunny' });
+const bunny = solver.addMesh(bunnyMesh, { materialId: 'stone' });
+solver.instance(bunny, { transform: { translate: [1, 0, 0] } });
+
+const camera = { position: [0, 0, 5], target: [0, 0, 0], fovY: Math.PI / 3 };
+solver.cull(camera).length;                 // visible render leaves
+solver.trace(cameraRay(camera, 0, 0))?.t;   // distance to the first triangle
+solver.occluded({ origin: [0, 0, 5], direction: [0, 0, -1] });
+solver.visibility([0, 0, 5], 'back-to-front'); // BSP painter order
+solver.validate();                           // true
 ```
+
+## Implementation
+
+The module is split into composable pieces, all re-exported from
+`ds-app/applications/graphics`:
+
+- **`Scene`** — Part 2 `GeneralTree` hierarchy of groups, mesh nodes, and instances sharing
+  meshes. World matrices compose top-down and AABBs union bottom-up in one O(n) pass cached by
+  scene version. Frustum culling uses the positive-vertex AABB test to reject whole subtrees.
+  `renderOrder` groups culled leaves by material pipeline key and orders near-to-far within a
+  group. `worldTriangles` transforms shared mesh vertices once per instance and caches the result.
+- **`BSPVisibility`** — Part 19 `BSPTree` compiled with the `"best"` splitter (configurable).
+  `order(viewer, 'back-to-front')` is painter's order and `'front-to-back'` is its reverse;
+  split fragments are collapsed to the first occurrence by default or retained with
+  `{ includeFragments: true }`.
+- **`RayTracer`** — Part 20 `BVH` (`sah`, `median`, `lbvh`) over triangle AABBs with
+  Möller–Trumbore triangle tests, collector-based kd-tree traversal over a static binned-SAH
+  triangle kd-tree, and a linear `brute` reference. `refit()` updates BVH bounds in O(T) for
+  transform animation when triangle count is unchanged. Shadow queries use any-hit traversal.
+  Hits report `t`, point, face-oriented normal, barycentric coordinates, node/mesh/material ids.
+- **`ParticleField`** — Part 15 `SpatialHash` in 3-D with the cell size equal to the object
+  diameter, so a diameter-radius query scans at most 27 cells. `step` integrates and rebuilds in
+  O(P); `move` reindexes one cell incrementally.
+- **`EditableMesh`** — indexed triangle mesh with area-weighted vertex normals, Loop subdivision
+  (interior and boundary rules), quadric-error edge-collapse decimation driven by a Part 6
+  `BinaryHeap` with link-condition and face-flip/duplicate checks, and `toPlanarGraph()` to Part
+  16's `PlanarGraph` for planar 2-D meshes.
+- **`GraphicsSolver`** — stateful facade implementing `Container<SceneNode>` over the scene.
+  It owns the scene, lazy tracer/BSP, particle field, and mesh operations, outlines its
+  per-method complexity in JSDoc, synchronizes derived structures against the scene version on
+  demand (BVH refit vs rebuild), and serializes authoritative state for lazy reconstruction.
 
 ## Validation and benchmark data
 
-- Ray casts are differential-tested against a brute-force triangle loop;
-  BSP orders are checked for correct depth ordering of overlapping polygons.
-- Benchmarks render the Stanford bunny and the Sponza atrium and report BVH
-  and kd-tree build time, rays per second for primary and shadow rays, and
-  refit cost under animation.
+- `tests/unit/graphics.test.ts` differential-tests random ray casts against a brute-force
+  triangle loop for BVH (all three builds), kd-tree, and brute accelerators; checks shadow rays,
+  backface culling, instancing transforms, BVH refit under animation, BSP painter order and its
+  reverse, particle neighbor queries against brute force, mesh normals/subdivision/decimation,
+  solver caching and invalidation, serialization, and container invariants.
+- `npm run benchmark:graphics` builds an instance-heavy box scene (300 instances, 3600
+  triangles, 3000 rays by default; pass instance and ray counts to resize) and reports scene
+  extraction/cull/render-order times, BVH/kd-tree build times, primary and shadow rays per second
+  versus brute force, BVH refit cost per animation frame, BSP build/order times, particle
+  rebuild/query/step times, and Loop subdivision/decimation times. The Stanford bunny and Sponza
+  assets are not bundled; synthetic instanced box geometry and a height-field mesh stand in.

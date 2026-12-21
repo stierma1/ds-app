@@ -3,10 +3,11 @@
 One document per application module (Phase 8 of the roadmap). Each write-up
 explains the use case, states the problem precisely, walks through how the
 problem is solved, lists the parts it composes, and names the data used to
-validate and benchmark it. A1-A5 are implemented under `src/applications/ip-router/`,
+validate and benchmark it. A1-A6 are implemented under `src/applications/ip-router/`,
 `src/applications/packet-classifier/`, `src/applications/web-graph/`,
-`src/applications/layout/`, and `src/applications/floorplan/` with their API contracts in those
-modules' READMEs; the remaining documents are sketches.
+`src/applications/layout/`, `src/applications/floorplan/`, and
+`src/applications/graphics/` with their API contracts in those modules' READMEs; the remaining
+documents are sketches.
 
 | # | Document | Module | Composes |
 |---|----------|--------|----------|
@@ -15,7 +16,7 @@ modules' READMEs; the remaining documents are sketches.
 | A3 | [The Web as a Dynamic Graph](./A03-web-graph.md) | `applications/web-graph` | 3, 26, 29, 24 |
 | A4 | [VLSI Layout](./A04-layout.md) | `applications/layout` | 16, 17, 20 |
 | A5 | [Floorplan Representation](./A05-floorplan.md) | `applications/floorplan` | 2, 3, 27, 9 |
-| A6 | [Computer Graphics](./A06-graphics.md) | `applications/graphics` | 19, 20, 15, 16, 2 |
+| A6 | [Computer Graphics](./A06-graphics.md) | `applications/graphics` | 19, 20, 15, 16, 2, 6 |
 | A7 | [Geographic Information Systems](./A07-gis.md) | `applications/gis` | 20, 18, 16, 14, A9 |
 | A8 | [Collision Detection](./A08-collision.md) | `applications/collision` | 20, 15, 18, 31, 1 |
 | A9 | [Computational Geometry](./A09-computational-geometry.md) | `applications/computational-geometry` | 16, 15, 9, 6 |
