@@ -1,6 +1,6 @@
 # A8 — Collision Detection
 
-**Module:** `ds-app/applications/collision` · **Status:** planned ·
+**Module:** `ds-app/applications/collision` · **Status:** implemented ·
 **Builds on:** Part 20 (BVH), Part 15 (spatial hash), Part 18 (octrees), Part 31 (kinetic), Part 1 (lists)
 
 ## Use case
@@ -83,6 +83,18 @@ world.step(1 / 60);
 world.contacts();                 // [] not yet touching
 world.timeOfImpact(a, b);         // about 1.0
 ```
+
+## Implementation
+
+The implementation is in `src/applications/collision/` with its full API contract and performance
+table in that module's README. `CollisionSolver` (aliased as `CollisionWorld`) owns the
+insertion-ordered rigid bodies and composes Part 1 `ArrayList` sweep-and-prune endpoints, Part 20
+`BVH` refit/self-overlap (and a per-mesh triangle `BVH`), Part 15 `SpatialHash`, Part 18 `Octree`,
+and Part 31 `KineticSortedList` (`KineticSweep`). Narrow-phase contacts cover analytic primitive
+fast paths plus GJK/EPA for arbitrary convex shapes; continuous queries use conservative
+advancement on the GJK distance, with swept-AABB TOI for mesh pairs. Edits invalidate caches
+lazily, and `validate()` checks authoritative bodies, AABBs, mesh BVHs, broad-phase structures, and
+non-stale caches.
 
 ## Validation and benchmark data
 

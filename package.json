@@ -197,6 +197,10 @@
       "types": "./dist/types/applications/gis/index.d.ts",
       "default": "./dist/applications/gis/index.js"
     },
+    "./applications/collision": {
+      "types": "./dist/types/applications/collision/index.d.ts",
+      "default": "./dist/applications/collision/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -252,7 +256,8 @@
     "benchmark:layout": "node benchmarks/phase8-layout.ts",
     "benchmark:floorplan": "node benchmarks/phase8-floorplan.ts",
     "benchmark:graphics": "node benchmarks/phase8-graphics.ts",
-    "benchmark:gis": "node benchmarks/phase8-gis.ts"
+    "benchmark:gis": "node benchmarks/phase8-gis.ts",
+    "benchmark:collision": "node benchmarks/phase8-collision.ts"
   },
   "engines": {
     "node": ">=22.18"
