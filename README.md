@@ -7,7 +7,9 @@ documented complexity guarantees, and tests that pin behavior to the published
 algorithms. The book's application areas are next on the roadmap; A1 (IP router
 tables), A2 (multi-dimensional packet classification), A3 (dynamic web graph), A4 (VLSI
 layout), A5 (floorplan representation), A6 (computer graphics), A7 (GIS), A8 (collision
-detection), and A9 (computational geometry) are implemented.
+detection), and A9 (computational geometry) are implemented. The Part 39 numeric
+extension is in progress: its matrix container layer (dense, banded, sparse,
+structured, and low-rank matrices) is implemented in `ds-app/numeric`.
 
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
@@ -58,12 +60,15 @@ so loading several subpaths does not duplicate it and `instanceof` checks work
 across subpaths. TypeScript picks up the matching declarations from
 `dist/types/` automatically.
 
-The root barrel renames two exports that would otherwise collide:
+The root barrel renames three exports that would otherwise collide:
 `external-memory`'s element-oriented `MemoryBlockStore` is exported from the
 root as `ExternalMemoryBlockStore`, because `b-trees` already exports a
 byte-oriented `MemoryBlockStore`; `applications/graphics`'s `RayHit` is
 exported from the root as `GraphicsRayHit`, because `r-trees` already exports
-a generic `RayHit`.
+a generic `RayHit`; `numeric`'s `SparseMatrix` is exported from the root as
+`NumericSparseMatrix`, because `lists` already exports the teaching-oriented
+sparse matrix. Import `SparseMatrix` from `ds-app/numeric` directly to get the
+CSR/CSC numeric matrix.
 
 ---
 
@@ -147,6 +152,12 @@ Every ordered tree passes one shared ordered-map conformance suite.
 | 36 | `distance-oracles` | `ThorupZwickOracle`, `LandmarkOracle`, and `buildSpanner` (greedy and Baswana-Sen spanners). |
 | 37 | `cuttings` | `buildCutting` ((1/r)-cuttings), `HierarchicalCutting` for point location in arrangements, `PartitionTree` and `CuttingPartitionTree` for simplex range searching. |
 | 38 | `online-dictionaries` | `LcpTree` and `StringBTree`: LCP-augmented dictionaries for variable-length string keys. |
+
+### Numeric extension
+
+| # | Module | Contents |
+|---|--------|----------|
+| 39 | `numeric` | Matrix containers sharing one `NumericMatrix` contract: `DenseMatrix`/`DenseMatrixView`/`DenseVector`, `BandedMatrix`, canonical CSR/CSC `SparseMatrix` and `SparseMatrixBuilder`, `SymmetricMatrix` (dense and banded), structured `DiagonalMatrix`, `PermutationMatrix`, `ToeplitzMatrix`, `HankelMatrix`, `CirculantMatrix`, `VandermondeMatrix`, and `LowRankMatrix`. See [`src/numeric/README.md`](./src/numeric/README.md). |
 
 `core` (`ds-app/core`) holds the shared comparators, iterator helpers, error
 types, invariant helpers, and the seeded PRNG.
@@ -430,9 +441,14 @@ and will be revisited if an application needs the performance.
 
 The next planned structure part is an extension beyond the Handbook's 38
 parts: **Part 39 — `numeric`**, for matrix, spectral, and numerical data
-structures. It is not implemented or exported yet. The proposal covers:
+structures. Its matrix container layer is now implemented in `ds-app/numeric`
+and documented in [`src/numeric/README.md`](./src/numeric/README.md) and
+[`docs/api/39-numeric.md`](./docs/api/39-numeric.md):
 
 - Dense, banded, sparse (CSR/CSC), structured, and low-rank matrices.
+
+The remaining layers are still planned. The proposal covers:
+
 - LU, QR, Cholesky, SVD, symmetric eigendecomposition, Schur, generalized
   eigenproblems, and Krylov subspaces.
 - FFT plans with arbitrary-length support, real FFTs, convolution, DCT, STFT,

@@ -49,9 +49,13 @@ static `deserialize(json): T`.
 | 36 | [Approximate Distance Oracles and Spanners](./36-distance-oracles.md) | `DistanceOracle` | `ds-app/distance-oracles` |
 | 37 | [Cuttings](./37-cuttings.md) | `Cutting`, `SimplexRangeSearch<T>` | `ds-app/cuttings` |
 | 38 | [Online Dictionary Structures](./38-online-dictionaries.md) | `StringDictionary<V>` | `ds-app/online-dictionaries` |
+| 39 | [Numeric](./39-numeric.md) | `NumericMatrix` | `ds-app/numeric` |
 
 Parts 1 through 24 follow the Handbook's first 24 structure chapters; Parts 25
-through 38 cover its remaining structure chapters. Structures that are not in
+through 38 cover its remaining structure chapters. Part 39 is the numeric
+extension beyond the Handbook; its matrix container layer is implemented, while
+factorizations, FFT plans, polynomials, and solvers remain planned in the
+[Part 39 proposal](../proposals/39-numeric.md). Structures that are not in
 the book but that the library needs (deques, monotone priority queues, cover
 trees, the trapezoidal map, Fenwick trees and RMQ, Bloom-filter variants) are
 folded into the part they extend rather than given parts of their own.

@@ -1,6 +1,9 @@
 # Part 39 — Numeric: matrix, spectral, and numerical data structures
 
-**Status:** proposal (not implemented) · **Proposed module:** `ds-app/numeric` ·
+**Status:** partially implemented — the matrix container layer (dense, banded,
+sparse CSR/CSC, structured, and low-rank matrices) is implemented in
+`ds-app/numeric`; factorizations, FFT plans, polynomials, root finding, and
+solvers remain planned · **Proposed module:** `ds-app/numeric` ·
 **Builds on:** `core`; intended to compose with `graphs`, `heaps`, `spatial`,
 `interval-trees`, and `r-trees`
 

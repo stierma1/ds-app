@@ -68,6 +68,32 @@ export * from "./kinetic/index.ts";
 export * from "./leftist-trees/index.ts";
 export * from "./lists/index.ts";
 export * from "./mwpl-trees/index.ts";
+export {
+  BandedMatrix,
+  CirculantMatrix,
+  DenseMatrix,
+  DenseMatrixView,
+  DenseVector,
+  DiagonalMatrix,
+  HankelMatrix,
+  LowRankMatrix,
+  PermutationMatrix,
+  SparseMatrix as NumericSparseMatrix,
+  SparseMatrixBuilder,
+  SymmetricMatrix,
+  ToeplitzMatrix,
+  VandermondeMatrix,
+} from "./numeric/index.ts";
+export type {
+  MatrixEntry,
+  MatrixEntryInput,
+  MatrixFormat,
+  NumericMatrix,
+  SparseFormat,
+  SymmetricFromDenseOptions,
+  SymmetricMatrixOptions,
+  SymmetricStorage,
+} from "./numeric/index.ts";
 export * from "./online-dictionaries/index.ts";
 export * from "./persistent/index.ts";
 export * from "./pslg/index.ts";

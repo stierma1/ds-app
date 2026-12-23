@@ -101,6 +101,10 @@
       "types": "./dist/types/mwpl-trees/index.d.ts",
       "default": "./dist/mwpl-trees/index.js"
     },
+    "./numeric": {
+      "types": "./dist/types/numeric/index.d.ts",
+      "default": "./dist/numeric/index.js"
+    },
     "./online-dictionaries": {
       "types": "./dist/types/online-dictionaries/index.d.ts",
       "default": "./dist/online-dictionaries/index.js"
@@ -220,6 +224,7 @@
     "benchmark:heaps": "node benchmarks/phase3-heaps.ts",
     "benchmark:leftist": "node benchmarks/phase3-leftist.ts",
     "benchmark:mwpl": "node benchmarks/phase3-mwpl.ts",
+    "benchmark:numeric": "node benchmarks/phase9-numeric.ts",
     "benchmark:skew": "node benchmarks/phase3-skew.ts",
     "benchmark:avl": "node benchmarks/phase4-avl.ts",
     "benchmark:b-trees": "node benchmarks/phase4-b-trees.ts",
