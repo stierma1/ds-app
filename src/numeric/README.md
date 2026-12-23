@@ -1,7 +1,7 @@
-# numeric — matrix, factorization, and Krylov data structures
+# numeric — matrix, factorization, Krylov, and spectral data structures
 
-Numeric data structures for Part 39. The folder contains two layers that share
-one accuracy and serialization contract:
+Numeric data structures for Part 39. The folder contains three layers that
+share one accuracy and serialization contract:
 
 - **Matrix containers:** dense (including zero-copy views), banded, canonical
   sparse (CSR/CSC), symmetric, structured, and low-rank matrices, all
@@ -10,26 +10,38 @@ one accuracy and serialization contract:
   symmetric eigendecomposition, real Schur form, generalized eigendecomposition
   for symmetric positive definite `B`, and Arnoldi/Lanczos Krylov subspaces
   with Ritz pairs and GMRES state.
+- **FFT plans and spectral helpers:** arbitrary-length complex FFT plans
+  (mixed radix and Bluestein), real FFTs, fast convolution and correlation
+  (including overlap-add and overlap-save), DCT I–IV, window definitions, STFT
+  frames, and periodogram/Welch power-spectral-density estimation.
 
-FFT plans, polynomials, root finders, and iterative linear solvers are later
-layers and are not in this folder yet.
+Polynomials, root finders, and iterative linear solvers are later layers and
+are not in this folder yet.
 
 ```js
 import {
   BandedMatrix,
   CholeskyFactorization,
+  ConvolutionPlan,
+  DCTPlan,
   DenseMatrix,
+  FFTPlan,
   GeneralizedEigen,
   KrylovSubspace,
   LUFactorization,
+  PowerSpectralDensity,
   QRFactorization,
+  RealFFTPlan,
   SchurDecomposition,
+  ShortTimeFourierTransform,
   SparseMatrixBuilder,
   SVDFactorization,
   SymmetricEigen,
   SymmetricMatrix,
   ToeplitzMatrix,
   VandermondeMatrix,
+  Window,
+  hann,
 } from 'ds-app/numeric';
 
 const dense = DenseMatrix.fromRows([[2, 0], [0, 3]]);
@@ -88,6 +100,29 @@ const krylov = new KrylovSubspace(
 );
 krylov.mode;                          // "lanczos"
 krylov.realRitzPairs();               // Ritz values and vectors
+
+const fft = new FFTPlan(1000);        // 2^3 * 5^3 mixed radix
+fft.forward([1, 2, 3]);               // Complex[] spectrum
+fft.inverse(fft.forward([1, 2, 3]));  // Float64Array-like round-trip
+
+const real = new RealFFTPlan(16);     // one-sided by default
+real.forward(signal);                 // floor(16 / 2) + 1 = 9 Complex bins
+real.inverse(real.forward(signal));   // 16 real samples
+
+const conv = new ConvolutionPlan([1, 0.5, -0.25]);
+conv.convolve(signal, 'same');        // fixed-kernel FFT convolution
+conv.correlate(signal);               // full cross-correlation
+
+const dct = new DCTPlan(8);           // orthonormal DCT-II
+dct.forward(frame);                   // cosine coefficients
+
+const stft = new ShortTimeFourierTransform({ frameSize: 64, hopSize: 32, window: hann(64) });
+stft.magnitude(signal);               // frames × bins DenseMatrix
+stft.power(signal);                   // power matrix
+
+const psd = new PowerSpectralDensity({ frameSize: 64, hopSize: 32, sampleRate: 8000 });
+psd.periodogram(signal);              // Float64Array bins
+psd.welch(signal);                    // averaged frames
 ```
 
 ## Common matrix contract
@@ -429,6 +464,257 @@ reorthogonalization (or `O(n k²)` without it for Arnoldi/Lanczos recurrence),
 space is `O(n k + k²)`, and `gmresState()` solves a small dense least-squares
 problem over the projected matrix.
 
+## FFT plans and spectral helpers
+
+Spectral objects follow the same conventions as matrices and factorizations:
+read-only plans after construction, typed validation errors, `validate(): true |
+string`, and `serialize()`/`deserialize(json)` through the core `{ type, version,
+... }` envelope. A plan recomputes its derived tables from its size and options
+during deserialization; it does **not** serialize twiddle or bit-reversal tables.
+Transform methods accept finite input values and never expose or alias a plan's
+internal tables.
+
+Unless stated otherwise, forward transforms are unnormalized and inverse
+transforms divide by the transform size `n`. Real inputs produce the
+nonnegative-frequency packing of length `floor(n / 2) + 1` by default, with a
+`twoSided` option that returns all `n` bins. Full complex transforms accept
+numbers or complex-like values (`Complex`, or objects with `real`/`re` and
+`imaginary`/`im`/`imag`) and return `Complex[]`. Optional destination arrays are
+supported where noted; an output aliasing an input is safe.
+
+### `FFTPlan` (`fft.ts`)
+
+`FFTPlan(size)` is the reusable complex Fourier transform plan. Its size may be
+empty (`0`), size one, any power of two, any 5-smooth mixed-radix size
+(factors 2, 3, and 5), or any other integer length, which is handled by
+Bluestein's convolution algorithm.
+
+| Member | Semantics |
+|--------|-----------|
+| `size`, `length` | Transform length. |
+| `algorithm` | `"trivial"` for 0/1, `"radix-2"` for powers of two, `"mixed-radix"` for other 5-smooth sizes, `"bluestein"` otherwise. |
+| `factors` | Prime factorization of `size` (copy). |
+| `radices` | Chosen mixed-radix stage factors for smooth sizes; empty for trivial/Bluestein plans (copy). |
+| `bluesteinSize` | Power-of-two convolution length `M >= 2n - 1` for Bluestein plans, otherwise `undefined`. |
+| `forward(input, out?)`, `transform(input, out?)` | Forward DFT; `out` is an optional `Complex[]` destination of length `size`. |
+| `inverse(input, out?)` | Inverse DFT scaled by `1 / n`, accepting either numbers or complex values. |
+| `forwardSplit(real, imaginary?)` | Forward DFT on split `Float64Array` arrays; returns fresh `{ real, imaginary }` arrays. |
+| `inverseSplit(real, imaginary?)` | Inverse DFT on split arrays; returns fresh arrays scaled by `1 / n`. |
+| `validate()`, `serialize()`, `deserialize(json)` | Check plan invariants / round-trip from `{ size }`. |
+
+Smooth lengths use recursive Cooley–Tukey stages. A stage with radix `r ∈
+{2, 3, 5}` splits the input into `r` interleaved subsequences, transforms each
+subsequence of length `m = n / r`, multiplies by stored twiddle factors
+`W_n^{s t}`, and combines them with a small `r`-point DFT. The plan stores twiddle
+tables for each stage. Non-smooth sizes use Bluestein's identity to reduce the
+length-`n` transform to a power-of-two convolution of size `M`: the chirp
+sequence and the transformed, zero-padded kernel are precomputed once. Forward
+and inverse both reuse the same tables (the inverse conjugates input/output and
+scales by `1 / n`).
+
+Construction is `O(n log n)` time for twiddle/Bluestein precomputation and
+`O(n log n)` stored tables for Bluestein (power-of-two convolution buffers).
+Each transform is `O(n log n)` time, uses `O(n)` scratch space, and returns new
+output arrays. `validate()` checks metadata and table lengths. One-shot helpers
+`fft(input)` and `ifft(input)` create a fresh plan of `input.length` and run the
+corresponding transform.
+
+### `RealFFTPlan` (`real-fft.ts`)
+
+`RealFFTPlan(size, { twoSided? })` transforms real sequences. With the default
+`twoSided: false`, `forward` returns `binCount = floor(size / 2) + 1` complex
+bins; with `twoSided: true`, `binCount = size`. `inverse` accepts either packing
+and returns `size` real samples scaled by `1 / n`.
+
+| Member | Semantics |
+|--------|-----------|
+| `size`, `twoSided`, `oneSided` | Plan geometry. |
+| `binCount`, `bins` | Number of bins present in `forward` output. |
+| `algorithm` | Algorithm of the underlying full complex plan. |
+| `forward(input, out?)`, `transform(input, out?)` | Real input (finite length `size`) to `Complex[]` bins. |
+| `forwardSplit(input)` | Same forward transform as fresh `{ real, imaginary }` arrays. |
+| `inverse(input, out?)`, `inverseTransform(input, out?)` | `binCount` complex bins to `size` real samples; accepts an optional `Float64Array` destination. |
+| `validate()`, `serialize()`, `deserialize(json)` | Serialized as `{ size, twoSided }`. |
+
+For even `size = 2m`, the plan packs even samples into the real part and odd
+samples into the imaginary part of the length-`m` complex plan, unpacks the
+nonnegative bins, and reconstructs the Nyquist bin from the packed DC term.
+Odd sizes use the full complex plan. Forward costs `O(n log n)` with `O(n)`
+space; inverse reconstructs the conjugate-symmetric full spectrum and uses the
+inverse complex transform in `O(n log n)`.
+
+### `ConvolutionPlan` (`convolution.ts`)
+
+`ConvolutionPlan(kernel, options?)` fixes one operand for repeated linear
+convolution or cross-correlation. Options are `fftSize` (alias `size`),
+`method: "fft" | "direct"` (default `"fft"`), and default `mode: "full" |
+"same" | "valid"` (default `"full"`). The default FFT length is the smallest
+power of two at least `2 * kernelLength - 1`; an explicit `fftSize` must be a
+positive integer and at least `kernelLength`.
+
+| Member | Semantics |
+|--------|-----------|
+| `kernelLength`, `kernel` | Kernel length / copy of kernel values. |
+| `fftSize`, `size`, `chunkSize` | Convolution FFT length and overlap-add input chunk capacity `fftSize - kernelLength + 1` (or `fftSize` for an empty kernel). |
+| `method`, `mode` | Resolved construction options. |
+| `convolve(signal, out?, { mode? }?)`, `convolution(...)`, `apply(...)` | Linear convolution. Also accepts `(signal, mode, out?)`. Returns `signal.length + kernelLength - 1` entries for `full`, `signal.length` entries for `same` starting at `floor((M - 1) / 2)`, and `max(N - M + 1, 0)` entries for `valid` starting at `M - 1`. |
+| `correlate(...)`, `correlation(...)` | Cross-correlation, implemented as convolution with the reversed kernel and sliced by the same modes. |
+| `full(signal, out?)`, `same(signal, out?)`, `valid(signal, out?)` | Mode-specific conveniences. |
+| `overlapAdd(signal, blockSize?)`, `overlapSave(signal, blockSize?)` | Full convolution computed by block processing; FFT plans require `1 <= blockSize <= chunkSize`. For direct plans these return the direct result. |
+| `validate()`, `serialize()`, `deserialize(json)` | Serialized with the kernel and `{ fftSize, method, mode }`. |
+
+The constructor precomputes the padded kernel spectrum (and reversed-kernel
+spectrum for correlation) once and reuses it for every signal block. With
+`N` signal samples and kernel length `M`, FFT convolution costs
+`O((N / chunkSize + 1) * fftSize log fftSize)` time and `O(fftSize)` working
+space after `O(fftSize log fftSize)` preprocessing; direct convolution costs
+`O(N M)` time. Empty signals or empty kernels produce a zero-length result.
+Same/valid lengths and offsets are deterministic, and overlapping chunk results
+are accumulated with overlap-add semantics. Plans do not retain the signal.
+One-shot helpers `convolve(signal, kernel, options?)` and
+`correlate(signal, kernel, options?)` build a plan and apply the requested
+mode once.
+
+### `DCTPlan` (`dct.ts`)
+
+`DCTPlan(size, { type?, normalization?, norm? })` supports cosine transforms
+I, II, III, and IV. Options default to `type: 2` (DCT-II) and
+`normalization: "orthonormal"`; `norm` is an alias for `normalization`. The
+unnormalized and orthonormal conventions are explicit:
+
+- **DCT-I:** `X[k] = x[0] + (-1)^k x[n-1] + 2 Σ_{i=1}^{n-2} x[i]
+  cos(π i k / (n - 1))`; requires `n >= 2`. Orthonormal DCT-I uses endpoint
+  weights `1` and interior weights `√2` with factor `1 / √(2(n - 1))`; it is
+  symmetric and orthogonal. Unnormalized DCT-I is self-inverse up to
+  `1 / (2(n - 1))`.
+- **DCT-II:** `X[k] = Σ_i x[i] cos(π k (i + 1/2) / n)`. Orthonormal scaling is
+  `1 / √n` for `k = 0` and `√(2/n)` otherwise; its inverse is orthonormal
+  DCT-III (or unnormalized DCT-III scaled by `1 / n`).
+- **DCT-III:** `X[k] = x[0] + 2 Σ_{i=1}^{n-1} x[i] cos(π i (k + 1/2) / n)`;
+  inverse is DCT-II scaled by `1 / n` (orthonormal DCT-III is self-consistent
+  with orthonormal DCT-II).
+- **DCT-IV:** `X[k] = Σ_i x[i] cos(π (i + 1/2)(k + 1/2) / n)`. Orthonormal
+  scaling is `√(2/n)` and is self-inverse; unnormalized inverse is scaled by
+  `2 / n`.
+
+| Member | Semantics |
+|--------|-----------|
+| `size`, `type`, `normalization`, `norm` | Plan geometry and convention. |
+| `forward(input, out?)`, `transform(input, out?)` | DCT of finite length-`size` real input, optional `Float64Array` destination. |
+| `inverse(input, out?)` | Matching inverse transform of the same type/normalization, optional destination. |
+| `validate()`, `serialize()`, `deserialize(json)` | Serialized as `{ size, dctType, normalization }`. |
+
+Types II/III are computed from a length-`2n` FFT with a half-bin phase; DCT-IV
+uses a length-`4n` FFT; DCT-I uses a symmetric extension of length `2(n - 1)`.
+All are `O(n log n)` time with `O(n)` working space after plan construction (the
+backing FFT plans are built once and cached in the DCT plan). Empty size is
+allowed for types II–IV; type I rejects size below 2. One-shot helpers
+`dct(input, options?)` and `idct(input, options?)` construct a plan of
+`input.length`.
+
+### Windows (`windows.ts`)
+
+Window helpers make the periodic-versus-symmetric choice explicit and report
+normalization statistics. `WindowType` is `"rectangular" | "hann" | "hamming" |
+"blackman" | "kaiser"`; `WindowSymmetry` is `"periodic" | "symmetric"`.
+`periodic` is the default (DFT-even for spectral frames), using denominator `n`
+for cosine windows and `x = 2i / n - 1` for Kaiser; `symmetric` uses `n - 1`.
+Size 0 returns an empty array; size 1 returns `[1]` for every window type.
+Kaiser's default `beta` is `8.6`, and `beta` must be finite and between `0` and
+`700`.
+
+| Export | Behavior |
+|--------|----------|
+| `rectangular(size, options?)`, `hann(...)`, `hamming(...)`, `blackman(...)`, `kaiser(size, betaOrOptions?)` | Return fresh `Float64Array` samples. Kaiser accepts a numeric beta or `{ beta, symmetry }`. |
+| `createWindow(type, size, options?)`, `windowFunction(...)` | Generate samples by type name. |
+| `rectangularWindow`, `hannWindow`, `hammingWindow`, `blackmanWindow`, `kaiserWindow` | Aliases for the corresponding function. |
+| `windowCoherentGain(samples)`, `windowEnergy(samples)`, `windowStats(samples)` | Coherent gain (`sum / n`), energy (`sum of squares`), and both plus length. |
+| `besselI0(x)` | Modified Bessel function `I_0` used by Kaiser samples. |
+| `Window` (also exported as `WindowDefinition`) | Reusable window object: `new Window(type, size, options?)` (or `(size, type, options?)`), static `rectangular`/`hann`/`hamming`/`blackman`/`kaiser`, `type`, `size`, `symmetry`, `beta`, `length`, `get(index)`/`sample(index)`, `toArray()`/`samples()`, `coherentGain()`, `energy()`, `stats()`, `validate()`, `serialize()`/`deserialize()`. Serialized as `{ windowType, size, symmetry, beta? }`. |
+
+Channels, coherent gain, and energy are computed over the generated samples.
+The STFT and PSD helpers use `periodic` windows by default; pass `symmetry:
+"symmetric"` when the window is meant as a filter-design kernel rather than an
+analysis frame. No samples are aliased to callers.
+
+### `ShortTimeFourierTransform` (`stft.ts`)
+
+`new ShortTimeFourierTransform(frameSize | options, maybeOptions?)` is a plan for
+framed real analysis. Options are `frameSize` (alias `windowSize`), `fftSize`
+(alias `nFft`), `hopSize` (alias `hop`), `window`, `windowOptions`, `symmetry`,
+`beta`, `twoSided`, and `pad`. `frameSize` may be inferred from a `Window`
+instance or explicit sample array when omitted; otherwise it is required. The
+window defaults to periodic Hann of length `frameSize`; an explicit sample
+array must have length `frameSize`. `fftSize` defaults to `frameSize` and must
+be at least `frameSize`; frames longer than the input are never truncated, and
+shorter frames are zero-padded to `fftSize` for the transform. `hopSize`
+defaults to `max(1, floor(frameSize / 2))`. `pad` defaults to `false`; when
+`true`, additional starts are emitted while `start < signal.length`, with the
+tail zero-filled. `twoSided` defaults to `false`.
+
+| Member | Semantics |
+|--------|-----------|
+| `frameSize`, `fftSize`, `hopSize`, `binCount` | Frame geometry and output bin count (`floor(fftSize / 2) + 1` one-sided, `fftSize` two-sided). |
+| `window`, `windowSamples()`, `windowType`, `windowSymmetry`, `beta` | Window definition (`windowType` is `"custom"` for explicit sample arrays). `window`/`windowSamples()` return copies. |
+| `twoSided`, `pad` | Resolved options. |
+| `frameCount(signalOrLength)`, `frameCountForLength(length)` | Number of frames. Without padding: `0` when `n < frameSize`, else `floor((n - frameSize) / hopSize) + 1`. With `pad`: `ceil(n / hopSize)` for `n > 0`. |
+| `frames(signal)` | Time-domain windowed frames, each a length-`frameSize` `Float64Array`. |
+| `transform(signal)`, `stft(signal)`, `analyze(signal)`, `process(signal)` | `Complex[][]` of shape `frameCount × binCount`. |
+| `magnitude(signal)`, `magnitudes(signal)`, `magnitudeSpectrum(signal)` | `DenseMatrix` of magnitudes `abs(X)` with that shape. |
+| `power(signal)`, `powerSpectrum(signal)` | `DenseMatrix` of `abs(X)^2`. |
+| `frequencies(sampleRate?)` | Bin frequencies `k * sampleRate / fftSize` for each bin; `sampleRate` defaults to `1` and must be positive finite. |
+| `validate()`, `serialize()`, `deserialize(json)` | Serialized with frame geometry, flags, window type/symmetry/beta; explicit sample windows also serialize their samples. |
+
+Frames are multiplied by the window, padded to `fftSize`, and transformed with
+a cached `RealFFTPlan`. Each frame costs `O(fftSize log fftSize)` time; memory
+is `O(frameCount * binCount)` for a materialized result. Inputs are validated
+finite. Results never alias the plan's window or FFT tables. The one-shot
+`stft(signal, options)` helper returns the complex frame matrix directly.
+
+### `PowerSpectralDensity` (`psd.ts`)
+
+`new PowerSpectralDensity(frameSize | options, maybeOptions?)` owns window,
+frame, sample-rate, scaling, and detrending defaults for periodogram and Welch
+estimation. Options are `frameSize` (alias `windowSize`), `fftSize` (alias
+`nFft`), `hopSize` (alias `hop`), `window`, `windowOptions`, `symmetry`, `beta`,
+`sampleRate` (default `1`), `scaling: "density" | "spectrum"` (default
+`"density"`), `detrend: "none" | "constant"` (default `"none"`), and `twoSided`
+(default `false`). A `Window` instance or custom sample array can supply the
+default frame length when `frameSize` is omitted. Every field can be overridden
+per call by passing an options object.
+
+| Member | Semantics |
+|--------|-----------|
+| `frameSize`, `fftSize`, `hopSize`, `sampleRate`, `scaling`, `detrend`, `twoSided`, `windowType` | Resolved plan defaults. |
+| `periodogram(signal, out?, options?)` / `periodogram(signal, options?, out?)` | One-frame periodogram of the **entire** signal (`frameLength = signal.length`). The configured window definition is regenerated at the signal length (a custom sample window must match that length). `fftSize` is used when it is at least the signal length, otherwise the signal length is used. Returns `Float64Array` bins. |
+| `welch(signal, out?, options?)` / `welch(signal, options?, out?)` | Averages periodograms over frames of `frameSize`, starting at `0, hopSize, ...`; there are `floor((N - frameSize) / hopSize) + 1` frames when `N >= frameSize`, or one zero-padded frame when `0 < N < frameSize`. Empty signals return a zero-length array (or configured zero bins for Welch). `fftSize` defaults to `frameSize` and must be at least `frameSize`. |
+| `estimate(signal, method?, options?)` | Convenience dispatcher: `"welch"` (default) or `"periodogram"`. |
+| `frequencies(sampleRate?, fftSize?)` | Bin frequencies for the default/configured `fftSize` (or frame/window length), one-sided unless `twoSided`. |
+| `validate()`, `serialize()`, `deserialize(json)` | Serialized with the resolved options and window definition/samples. |
+
+For each frame, `detrend: "constant"` subtracts the mean of the actual (non-
+padded) samples before windowing. The windowed frame is zero-padded to
+`fftSize`, transformed by a cached `RealFFTPlan`, and scaled by the window
+energy `S_2 = Σ w[i]^2`:
+
+- `scaling: "density"` divides `|X[k]|^2` by `sampleRate * S_2`.
+- `scaling: "spectrum"` divides `|X[k]|^2` by `S_2`.
+- One-sided output doubles every positive bin except the Nyquist bin when
+  `fftSize` is even; DC and Nyquist are never doubled. Two-sided output uses no
+  doubling.
+- Welch sums frame values and divides by the frame count (mean averaging).
+
+`frequencies()` returns `k * sampleRate / fftSize` for natural DFT bin order.
+Windowing/FFT costs `O(frameSize + fftSize log fftSize)` per frame; Welch memory
+is `O(binCount)` plus the cached FFT plan. Plans are cached by
+`fftSize`/`twoSided` and never alias caller arrays.
+
+Standalone helpers mirror the class defaults:
+
+- `periodogram(signal, options?)`
+- `welch(signal, options?)`
+- `powerSpectrumFrequencies(fftSize, sampleRate = 1, twoSided = false)`
+
 ## Accuracy and tolerance conventions
 
 - All arithmetic is IEEE-754 double precision. Constructors reject non-finite
@@ -462,8 +748,14 @@ parameters; dense matrices and views store row-major values. Factorizations
 store their compact factors, permutations, thresholds, and factors needed to
 rebuild queries (`LUFactorization`, `CholeskyFactorization`, `QRFactorization`,
 `SVDFactorization`, `SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen`,
-`KrylovSubspace`); `Complex` stores its two components. Malformed or
-non-canonical payloads throw `TypeError`/`RangeError`.
+`KrylovSubspace`); `Complex` stores its two components. Spectral plans rebuild
+derived tables from their parameters: `FFTPlan` stores `{ size }`,
+`RealFFTPlan` stores `{ size, twoSided }`, `DCTPlan` stores
+`{ size, dctType, normalization }`, `Window` stores its window definition,
+`ConvolutionPlan` stores its kernel and options, `ShortTimeFourierTransform`
+stores frame geometry and the window definition/samples, and
+`PowerSpectralDensity` stores its resolved options and window definition/samples.
+Malformed or non-canonical payloads throw `TypeError`/`RangeError`.
 
 ## Complexity summary
 
@@ -488,8 +780,15 @@ dimension where noted), `r = rank`, `nnz = stored non-zeros`,
 | `SchurDecomposition` | `O(n²)` | `O(n³)` factor, `O(n²)` copies, `O(n³)` reconstruct | `O(n³)` orthogonality scan |
 | `GeneralizedEigen` | `O(n²)` | `O(n³)` reduction and solve | `O(n³)` for symmetric path |
 | `KrylovSubspace` | `O(n k_dim + k_dim²)` | build `O(k_dim · matvec + n k_dim²)`, Ritz `O(n k_dim²)` | `O(n k_dim²)` |
+| `FFTPlan` | `O(n)` tables (`O(M)` Bluestein buffers) | build `O(n log n)`, transform `O(n log n)`, `O(n)` scratch | metadata/table check |
+| `RealFFTPlan` | `O(n)` (+ inner complex plan) | forward/inverse `O(n log n)` | plan checks |
+| `ConvolutionPlan` | `O(F)` spectra | build `O(F log F)`, signal `O((N/L) F log F)` or direct `O(NM)` | plan/spectrum checks |
+| `DCTPlan` | `O(n)` FFT tables | forward/inverse `O(n log n)` | plan checks |
+| `Window` | `O(n)` samples | build/stats `O(n)` | `O(n)` |
+| `ShortTimeFourierTransform` | `O(fftSize)` plan + result `O(frames · bins)` | frame `O(fftSize log fftSize)` | `O(frameSize)` + plan |
+| `PowerSpectralDensity` | `O(bins)` + cached FFT plans | periodogram `O(N + F log F)`; Welch `O(frames · (frame + F log F))` | config + cached plans |
 
 `validate()` is linear in the stored representation unless orthogonality or
 residual invariants require a dense scan as noted; `serialize()` and
-`deserialize()` are linear in the payload. FFT plans, polynomial roots, and
-iterative solvers are documented in the [Part 39 proposal](../../docs/proposals/39-numeric.md).
+`deserialize()` are linear in the payload. Polynomial roots and iterative
+solvers are documented in the [Part 39 proposal](../../docs/proposals/39-numeric.md).

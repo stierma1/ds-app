@@ -55,9 +55,10 @@ Parts 1 through 24 follow the Handbook's first 24 structure chapters; Parts 25
 through 38 cover its remaining structure chapters. Part 39 is the numeric
 extension beyond the Handbook; its matrix containers, dense/sparse
 decompositions (LU, QR, Cholesky, SVD, symmetric eigen, Schur, generalized
-eigen), and Krylov subspaces are implemented, while FFT plans, polynomials,
-root finders, and iterative solvers remain planned in the
-[Part 39 proposal](../proposals/39-numeric.md). Structures that are not in
+eigen), Krylov subspaces, and FFT/spectral plans (arbitrary-length FFT, real
+FFT, convolution, DCT, windows, STFT, and power-spectral-density helpers) are
+implemented, while polynomials, root finders, and iterative solvers remain
+planned in the [Part 39 proposal](../proposals/39-numeric.md). Structures that are not in
 the book but that the library needs (deques, monotone priority queues, cover
 trees, the trapezoidal map, Fenwick trees and RMQ, Bloom-filter variants) are
 folded into the part they extend rather than given parts of their own.

@@ -10,8 +10,10 @@ layout), A5 (floorplan representation), A6 (computer graphics), A7 (GIS), A8 (co
 detection), and A9 (computational geometry) are implemented. The Part 39 numeric
 extension is in progress: its matrix container layer (dense, banded, sparse,
 structured, and low-rank matrices), dense and sparse decompositions (LU, QR,
-Cholesky, SVD, symmetric eigen, Schur, generalized eigen for SPD `B`), and
-Krylov subspaces are implemented in `ds-app/numeric`.
+Cholesky, SVD, symmetric eigen, Schur, generalized eigen for SPD `B`), Krylov
+subspaces, and FFT/spectral plans (arbitrary-length FFT, real FFT, convolution,
+DCT, windows, STFT, and power-spectral-density helpers) are implemented in
+`ds-app/numeric`.
 
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
@@ -443,8 +445,8 @@ and will be revisited if an application needs the performance.
 
 The next planned structure part is an extension beyond the Handbook's 38
 parts: **Part 39 — `numeric`**, for matrix, spectral, and numerical data
-structures. Its matrix container layer and dense decompositions are now
-implemented in `ds-app/numeric` and documented in
+structures. Its matrix container layer, decompositions, Krylov state, and
+spectral plans are now implemented in `ds-app/numeric` and documented in
 [`src/numeric/README.md`](./src/numeric/README.md) and
 [`docs/api/39-numeric.md`](./docs/api/39-numeric.md):
 
@@ -452,11 +454,13 @@ implemented in `ds-app/numeric` and documented in
 - LU, QR, Cholesky, SVD, symmetric eigendecomposition, Schur, generalized
   eigenproblems (SPD `B`), and Krylov subspaces with Ritz pairs and GMRES
   state.
+- FFT plans with arbitrary-length support (mixed radix and Bluestein), real
+  FFTs, fixed-kernel convolution/correlation with overlap-add and overlap-save,
+  DCT I–IV, window definitions with gain/energy statistics, STFT frames, and
+  periodogram/Welch power-spectral-density helpers.
 
 The remaining layers are still planned. The proposal covers:
 
-- FFT plans with arbitrary-length support, real FFTs, convolution, DCT, STFT,
-  and power-spectral-density helpers.
 - Polynomials, multipoint evaluation, and root finders (Sturm, Aberth,
   companion-matrix, Brent, Newton, and others).
 - Sparse iterative solvers, adaptive quadrature, ODE integrators,

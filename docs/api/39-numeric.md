@@ -1,6 +1,6 @@
-# Part 39 — Numeric: matrices, decompositions, and Krylov state
+# Part 39 — Numeric: matrices, decompositions, Krylov, and spectral state
 
-**Module:** `ds-app/numeric` · **Source:** `src/numeric/` · **Status:** matrix containers, dense/sparse decompositions (LU, QR, Cholesky, SVD, symmetric eigen, Schur, generalized eigen), and Krylov subspaces implemented; FFT plans, polynomials, root finders, and iterative solvers planned
+**Module:** `ds-app/numeric` · **Source:** `src/numeric/` · **Status:** matrix containers, dense/sparse decompositions (LU, QR, Cholesky, SVD, symmetric eigen, Schur, generalized eigen), Krylov subspaces, FFT/spectral plans, and power-spectral-density helpers implemented; polynomials, root finders, and iterative solvers planned
 
 ## Scope
 
@@ -17,10 +17,15 @@ The Part 39 numeric data-structure layer:
   `B`;
 - reusable Krylov state: `KrylovSubspace` with Arnoldi/Lanczos bases, projected
   matrices, Ritz pairs, and GMRES least-squares state;
+- FFT plans and spectral helpers: `FFTPlan` (arbitrary-length mixed-radix and
+  Bluestein), `RealFFTPlan`, `ConvolutionPlan`, `DCTPlan`, window definitions
+  (`rectangular`, `hann`, `hamming`, `blackman`, `kaiser`, `Window`),
+  `ShortTimeFourierTransform`, `PowerSpectralDensity`, and periodogram/Welch
+  helpers;
 - `Complex`, typed numeric errors, and deterministic JSON serialization.
 
-FFT plans, polynomial arithmetic and root finding, adaptive quadrature, ODE
-integrators, and iterative linear solvers remain documented in the
+Polynomial arithmetic and root finding, adaptive quadrature, ODE integrators,
+and iterative linear solvers remain documented in the
 [Part 39 proposal](../proposals/39-numeric.md). The module-level guide is
 [`src/numeric/README.md`](../../src/numeric/README.md).
 
@@ -289,15 +294,310 @@ dimension; `S` number of Jacobi/Francis sweeps (bounded by options).
   breakdown (`breakdownTolerance`), and rank thresholds; no direct
   factorization silently regularizes.
 
+## FFT plans and spectral helpers
+
+```ts
+export type FFTInputElement = number | Complex | ComplexLike;
+export type FFTInput = ArrayLike<FFTInputElement>;
+
+export class FFTPlan {
+  readonly size: number;
+  readonly length: number;
+  readonly algorithm: 'trivial' | 'radix-2' | 'mixed-radix' | 'bluestein';
+  readonly factors: number[];
+  readonly radices: number[];
+  readonly bluesteinSize: number | undefined;
+  constructor(size: number);
+  static forSize(size: number): FFTPlan;
+  forward(input: FFTInput, out?: Complex[]): Complex[];
+  inverse(input: FFTInput, out?: Complex[]): Complex[];
+  transform(input: FFTInput, out?: Complex[]): Complex[];
+  forwardSplit(real: ArrayLike<number>, imaginary?: ArrayLike<number>): {
+    real: Float64Array;
+    imaginary: Float64Array;
+  };
+  inverseSplit(real: ArrayLike<number>, imaginary?: ArrayLike<number>): {
+    real: Float64Array;
+    imaginary: Float64Array;
+  };
+}
+
+export class RealFFTPlan {
+  readonly size: number;
+  readonly twoSided: boolean;
+  readonly oneSided: boolean;
+  readonly binCount: number;
+  readonly bins: number;
+  readonly algorithm: 'trivial' | 'radix-2' | 'mixed-radix' | 'bluestein';
+  constructor(size: number, options?: { twoSided?: boolean });
+  static forSize(size: number, options?: { twoSided?: boolean }): RealFFTPlan;
+  forward(input: ArrayLike<number>, out?: Complex[]): Complex[];
+  transform(input: ArrayLike<number>, out?: Complex[]): Complex[];
+  forwardSplit(input: ArrayLike<number>): {
+    real: Float64Array;
+    imaginary: Float64Array;
+  };
+  inverse(input: FFTInput, out?: Float64Array): Float64Array;
+  inverseTransform(input: FFTInput, out?: Float64Array): Float64Array;
+}
+
+export type ConvolutionMode = 'full' | 'same' | 'valid';
+export type ConvolutionMethod = 'fft' | 'direct';
+export interface ConvolutionOptions {
+  fftSize?: number;
+  size?: number;
+  method?: ConvolutionMethod;
+  mode?: ConvolutionMode;
+}
+export class ConvolutionPlan {
+  readonly kernelLength: number;
+  readonly fftSize: number;
+  readonly size: number;
+  readonly method: ConvolutionMethod;
+  readonly mode: ConvolutionMode;
+  readonly chunkSize: number;
+  constructor(kernel: ArrayLike<number>, options?: ConvolutionOptions);
+  get kernel(): Float64Array;
+  convolve(signal: ArrayLike<number>, out?: Float64Array, options?: { mode?: ConvolutionMode }): Float64Array;
+  convolve(signal: ArrayLike<number>, mode: ConvolutionMode, out?: Float64Array): Float64Array;
+  convolution(...same overloads...): Float64Array;
+  apply(...same overloads...): Float64Array;
+  correlate(...same overloads...): Float64Array;
+  correlation(...same overloads...): Float64Array;
+  full(signal: ArrayLike<number>, out?: Float64Array): Float64Array;
+  same(signal: ArrayLike<number>, out?: Float64Array): Float64Array;
+  valid(signal: ArrayLike<number>, out?: Float64Array): Float64Array;
+  overlapAdd(signal: ArrayLike<number>, blockSize?: number): Float64Array;
+  overlapSave(signal: ArrayLike<number>, blockSize?: number): Float64Array;
+}
+
+export type DCTType = 1 | 2 | 3 | 4;
+export type DCTNormalization = 'orthonormal' | 'unnormalized';
+export interface DCTOptions {
+  type?: DCTType;
+  normalization?: DCTNormalization;
+  norm?: DCTNormalization;
+  orthonormal?: boolean;
+}
+export class DCTPlan {
+  readonly size: number;
+  readonly type: DCTType;
+  readonly normalization: DCTNormalization;
+  readonly norm: DCTNormalization;
+  constructor(size: number, options?: DCTOptions);
+  static forSize(size: number, options?: DCTOptions): DCTPlan;
+  forward(input: ArrayLike<number>, out?: Float64Array): Float64Array;
+  inverse(input: ArrayLike<number>, out?: Float64Array): Float64Array;
+  transform(input: ArrayLike<number>, out?: Float64Array): Float64Array;
+}
+
+export type WindowType = 'rectangular' | 'hann' | 'hamming' | 'blackman' | 'kaiser';
+export type WindowSymmetry = 'periodic' | 'symmetric';
+export interface WindowOptions { symmetry?: WindowSymmetry; beta?: number }
+export interface WindowStats {
+  type: WindowType;
+  size: number;
+  symmetry: WindowSymmetry;
+  coherentGain: number;
+  energy: number;
+  beta?: number;
+}
+export class Window {
+  readonly type: WindowType;
+  readonly size: number;
+  readonly symmetry: WindowSymmetry;
+  readonly beta: number | undefined;
+  constructor(type: WindowType, size: number, options?: WindowOptions);
+  constructor(size: number, type: WindowType, options?: WindowOptions);
+  static rectangular(size: number, options?: WindowOptions): Window;
+  static hann(size: number, options?: WindowOptions): Window;
+  static hamming(size: number, options?: WindowOptions): Window;
+  static blackman(size: number, options?: WindowOptions): Window;
+  static kaiser(size: number, betaOrOptions?: number | WindowOptions): Window;
+  get length(): number;
+  get(index: number): number;
+  sample(index: number): number;
+  toArray(): Float64Array;
+  samples(): Float64Array;
+  coherentGain(): number;
+  energy(): number;
+  stats(): WindowStats;
+}
+export function rectangular(size: number, options?: WindowOptions): Float64Array;
+export function hann(size: number, options?: WindowOptions): Float64Array;
+export function hamming(size: number, options?: WindowOptions): Float64Array;
+export function blackman(size: number, options?: WindowOptions): Float64Array;
+export function kaiser(size: number, betaOrOptions?: number | WindowOptions): Float64Array;
+export function createWindow(type: WindowType, size: number, options?: WindowOptions): Float64Array;
+export function windowCoherentGain(samples: ArrayLike<number>): number;
+export function windowEnergy(samples: ArrayLike<number>): number;
+export function windowStats(samples: ArrayLike<number>): WindowStats;
+export function besselI0(value: number): number;
+
+export interface STFTOptions {
+  frameSize?: number;
+  windowSize?: number;
+  fftSize?: number;
+  nFft?: number;
+  hopSize?: number;
+  hop?: number;
+  window?: WindowType | Window | ArrayLike<number>;
+  windowOptions?: WindowOptions;
+  symmetry?: WindowSymmetry;
+  beta?: number;
+  twoSided?: boolean;
+  pad?: boolean;
+}
+export class ShortTimeFourierTransform {
+  readonly frameSize: number;
+  readonly fftSize: number;
+  readonly hopSize: number;
+  readonly twoSided: boolean;
+  readonly pad: boolean;
+  readonly windowType: WindowType | 'custom';
+  readonly windowSymmetry: WindowSymmetry;
+  readonly beta: number | undefined;
+  readonly binCount: number;
+  constructor(frameSize: number, options?: STFTOptions);
+  constructor(options: STFTOptions);
+  static forFrameSize(frameSize: number, options?: STFTOptions): ShortTimeFourierTransform;
+  get window(): Float64Array;
+  windowSamples(): Float64Array;
+  frameCount(signalOrLength: number | ArrayLike<number>): number;
+  frameCountForLength(length: number): number;
+  frames(signal: ArrayLike<number>): Float64Array[];
+  transform(signal: ArrayLike<number>): Complex[][];
+  stft(signal: ArrayLike<number>): Complex[][];
+  magnitude(signal: ArrayLike<number>): DenseMatrix;
+  power(signal: ArrayLike<number>): DenseMatrix;
+  frequencies(sampleRate?: number): Float64Array;
+}
+
+export type PSDScaling = 'density' | 'spectrum';
+export type PSDDetrend = 'none' | 'constant';
+export interface PSDOptions {
+  frameSize?: number;
+  windowSize?: number;
+  fftSize?: number;
+  nFft?: number;
+  hopSize?: number;
+  hop?: number;
+  window?: WindowType | Window | ArrayLike<number>;
+  windowOptions?: WindowOptions;
+  symmetry?: WindowSymmetry;
+  beta?: number;
+  sampleRate?: number;
+  scaling?: PSDScaling;
+  detrend?: PSDDetrend;
+  twoSided?: boolean;
+}
+export class PowerSpectralDensity {
+  constructor(frameSize: number, options?: PSDOptions);
+  constructor(options?: PSDOptions);
+  readonly frameSize: number | undefined;
+  readonly fftSize: number | undefined;
+  readonly hopSize: number | undefined;
+  readonly sampleRate: number;
+  readonly scaling: PSDScaling;
+  readonly detrend: PSDDetrend;
+  readonly twoSided: boolean;
+  readonly windowType: WindowType | 'custom';
+  periodogram(signal: ArrayLike<number>, out?: Float64Array, options?: PSDOptions): Float64Array;
+  periodogram(signal: ArrayLike<number>, options?: PSDOptions, out?: Float64Array): Float64Array;
+  welch(signal: ArrayLike<number>, out?: Float64Array, options?: PSDOptions): Float64Array;
+  welch(signal: ArrayLike<number>, options?: PSDOptions, out?: Float64Array): Float64Array;
+  estimate(signal: ArrayLike<number>, method?: 'periodogram' | 'welch', options?: PSDOptions): Float64Array;
+  frequencies(sampleRate?: number, fftSize?: number): Float64Array;
+}
+export function periodogram(signal: ArrayLike<number>, options?: PSDOptions): Float64Array;
+export function welch(signal: ArrayLike<number>, options?: PSDOptions): Float64Array;
+export function powerSpectrumFrequencies(fftSize: number, sampleRate?: number, twoSided?: boolean): Float64Array;
+export function fft(input: FFTInput): Complex[];
+export function ifft(input: FFTInput): Complex[];
+export function convolve(signal: ArrayLike<number>, kernel: ArrayLike<number>, options?: ConvolutionOptions & { mode?: ConvolutionMode }): Float64Array;
+export function correlate(signal: ArrayLike<number>, kernel: ArrayLike<number>, options?: ConvolutionOptions & { mode?: ConvolutionMode }): Float64Array;
+export function dct(input: ArrayLike<number>, options?: DCTOptions): Float64Array;
+export function idct(input: ArrayLike<number>, options?: DCTOptions): Float64Array;
+export function stft(signal: ArrayLike<number>, options: STFTOptions): Complex[][];
+```
+
+All spectral plans are read-only after construction, reject non-finite inputs,
+and expose `validate()` plus `{ type, version, ... }` serialization. Forward
+complex transforms are unnormalized and inverse transforms divide by `n`; real
+transforms default to `floor(n / 2) + 1` nonnegative bins (or all `n` with
+`twoSided: true`). Plans rebuild twiddle/chirp tables on deserialization instead
+of storing derived tables.
+
+### Spectral implementations and complexity
+
+Definitions: `n` transform size, `F = fftSize` convolution/padded frame length,
+`M` kernel length, `N` signal length, `L = F - M + 1` overlap-add chunk size,
+`frames` number of STFT/Welch frames, `bins` output bin count.
+
+| Type | Constructor / preprocessing | Space | Key queries |
+|------|-----------------------------|-------|-------------|
+| `FFTPlan` | `O(n log n)` mixed-radix (2,3,5) or Bluestein setup | `O(n)` tables (`O(M)` Bluestein buffers, `M >= 2n-1` power of two) | `forward`/`inverse`/`transform` `O(n log n)`, `forwardSplit`/`inverseSplit` `O(n log n)`, `factors`/`radices` copies |
+| `RealFFTPlan` | inner complex plan(s), `O(n log n)` | `O(n)` | `forward`/`forwardSplit` `O(n log n)` packed output, `inverse` `O(n log n)` scaled by `1/n` |
+| `ConvolutionPlan` | precompute padded kernel and reversed-kernel spectra once, `O(F log F)` | `O(F)` spectra | `convolve`/`correlate`/`apply` FFT `O((N/L + 1) F log F)` or direct `O(NM)`; `overlapAdd`/`overlapSave` full result using `1 <= blockSize <= L` on FFT plans; `full`/`same`/`valid` slice offsets fixed |
+| `DCTPlan` | cached FFT plan of length `2n`, `4n`, or `2(n-1)` | `O(n)` tables | `forward`/`inverse` `O(n log n)` for modes I–IV and both normalizations; DCT-I requires `n >= 2` |
+| `Window` / window functions | generate samples `O(n)` | `O(n)` | `get`/`sample` `O(1)`, `toArray`/`samples` `O(n)`, `coherentGain`/`energy`/`stats` `O(n)`; periodic default, symmetric uses `n - 1` |
+| `ShortTimeFourierTransform` | one cached `RealFFTPlan(F)` | `O(F)` plan + `O(frames · bins)` result | `frameCount` `O(1)`, `frames`/`transform`/`magnitude`/`power` `O(frames · F log F)`, `frequencies` `O(bins)` |
+| `PowerSpectralDensity` | caches `RealFFTPlan` by `(fftSize, twoSided)` | `O(bins + F)` per cached plan | `periodogram` `O(N + F log F)` over the whole signal; `welch` `O(frames · (frameSize + F log F))`; `frequencies` `O(bins)` |
+
+### Spectral semantics and invariants
+
+- **FFT lengths.** `size` may be `0`, `1`, any power of two (`radix-2`), any
+  5-smooth size (`mixed-radix` using factors 2, 3, 5), or any other integer
+  (`bluestein`). `factors` is the prime factorization of `size`; `radices` is
+  empty for non-smooth/trivial plans; `bluesteinSize` is the power-of-two
+  convolution length `>= 2n - 1`. Forward/inverse round-trips are within
+  floating-point tolerance for all supported lengths.
+- **Real packing.** `RealFFTPlan.forward` returns nonnegative bins by default
+  and all bins when `twoSided`; `inverse` accepts the same packing and returns
+  `n` real samples. One-sided inverse reconstructs the Hermitian mirror
+  internally.
+- **Convolution modes.** `full` length is `N + M - 1`; `same` has length `N`
+  starting at `floor((M - 1) / 2)`; `valid` has length `max(N - M + 1, 0)`
+  starting at `M - 1`. Correlation is convolution with the kernel reversed.
+  Empty signals or kernels return a zero-length result. FFT and direct methods
+  agree to tolerance; overlap-add and overlap-save return the full result and
+  require positive `blockSize <= chunkSize` on FFT plans.
+- **DCT conventions.** Default is orthonormal DCT-II; `unnormalized` uses the
+  explicit cosine sums documented in `src/numeric/README.md`. DCT-II and
+  DCT-III are inverse pairs (orthonormal, or scaled by `1/n` unnormalized);
+  DCT-I and DCT-IV use endpoint/interior and `sqrt(2/n)` weights as documented.
+- **Window normalization.** Every window function/`Window` reports coherent gain
+  (`sum / n`) and energy (`sum of squared samples`). `periodic` is the default
+  (DFT-even denominator `n`; Kaiser uses `2i/n - 1`), `symmetric` uses `n - 1`.
+  Size `0` is empty, size `1` is `[1]`; Kaiser beta must be finite in `[0, 700]`
+  (default `8.6`).
+- **STFT.** Frames start at `0, hopSize, ...`. Without `pad`, frames exist only
+  while a full `frameSize` fits; with `pad`, starts continue while `start <
+  signal.length` with a zero-filled tail. Frames are windowed, zero-padded to
+  `fftSize`, transformed; output bin count is one-sided by default. The window
+  is recorded on the plan and serialized with it.
+- **PSD scaling.** Periodogram uses the entire signal as one frame; Welch
+  segments by `frameSize` with `hopSize` and mean-averages bins. `density`
+  divides by `sampleRate * Σw²`, `spectrum` by `Σw²`; one-sided output doubles
+  positive bins except Nyquist, DC/Nyquist are not doubled, and two-sided output
+  is unchanged. `detrend: 'constant'` removes the mean of actual samples before
+  windowing. Custom window sample arrays must match `frameSize`.
+
 ## Serialization
 
 Each class has `serialize()` and a static `deserialize(json)` using the core
 `{ type, version, ... }` envelope. Type tags are `LUFactorization`,
 `CholeskyFactorization`, `QRFactorization`, `SVDFactorization`,
 `SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen`, `KrylovSubspace`,
-and `Complex`. Deserialization validates field shapes, finite values,
-permutation structure, triangularity/orthogonality, and eigen ordering, and
-throws `TypeError` on malformed payloads. Serialized factors store the compact
-stored arrays (including packed Cholesky factors, QR reflectors and pivots,
-SVD singular values and factors, Schur `T`/`Q`, generalized Cholesky factor and
-eigen data, and Krylov basis/projected matrix) rather than the source matrix.
+`Complex`, `FFTPlan`, `RealFFTPlan`, `ConvolutionPlan`, `DCTPlan`, `Window`,
+`ShortTimeFourierTransform`, and `PowerSpectralDensity`. Deserialization
+validates field shapes, finite values, permutation structure,
+triangularity/orthogonality, eigen ordering, plan sizes, window lengths, and
+option domains, and throws `TypeError` on malformed payloads. Serialized factors
+store the compact stored arrays (including packed Cholesky factors, QR
+reflectors and pivots, SVD singular values and factors, Schur `T`/`Q`,
+generalized Cholesky factor and eigen data, and Krylov basis/projected matrix)
+rather than the source matrix. FFT/DCT plans serialize only their size and
+options; convolution plans serialize their kernel and options; STFT/PSD plans
+serialize frame geometry and their window definition (or explicit window
+samples).
