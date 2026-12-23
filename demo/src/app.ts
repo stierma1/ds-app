@@ -316,7 +316,7 @@ function renderAppMissing(appId: string): void {
       htmlEl("h1", { text: "Application not found" }),
       htmlEl("p", {
         className: "summary",
-        text: `No workbench is registered for ${JSON.stringify(appId)}. The Applications list has the five available workbenches.`,
+        text: `No workbench is registered for ${JSON.stringify(appId)}. The Applications list has the available workbenches.`,
       }),
     ]),
   );
@@ -1210,7 +1210,7 @@ function appsSection(query: string): HTMLElement | null {
   const head = htmlEl("div", { className: "nav-apps-head" });
   head.append(
     htmlEl("span", { className: "nav-apps-title", text: "Applications" }),
-    htmlEl("span", { className: "nav-apps-count", text: "A1–A5" }),
+    htmlEl("span", { className: "nav-apps-count", text: "A1–A9" }),
   );
   section.append(head);
   for (const app of matching) {

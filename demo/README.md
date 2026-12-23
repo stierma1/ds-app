@@ -102,6 +102,22 @@ its bounds appear in the inspector and the topmost layer is reported.
 HPWL and cost in the stats panel and the operational log expanded below.
 <img src="docs/screenshots/app-a5-floorplan.png" alt="A5 VLSI Floorplan workbench after proposing moves and annealing: packing drawing and updated area, HPWL and cost" width="720">
 
+**A6 · Graphics** — after casting the centre ray with frustum culling on: the ray hit in the
+inspector, culled scene items hidden, and the BSP-order and particle step targets ready.
+<img src="docs/screenshots/app-a6-graphics.png" alt="A6 Graphics workbench after a ray cast with frustum culling on: culled boxes hidden, ray hit and cull counts in the stats panel" width="720">
+
+**A7 · GIS** — the Terrain survey scenario with the geohash tile overlay and a preset query: TIN
+contours, DEM heat cells, the selected zone and real geohash keys in the inspector.
+<img src="docs/screenshots/app-a7-gis.png" alt="A7 GIS workbench with the terrain scenario, geohash tile overlay and query result: TIN contours, DEM heat and selected zone" width="720">
+
+**A8 · Collision Detection** — after twelve fixed-dt steps of the Box pile: 29 broad-phase
+candidates and 29 confirmed contacts, with the per-phase refresh comparison in the stats panel.
+<img src="docs/screenshots/app-a8-collision.png" alt="A8 Collision Detection workbench after twelve steps: candidate pairs, contacts and per-phase refresh timings" width="720">
+
+**A9 · Computational Geometry** — the Two overlapping polygons preset after enabling Delaunay and
+Convex hull and choosing union: triangulation, hull, boolean result and rotating-calipers readouts.
+<img src="docs/screenshots/app-a9-computational-geometry.png" alt="A9 Computational Geometry workbench with Delaunay, hull and boolean union overlays on two overlapping polygons" width="720">
+
 ## Applications
 
 A top-level **Applications** group (`#/apps/<id>`) adds solver workbenches that are intentionally
@@ -116,12 +132,16 @@ an inspector, and an operation log.
 | A3 | `#/apps/web-graph` | Web Graph | Edit a link graph, step PageRank iterations, and compare ranks, HITS, bow-tie roles or SCCs. | `WebGraphSolver` | implemented |
 | A4 | `#/apps/layout` | VLSI Layout | Click the layout to locate rectangles, run neighbor, window and overlap queries, and probe DRC. | `VlsiLayoutSolver` | implemented |
 | A5 | `#/apps/floorplan` | VLSI Floorplan | Propose moves or rotate modules and anneal a floorplan, watching packing, area, cost and HPWL. | `VlsiFloorplanSolver` | implemented |
+| A6 | `#/apps/graphics` | Graphics | Build a 3-D scene, orbit and zoom, toggle frustum culling, build a BVH/kd-tree/BSP, walk BSP visibility order, cast rays, step particles and subdivide or decimate meshes. | `GraphicsSolver` | implemented |
+| A7 | `#/apps/gis` | GIS | Edit a 2-D map, click for contains/nearest/radius queries, overlay two polygon layers, probe geohash/Hilbert tile overlays, and inspect TIN/DEM terrain, slope and contours. | `GisSolver` | implemented |
+| A8 | `#/apps/collision` | Collision Detection | Place and drag bodies, step fixed-dt motion, compare five broad phases, probe candidate pairs and contacts, and catch tunnelling bullets with continuous TOI. | `CollisionWorld` | implemented |
+| A9 | `#/apps/computational-geometry` | Computational Geometry | Edit points and regions, compute convex hulls, Delaunay/Voronoi, closest pair, diameter, rotating calipers and polygon booleans. | `ComputationalGeometrySolver` | implemented |
 
 Every app implements `AppDefinition` from `src/apps/types.ts` and owns its DOM. Build against the
 shared toolkit in `src/apps/kit.ts` (`createWorkbench`, `createTransport`, `createToolbar`,
 `createInspector`, `createLog`, `createStage`, `legend`, `badge`, `heatColor`, `createTicker`).
 Application ids are deliberately not in the structure registry, so the coverage counter above is
-unchanged. All five workbenches are implemented; A1 is the reference implementation and A2–A5
+unchanged. All nine workbenches are implemented; A1 is the reference implementation and A2–A9
 follow the same pattern against their `src/apps/<id>.ts` file.
 
 ## Scripts

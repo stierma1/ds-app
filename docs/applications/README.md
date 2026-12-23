@@ -27,11 +27,13 @@ contracts in those modules' READMEs; the remaining documents are sketches.
 | A13 | [Compression](./A13-compression.md) | `applications/compression` | 23, 1, 13, 22, 8 |
 | A14 | [Route Planning](./A14-route-planning.md) | `applications/route-planning` | 3, 6, 36, 20 |
 | A15 | [Caching and Simulation](./A15-caching-simulation.md) | `applications/caching-simulation` | 8, 1, 6, 12 |
+| A16 | [Crowd Pathfinding for NPCs](./A16-npc-crowd-pathfinding.md) | `applications/npc-crowd-pathfinding` | 3, 6, 8, 15, 16, 18, 20, 29, 31, 33, 36 |
 
 Applications A1 through A9 follow the Handbook's application chapters; A10
 through A12 cover its remaining application chapters (web information
 retrieval, image data structures, data mining); A13 through A15 are common
-uses of the parts that the book does not treat as chapters.
+uses of the parts that the book does not treat as chapters. A16 is a
+proposal for crowd navigation on a static map.
 
 Every application module may define domain-specific structures, but each
 must implement the common contract (`Container` where applicable,

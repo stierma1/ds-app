@@ -426,11 +426,33 @@ and will be revisited if an application needs the performance.
 
 ---
 
+## Future release
+
+The next planned structure part is an extension beyond the Handbook's 38
+parts: **Part 39 — `numeric`**, for matrix, spectral, and numerical data
+structures. It is not implemented or exported yet. The proposal covers:
+
+- Dense, banded, sparse (CSR/CSC), structured, and low-rank matrices.
+- LU, QR, Cholesky, SVD, symmetric eigendecomposition, Schur, generalized
+  eigenproblems, and Krylov subspaces.
+- FFT plans with arbitrary-length support, real FFTs, convolution, DCT, STFT,
+  and power-spectral-density helpers.
+- Polynomials, multipoint evaluation, and root finders (Sturm, Aberth,
+  companion-matrix, Brent, Newton, and others).
+- Sparse iterative solvers, adaptive quadrature, ODE integrators,
+  interpolation, and least squares.
+
+The [Part 39 proposal](./docs/proposals/39-numeric.md) records the data
+structures, accuracy contract, suggested uses alongside the existing modules,
+and delivery order.
+
+---
+
 ## Applications
 
 The applications compose the structures above. Each has a write-up in
 [`docs/applications/`](./docs/applications/README.md). A1-A9 are implemented;
-A10-A15 are planned.
+A10-A15 are planned; A16 is a proposal.
 
 | # | Module | Scope |
 |---|--------|-------|
@@ -449,6 +471,7 @@ A10-A15 are planned.
 | A13 | `applications/compression` | Burrows-Wheeler, move-to-front, run-length, Huffman and adaptive Huffman as a bzip2-style pipeline; LZ77 over a suffix structure, LZ78/LZW over a trie. |
 | A14 | `applications/route-planning` | A* and bidirectional Dijkstra over an indexed heap, ALT with landmarks, contraction hierarchies, turn restrictions, on an OpenStreetMap extract. |
 | A15 | `applications/caching-simulation` | LRU, LFU, ARC, and CLOCK caches; discrete-event simulation over calendar queues and timing wheels. |
+| A16 | `applications/npc-crowd-pathfinding` | Crowd navigation on a static map: PSLG navmesh and portal graph, A*/flow-field routing, clearance-aware corridors, ORCA/RVO local avoidance, spatial and spatiotemporal indexes, selective replanning. |
 
 Each application will ship a runnable example and a benchmark on realistic
 data, and will build only on the public APIs of the structure modules.

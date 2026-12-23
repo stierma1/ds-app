@@ -1,5 +1,5 @@
 /**
- * Contract for the five Applications workbenches (A1-A5).
+ * Contract for the nine Applications workbenches (A1-A9).
  *
  * Unlike the structure adapters, an app owns its entire interactive surface: it receives a
  * mount host and builds its own scenario controls, stage, transport, inspector and log. The
