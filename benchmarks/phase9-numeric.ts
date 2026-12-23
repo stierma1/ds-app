@@ -1,8 +1,15 @@
 import {
   BandedMatrix,
+  CholeskyFactorization,
   DenseMatrix,
+  KrylovSubspace,
   LowRankMatrix,
+  LUFactorization,
+  QRFactorization,
+  SchurDecomposition,
   SparseMatrix,
+  SVDFactorization,
+  SymmetricEigen,
 } from "../src/numeric/index.ts";
 
 function seeded(seed: number): () => number {
@@ -74,3 +81,69 @@ console.log(
   `low-rank matvec: rank=${rank}, ${lowRankMs.toFixed(2)} ms`,
 );
 console.log(`all valid: ${dense.validate() === true && sparse.validate() === true && banded.validate() === true && lowRank.validate() === true}`);
+
+const factorSize = Number(process.argv[3] ?? Math.min(64, size));
+const factorRandom = seeded(0x0b39);
+console.log(`Numeric factorization benchmark: ${factorSize} x ${factorSize}`);
+const factorValues = new Float64Array(factorSize * factorSize);
+for (let index = 0; index < factorValues.length; index++) {
+  factorValues[index] = factorRandom() - 0.5;
+}
+const general = new DenseMatrix(factorSize, factorSize, factorValues);
+const symmetric = new DenseMatrix(factorSize, factorSize);
+for (let row = 0; row < factorSize; row++) {
+  for (let column = 0; column <= row; column++) {
+    const value = row === column
+      ? factorSize + factorRandom() * 4
+      : factorRandom() - 0.5;
+    symmetric.set(row, column, value);
+    symmetric.set(column, row, value);
+  }
+}
+
+let factorisation: LUFactorization | undefined;
+const luMs = milliseconds(() => {
+  factorisation = new LUFactorization(general);
+});
+console.log(`LU factorization: ${luMs.toFixed(2)} ms (${factorisation?.validate() === true})`);
+
+const choleskyMs = milliseconds(() => {
+  new CholeskyFactorization(symmetric);
+});
+console.log(`Cholesky factorization: ${choleskyMs.toFixed(2)} ms`);
+
+let qr: QRFactorization | undefined;
+const qrMs = milliseconds(() => {
+  qr = new QRFactorization(general, { columnPivoting: true });
+});
+console.log(`QR factorization (pivoted): ${qrMs.toFixed(2)} ms (rank=${qr?.rank})`);
+
+const svdMs = milliseconds(() => {
+  new SVDFactorization(general);
+});
+console.log(`SVD (one-sided Jacobi): ${svdMs.toFixed(2)} ms`);
+
+const eigenMs = milliseconds(() => {
+  new SymmetricEigen(symmetric);
+});
+console.log(`Symmetric eigendecomposition: ${eigenMs.toFixed(2)} ms`);
+
+const schurMs = milliseconds(() => {
+  new SchurDecomposition(general);
+});
+console.log(`Schur decomposition: ${schurMs.toFixed(2)} ms`);
+
+const krylovStart = new Float64Array(factorSize);
+for (let index = 0; index < factorSize; index++) {
+  krylovStart[index] = factorRandom() - 0.5;
+}
+let krylov: KrylovSubspace | undefined;
+const krylovMs = milliseconds(() => {
+  krylov = new KrylovSubspace(symmetric, {
+    start: krylovStart,
+    dimension: Math.min(16, factorSize),
+  });
+});
+console.log(
+  `Krylov Lanczos basis (k=${krylov?.dimension}): ${krylovMs.toFixed(2)} ms`,
+);

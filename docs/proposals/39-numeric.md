@@ -1,11 +1,12 @@
 # Part 39 — Numeric: matrix, spectral, and numerical data structures
 
 **Status:** partially implemented — the matrix container layer (dense, banded,
-sparse CSR/CSC, structured, and low-rank matrices) is implemented in
-`ds-app/numeric`; factorizations, FFT plans, polynomials, root finding, and
-solvers remain planned · **Proposed module:** `ds-app/numeric` ·
-**Builds on:** `core`; intended to compose with `graphs`, `heaps`, `spatial`,
-`interval-trees`, and `r-trees`
+sparse CSR/CSC, structured, and low-rank matrices), reusable decompositions
+(LU, QR, Cholesky, SVD, symmetric eigen, real Schur, generalized eigen with SPD
+`B`), and Krylov subspaces are implemented in `ds-app/numeric`; FFT plans,
+polynomials, root finding, and solvers remain planned · **Proposed module:**
+`ds-app/numeric` · **Builds on:** `core`; intended to compose with `graphs`,
+`heaps`, `spatial`, `interval-trees`, and `r-trees`
 
 This is a proposed extension beyond the Handbook's 38 structure parts. It is not
 a NumPy replacement. The aim is a small, dependency-free set of reusable

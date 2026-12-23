@@ -1,16 +1,28 @@
-# Part 39 — Numeric: matrix containers
+# Part 39 — Numeric: matrices, decompositions, and Krylov state
 
-**Module:** `ds-app/numeric` · **Source:** `src/numeric/` · **Status:** matrix containers implemented; remaining numeric layers planned
+**Module:** `ds-app/numeric` · **Source:** `src/numeric/` · **Status:** matrix containers, dense/sparse decompositions (LU, QR, Cholesky, SVD, symmetric eigen, Schur, generalized eigen), and Krylov subspaces implemented; FFT plans, polynomials, root finders, and iterative solvers planned
 
 ## Scope
 
-The numeric storage layer for Part 39: dense vectors/matrices and strided
-views, banded matrices, canonical sparse CSR/CSC matrices with a COO builder,
-symmetric matrices (dense and banded lower-triangle storage), structured
-matrices (diagonal, permutation, Toeplitz, Hankel, circulant, Vandermonde), and
-low-rank factored matrices. Factorizations, FFT plans, polynomials, root
-finders, and iterative solvers are not part of this batch and remain documented
-in the [Part 39 proposal](../proposals/39-numeric.md).
+The Part 39 numeric data-structure layer:
+
+- matrix containers: dense vectors/matrices and strided views, banded matrices,
+  canonical sparse CSR/CSC matrices with a COO builder, symmetric matrices
+  (dense and banded lower-triangle storage), structured matrices (diagonal,
+  permutation, Toeplitz, Hankel, circulant, Vandermonde), and low-rank factored
+  matrices;
+- reusable dense decompositions: `LUFactorization`, `CholeskyFactorization`,
+  `QRFactorization`, `SVDFactorization`, `SymmetricEigen`,
+  `SchurDecomposition`, and `GeneralizedEigen` for symmetric positive definite
+  `B`;
+- reusable Krylov state: `KrylovSubspace` with Arnoldi/Lanczos bases, projected
+  matrices, Ritz pairs, and GMRES least-squares state;
+- `Complex`, typed numeric errors, and deterministic JSON serialization.
+
+FFT plans, polynomial arithmetic and root finding, adaptive quadrature, ODE
+integrators, and iterative linear solvers remain documented in the
+[Part 39 proposal](../proposals/39-numeric.md). The module-level guide is
+[`src/numeric/README.md`](../../src/numeric/README.md).
 
 ## Common API
 
@@ -39,6 +51,8 @@ export interface MatrixEntry {
 }
 
 export type MatrixEntryInput = MatrixEntry | readonly [number, number, number];
+
+export type MatrixInput = NumericMatrix | ArrayLike<ArrayLike<number>>;
 ```
 
 All matrices use zero-based indexing, store IEEE-754 doubles, reject
@@ -57,9 +71,9 @@ core `{ type, version, ... }` envelope. Malformed payloads throw `TypeError`
 serialize parameters rather than entries; `DenseMatrix` and `DenseMatrixView`
 serialize row-major values.
 
-## Implementations and complexity
+## Matrix implementations and complexity
 
-Definitions: `m = rows`, `n = columns`, `r = rank`, `k` stored band entries,
+Definitions: `m = rows`, `n = columns`, `r = rank`, `s` stored band entries,
 `b = lowerBandwidth + upperBandwidth + 1`, `nnz` stored sparse entries,
 `deg` entries in the queried sparse row/column.
 
@@ -68,7 +82,7 @@ Definitions: `m = rows`, `n = columns`, `r = rank`, `k` stored band entries,
 | `DenseMatrix` | `rows, columns, values?`; `from`/`fromRows`, `zeros`, `identity`, `diagonal`, `view`, `toArray`, `toRows`, `clone`, `fill` | `mn` | `O(1)` | `O(mn)` | `O(1)` `DenseMatrixView` | `O(mn)` |
 | `DenseMatrixView` | `(storage, rows, columns, rowStride?, columnStride?, offset?)` or `DenseMatrix.view(...)` | borrows | `O(1)` | `O(mn)` | `O(1)` view | `O(mn)` |
 | `DenseVector` | `(length, values?)`; `fromValues` | `O(n)` | `O(1)` | — | — | `dot` `O(n)`, `norm` `O(n)` |
-| `BandedMatrix` | `(rows, columns, lowerBandwidth, upperBandwidth, values?)`; `fromDense`, `tridiagonal` | `O(k)` | `O(1)` | `O(mb)` | `O(k)` | `O(mn + k)` |
+| `BandedMatrix` | `(rows, columns, lowerBandwidth, upperBandwidth, values?)`; `fromDense`, `tridiagonal` | `O(s)` | `O(1)` | `O(mb)` | `O(s)` | `O(mn + s)` |
 | `SparseMatrix` | `(rows, columns, format, indptr, indices, values)`; `fromCOO`/`fromTriplets`, `fromDense`, `fromCSR`, `fromCSC` | `O(m + n + nnz)` | `O(log deg)` | `O(nnz)` | `O(nnz)` | `O(mn + nnz)` |
 | `SparseMatrixBuilder` | `(rows, columns)`; `add`, `addEntry`, `set`, `build(format?)`, `clear` | `O(contributions)` | — | — | — | — |
 | `SymmetricMatrix` | `(size, { storage?, bandwidth?, data? })`; `fromDense` | `O(n²)` dense / `O(nb)` banded | `O(1)` | `O(n²)` / `O(nb)` | `O(1)` same object | `O(n²)` |
@@ -84,7 +98,7 @@ Definitions: `m = rows`, `n = columns`, `r = rank`, `k` stored band entries,
 shape for views); `DenseMatrixView` validation also scans the referenced
 stride cells for finite values.
 
-### Semantics and invariants
+### Matrix semantics and invariants
 
 - **Dense views.** `DenseMatrix.view(startRow, startColumn, rows, columns)` and
   `transpose()` return `DenseMatrixView` objects sharing the owning
@@ -105,12 +119,11 @@ stride cells for finite values.
   `fromCOO`/`fromTriplets` and `SparseMatrixBuilder.build` sum duplicate
   coordinates, drop entries that cancel to zero, and sort/compress into the
   requested format; `SparseMatrixBuilder.set` overwrites pending contributions
-  at one coordinate.
-  `fromDense` keeps entries with `|value| > tolerance` (default `0`).
-  `toCSR()`/`toCSC()` preserve the pattern and reorder values; `transpose()`
-  flips CSR/CSC and swaps dimensions without changing stored values. The
-  serialization tag is `NumericSparseMatrix` (distinct from the teaching
-  `SparseMatrix` in `lists`).
+  at one coordinate. `fromDense` keeps entries with `|value| > tolerance`
+  (default `0`). `toCSR()`/`toCSC()` preserve the pattern and reorder values;
+  `transpose()` flips CSR/CSC and swaps dimensions without changing stored
+  values. The serialization tag is `NumericSparseMatrix` (distinct from the
+  teaching `SparseMatrix` in `lists`).
 - **Symmetric storage.** `storage: 'dense'` packs the lower triangle by rows
   (row `i` holds columns `0..i`); `storage: 'banded'` packs lower diagonals
   `0..bandwidth`. `fromDense` checks squareness and
@@ -129,5 +142,162 @@ stride cells for finite values.
   `A[i,j] = Σ_k U[i,k] V[j,k]`. `rank` is the retained factor dimension
   supplied by the caller (for example from a truncated SVD). `transpose()`
   swaps factors; `fromFactorMatrices` accepts any two `NumericMatrix` factors
-  with matching column counts. Randomized or SVD rank truncation is a later
-  layer.
+  with matching column counts.
+
+## Decomposition and Krylov API
+
+```ts
+export type MatrixInput = NumericMatrix | ArrayLike<ArrayLike<number>>;
+
+export class Complex {
+  readonly real: number;
+  readonly imaginary: number;
+  readonly re: number;
+  readonly im: number;
+  constructor(real?: number, imaginary?: number);
+  add(other: Complex): Complex;
+  sub(other: Complex): Complex;
+  mul(other: Complex): Complex;
+  div(other: Complex): Complex;
+  scale(factor: number): Complex;
+  conjugate(): Complex;
+  abs(): number;
+  arg(): number;
+  isReal(tolerance?: number): boolean;
+  serialize(): string;
+}
+
+export class SingularMatrixError extends RangeError {}
+export class NotPositiveDefiniteError extends RangeError {}
+export class NotSymmetricMatrixError extends RangeError {}
+export class ConvergenceError extends Error {}
+
+export interface LUOptions { tolerance?: number }
+export interface CholeskyOptions {
+  symmetryTolerance?: number;
+  tolerance?: number;
+}
+export interface QROptions {
+  columnPivoting?: boolean;
+  rankTolerance?: number;
+}
+export interface SVDOptions {
+  full?: boolean;
+  tolerance?: number;
+  maxSweeps?: number;
+  rankTolerance?: number;
+}
+export interface SymmetricEigenOptions {
+  order?: 'ascending' | 'descending';
+  tolerance?: number;
+  maxSweeps?: number;
+  symmetryTolerance?: number;
+}
+export interface SchurOptions { maxIterations?: number }
+export interface GeneralizedEigenOptions {
+  order?: 'ascending' | 'descending';
+  tolerance?: number;
+  maxIterations?: number;
+  symmetryTolerance?: number;
+}
+export type KrylovMode = 'auto' | 'arnoldi' | 'lanczos';
+export type SolveStatus =
+  | 'converged' | 'maxIterations' | 'breakdown' | 'stagnated';
+export interface KrylovOptions {
+  start?: ArrayLike<number>;
+  dimension?: number;
+  mode?: KrylovMode;
+  reorthogonalize?: boolean;
+  breakdownTolerance?: number;
+  symmetryTolerance?: number;
+  symmetric?: boolean;
+  seed?: number;
+}
+```
+
+All decompositions accept `MatrixInput` in their constructor (and expose
+`fromMatrix` / `decompose` factories). `solve(b, out?)` validates shapes,
+supports an optional `Float64Array` destination, and handles `out === b`
+without aliasing corruption. `residual(A, b, x)` on a factorization returns
+`‖b − Ax‖₂ / max(‖b‖₂, 1)` after checking matrix dimensions.
+
+### Decomposition implementations and complexity
+
+Definitions: `n` square dimension for LU/Cholesky/symmetric eigen/Schur/
+generalized eigen; `m × n` with `k = min(m, n)` for QR/SVD; `d` Krylov basis
+dimension; `S` number of Jacobi/Francis sweeps (bounded by options).
+
+| Type | Constructor / preprocessing | Space | Key reusable queries |
+|------|-----------------------------|-------|----------------------|
+| `LUFactorization` | partial-pivoting LU, `O(n³)` | `O(n²)` | `solve`/`solveMatrix` `O(n²)` per RHS, `inverse` `O(n³)`, `determinant`/`logDeterminant` `O(n)`, `lower`/`upper`/`permuted` `O(n²)`, `permutation`, `sign`. Exact zero pivot (or `<= tolerance`) throws `SingularMatrixError`. |
+| `CholeskyFactorization` | SPD `A = L Lᵀ`, `O(n³)` | `O(n²/2)` packed | `solve`/`solveMatrix` `O(n²)` per RHS, `inverse` `O(n³)`, `determinant`/`logDeterminant` `O(n)`, `lower`/`diagonal`/`packedLower`. Non-symmetric throws `NotSymmetricMatrixError`; non-positive pivot throws `NotPositiveDefiniteError`. |
+| `QRFactorization` | Householder QR, optional column pivoting, `O(m n²)` | `O(mn)` | `solve`/`leastSquares`/`solveMatrix` `O(mn + n²)` per RHS (throws on rank deficiency), `applyQ`/`applyQt` `O(mk)`, `applyQMatrix` `O(mk · columns)`, `q` `O(m² k)`, `r`/`thinR`/`thinQ` copies, `rank`/`rankEstimate`, `determinant` (square), `permutation`. |
+| `SVDFactorization` | one-sided Jacobi SVD, `O(S m n k)` | `O((m+n)k)` thin, `O(m²+n²)` full | `singularValues` copies, `singularValue`, `u`/`v` copies, `reconstruct(r)` `O(m n r)`, `rank(tol?)`, `conditionNumber`, `pseudoinverse` `O(m n k)`, `solve`/`leastSquares` `O(mn)`, `fromFactors` (flat row-major factor arrays). |
+| `SymmetricEigen` | cyclic Jacobi, `O(S n³)` | `O(n²)` | `eigenvalues`/`eigenvalue` sorted `Float64Array`, `eigenvectors`/`eigenvector`, `reconstruct` `O(n³)`, `spectralProjector(i)`/`spectralProjectorForValue(v, tol?)`, `isPositiveDefinite`/`isPositiveSemidefinite`, `determinant`, `solve` `O(n²)`. Non-symmetric throws `NotSymmetricMatrixError`. |
+| `SchurDecomposition` | Hessenberg reduction + Francis double-shift QR, `O(n³)` | `O(n²)` | `t`/`schurForm` and `q` copies, `eigenvalues`/`eigenvalue` as `Complex`, `invariantSubspace(k)`/`leadingInvariantSubspace(k)`, `reconstruct` `O(n³)`, `spectralAbscissa`, `isStable(tol?)`. Exceeded iteration budget throws `ConvergenceError`. |
+| `GeneralizedEigen` | Cholesky reduction of SPD `B`, then symmetric eigen or Schur, `O(n³)` | `O(n²)` | `kind` (`"symmetric"` or `"general"`), `eigenvalues`/`eigenvalue` `Complex`, `realEigenvalues`, `eigenvectors`/`realEigenvector` (real `A`/SPD `B`), `complexEigenvectors`/`complexEigenvector` (general `A`), `validate` checks B-orthonormality on the symmetric path. Invalid `B` throws typed symmetry/positive-definiteness failures. |
+| `KrylovSubspace` | Arnoldi or Lanczos with orthonormal basis, `O(d · matvec + n d²)` | `O(n d + d²)` | `basis`/`basisVector`, `projectedMatrix`/`arnoldiMatrix`, `hessenberg`/`extendedProjectedMatrix`, `lastSubdiagonal`, `realRitzPairs(count?, order?)` (Lanczos), `complexRitzPairs`/`ritzPairs`/`ritzValues`, `gmresState(tol?)` returning `{ solution, coefficients, residual, absoluteResidual, iterations, status }`, `breakdown`, `mode`. |
+
+### Decomposition semantics and invariants
+
+- **Factorization shape checks.** LU, Cholesky, symmetric eigen, Schur, and
+  generalized eigen require square matrices (and matching `A`/`B` shapes for
+  generalized eigen). QR/SVD accept rectangular matrices. All constructors
+  reject non-finite entries.
+- **Pivoting and singularity.** `LUFactorization` uses partial pivoting and
+  stores the combined `L`/`U` array plus the row permutation; `P A = L U`.
+  `sign` is the permutation sign. A pivot magnitude at or below `tolerance`
+  (default zero) throws `SingularMatrixError`. `CholeskyFactorization` raises
+  `NotPositiveDefiniteError` for a pivot at or below its `tolerance` (default
+  zero).
+- **Rank and conditioning thresholds.** QR rank counts pivots above
+  `max(m,n) · ε · max|R_ii|` unless `rankTolerance` is supplied. SVD rank and
+  pseudoinverse threshold singular values above `max(m,n) · ε · σ_0` unless a
+  tolerance is supplied. `conditionNumber()` is `σ_0 / σ_{min(m,n)}` and
+  returns `Infinity` for an exact zero smallest singular value. Chosen
+  thresholds are observable through the `rank`/`rankEstimate` methods and
+  options.
+- **Orthogonality and ordering.** `SymmetricEigen` eigenvectors are orthonormal
+  columns; eigenvalues are sorted ascending by default (descending when
+  requested). SVD singular values are nonnegative and sorted descending;
+  thin factors are `m × k` and `n × k`, full factors are `m × m` and `n × n`.
+  `SchurDecomposition` produces `A = Q T Qᵀ` with orthogonal `Q` and
+  quasi-upper-triangular `T` whose 1×1 and 2×2 diagonal blocks are exposed in
+  `t()`; `invariantSubspace(k)` rejects dimensions that split a 2×2 block.
+  `GeneralizedEigen` symmetric-path eigenvectors satisfy `Xᵀ B X = I` and
+  `A X = B X Λ`; general-path complex eigenvectors are unit-norm and sorted by
+  `(real, imaginary)`.
+- **Krylov basis and Ritz state.** `mode: 'auto'` detects symmetry and selects
+  Lanczos or Arnoldi; forcing `mode: 'lanczos'` on a non-symmetric matrix throws
+  `NotSymmetricMatrixError`. Without an explicit `start`, a deterministic
+  seeded pseudo-random vector (controlled by `seed`, default `0x39`) is
+  normalized; an explicit zero start is rejected. The basis is orthonormal
+  within validation tolerance; `projectedMatrix()` is the leading `d × d`
+  projected matrix and
+  `hessenberg()` includes the extra subdiagonal row. `realRitzPairs` requires
+  Lanczos mode and returns real `{ value, vector, residual }` sorted descending
+  by default; `complexRitzPairs` works for either mode and returns `Complex`
+  values and `Complex[]` vectors with residual estimates
+  `|lastSubdiagonal · y_{d-1}|`. GMRES state uses the initial vector as the
+  right-hand side, solves the projected least-squares problem, and reports
+  `status: 'converged' | 'maxIterations' | 'breakdown' | 'stagnated'`;
+  `residual` is normalized by `max(startNorm, 1)`.
+- **Tolerances.** Symmetry checks use a size- and scale-scaled epsilon default
+  and accept an explicit `symmetryTolerance`. Numerical inputs are scaled
+  internally in SVD and Schur to prevent overflow/underflow. Callers can
+  override iteration (`maxSweeps`, `maxIterations`), convergence (`tolerance`),
+  breakdown (`breakdownTolerance`), and rank thresholds; no direct
+  factorization silently regularizes.
+
+## Serialization
+
+Each class has `serialize()` and a static `deserialize(json)` using the core
+`{ type, version, ... }` envelope. Type tags are `LUFactorization`,
+`CholeskyFactorization`, `QRFactorization`, `SVDFactorization`,
+`SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen`, `KrylovSubspace`,
+and `Complex`. Deserialization validates field shapes, finite values,
+permutation structure, triangularity/orthogonality, and eigen ordering, and
+throws `TypeError` on malformed payloads. Serialized factors store the compact
+stored arrays (including packed Cholesky factors, QR reflectors and pivots,
+SVD singular values and factors, Schur `T`/`Q`, generalized Cholesky factor and
+eigen data, and Krylov basis/projected matrix) rather than the source matrix.

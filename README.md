@@ -9,7 +9,9 @@ tables), A2 (multi-dimensional packet classification), A3 (dynamic web graph), A
 layout), A5 (floorplan representation), A6 (computer graphics), A7 (GIS), A8 (collision
 detection), and A9 (computational geometry) are implemented. The Part 39 numeric
 extension is in progress: its matrix container layer (dense, banded, sparse,
-structured, and low-rank matrices) is implemented in `ds-app/numeric`.
+structured, and low-rank matrices), dense and sparse decompositions (LU, QR,
+Cholesky, SVD, symmetric eigen, Schur, generalized eigen for SPD `B`), and
+Krylov subspaces are implemented in `ds-app/numeric`.
 
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
@@ -157,7 +159,7 @@ Every ordered tree passes one shared ordered-map conformance suite.
 
 | # | Module | Contents |
 |---|--------|----------|
-| 39 | `numeric` | Matrix containers sharing one `NumericMatrix` contract: `DenseMatrix`/`DenseMatrixView`/`DenseVector`, `BandedMatrix`, canonical CSR/CSC `SparseMatrix` and `SparseMatrixBuilder`, `SymmetricMatrix` (dense and banded), structured `DiagonalMatrix`, `PermutationMatrix`, `ToeplitzMatrix`, `HankelMatrix`, `CirculantMatrix`, `VandermondeMatrix`, and `LowRankMatrix`. See [`src/numeric/README.md`](./src/numeric/README.md). |
+| 39 | `numeric` | Matrix containers sharing one `NumericMatrix` contract: `DenseMatrix`/`DenseMatrixView`/`DenseVector`, `BandedMatrix`, canonical CSR/CSC `SparseMatrix` and `SparseMatrixBuilder`, `SymmetricMatrix` (dense and banded), structured `DiagonalMatrix`, `PermutationMatrix`, `ToeplitzMatrix`, `HankelMatrix`, `CirculantMatrix`, `VandermondeMatrix`, and `LowRankMatrix`. Reusable decompositions: `LUFactorization`, `CholeskyFactorization`, `QRFactorization`, `SVDFactorization`, `SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen`, plus `KrylovSubspace` (Arnoldi/Lanczos, Ritz pairs, GMRES state) and the `Complex` value type. See [`src/numeric/README.md`](./src/numeric/README.md). |
 
 `core` (`ds-app/core`) holds the shared comparators, iterator helpers, error
 types, invariant helpers, and the seeded PRNG.
@@ -441,16 +443,18 @@ and will be revisited if an application needs the performance.
 
 The next planned structure part is an extension beyond the Handbook's 38
 parts: **Part 39 — `numeric`**, for matrix, spectral, and numerical data
-structures. Its matrix container layer is now implemented in `ds-app/numeric`
-and documented in [`src/numeric/README.md`](./src/numeric/README.md) and
+structures. Its matrix container layer and dense decompositions are now
+implemented in `ds-app/numeric` and documented in
+[`src/numeric/README.md`](./src/numeric/README.md) and
 [`docs/api/39-numeric.md`](./docs/api/39-numeric.md):
 
 - Dense, banded, sparse (CSR/CSC), structured, and low-rank matrices.
+- LU, QR, Cholesky, SVD, symmetric eigendecomposition, Schur, generalized
+  eigenproblems (SPD `B`), and Krylov subspaces with Ritz pairs and GMRES
+  state.
 
 The remaining layers are still planned. The proposal covers:
 
-- LU, QR, Cholesky, SVD, symmetric eigendecomposition, Schur, generalized
-  eigenproblems, and Krylov subspaces.
 - FFT plans with arbitrary-length support, real FFTs, convolution, DCT, STFT,
   and power-spectral-density helpers.
 - Polynomials, multipoint evaluation, and root finders (Sturm, Aberth,
