@@ -10,12 +10,20 @@ import {
   QRFactorization,
   SchurDecomposition,
   SparseMatrix,
+  SparseMatrixBuilder,
   SturmSequence,
   SubproductTree,
   SVDFactorization,
   SymmetricEigen,
+  adaptiveQuadrature,
+  bicgstab,
   brent,
+  conjugateGradient,
+  dormandPrince,
+  gmres,
+  implicitEuler,
   polynomialRoots,
+  rk4,
 } from "../src/numeric/index.ts";
 
 function seeded(seed: number): () => number {
@@ -198,3 +206,44 @@ const scalarMs = milliseconds(() => {
   brent((x) => Math.cos(x) - x, 0, 1);
 });
 console.log(`Brent scalar solve: ${scalarMs.toFixed(2)} ms`);
+
+console.log("Numeric iterative, quadrature, and ODE benchmark");
+const iterativeBuilder = new SparseMatrixBuilder(size, size);
+for (let row = 0; row < size; row++) {
+  iterativeBuilder.add(row, row, 2);
+  if (row > 0) iterativeBuilder.add(row, row - 1, -1);
+  if (row + 1 < size) iterativeBuilder.add(row, row + 1, -1);
+}
+const poisson = iterativeBuilder.build("csr");
+const poissonRhs = new Float64Array(size);
+for (let index = 0; index < size; index++) {
+  poissonRhs[index] = random() - 0.5;
+}
+const cgMs = milliseconds(() => {
+  conjugateGradient(poisson, poissonRhs, { tolerance: 1e-10 });
+});
+console.log(`CG on sparse Poisson (n=${size}, nnz=${poisson.nnz}): ${cgMs.toFixed(2)} ms`);
+const gmresMs = milliseconds(() => {
+  gmres(poisson, poissonRhs, { tolerance: 1e-10, restart: 30 });
+});
+console.log(`GMRES on sparse Poisson: ${gmresMs.toFixed(2)} ms`);
+const bicgstabMs = milliseconds(() => {
+  bicgstab(poisson, poissonRhs, { tolerance: 1e-10 });
+});
+console.log(`BiCGSTAB on sparse Poisson: ${bicgstabMs.toFixed(2)} ms`);
+const adaptiveQuadratureMs = milliseconds(() => {
+  adaptiveQuadrature((x) => 1 / (1 + x * x), 0, 1, { tolerance: 1e-12 });
+});
+console.log(`Adaptive Gauss-Kronrod quadrature: ${adaptiveQuadratureMs.toFixed(2)} ms`);
+const rk4Ms = milliseconds(() => {
+  rk4((t, y) => -y, 0, 1, 1, { steps: 100 });
+});
+console.log(`RK4 fixed-step integration: ${rk4Ms.toFixed(2)} ms`);
+const dormandPrinceMs = milliseconds(() => {
+  dormandPrince((t, y) => -y, 0, 1, 1, { tolerance: 1e-9 });
+});
+console.log(`Dormand-Prince adaptive integration: ${dormandPrinceMs.toFixed(2)} ms`);
+const implicitEulerMs = milliseconds(() => {
+  implicitEuler((t, y) => -y, 0, 1, 1, { steps: 100 });
+});
+console.log(`Implicit Euler integration: ${implicitEulerMs.toFixed(2)} ms`);

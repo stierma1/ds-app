@@ -57,9 +57,11 @@ extension beyond the Handbook; its matrix containers, dense/sparse
 decompositions (LU, QR, Cholesky, SVD, symmetric eigen, Schur, generalized
 eigen), Krylov subspaces, FFT/spectral plans (arbitrary-length FFT, real FFT,
 convolution, DCT, windows, STFT, and power-spectral-density helpers),
-polynomials, Chebyshev series, subproduct trees, Sturm sequences, and root
-finders are implemented, while sparse iterative solvers, adaptive quadrature,
-and ODE integrators remain planned in the
+polynomials, Chebyshev series, subproduct trees, Sturm sequences, root
+finders, sparse iterative solvers (preconditioned CG, restarted GMRES,
+BiCGSTAB), adaptive quadrature (Gauss–Legendre/Gauss–Kronrod rules and
+adaptive refinement), and ODE integrators (RK4, Dormand–Prince, implicit Euler)
+are implemented. The design note is the
 [Part 39 proposal](../proposals/39-numeric.md). Structures that are not in
 the book but that the library needs (deques, monotone priority queues, cover
 trees, the trapezoidal map, Fenwick trees and RMQ, Bloom-filter variants) are

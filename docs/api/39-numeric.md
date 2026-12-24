@@ -1,6 +1,6 @@
-# Part 39 — Numeric: matrices, polynomials, decompositions, Krylov, and spectral state
+# Part 39 — Numeric: matrices, polynomials, decompositions, Krylov, spectral state, solvers, quadrature, and ODEs
 
-**Module:** `ds-app/numeric` · **Source:** `src/numeric/` · **Status:** matrix containers, dense/sparse decompositions (LU, QR, Cholesky, SVD, symmetric eigen, Schur, generalized eigen), Krylov subspaces, FFT/spectral plans, power-spectral-density helpers, polynomials, Chebyshev series, subproduct trees, Sturm sequences, and root finders implemented; sparse iterative solvers, adaptive quadrature, and ODE integrators planned
+**Module:** `ds-app/numeric` · **Source:** `src/numeric/` · **Status:** matrix containers, dense/sparse decompositions (LU, QR, Cholesky, SVD, symmetric eigen, Schur, generalized eigen), Krylov subspaces, FFT/spectral plans, power-spectral-density helpers, polynomials, Chebyshev series, subproduct trees, Sturm sequences, root finders, sparse iterative solvers, adaptive quadrature, and ODE integrators implemented
 
 ## Scope
 
@@ -29,11 +29,18 @@ The Part 39 numeric data-structure layer:
   `durandKerner`, balanced companion-matrix + Schur roots, `bairstow`,
   `polynomialRoots`, and scalar `bisection`, `brent`, `ridders`, `secant`,
   `newton`, and `halley`;
+- sparse iterative linear solvers: preconditioned `ConjugateGradient`,
+  restarted `GMRES`, `BiCGSTAB`, `JacobiPreconditioner`, and shared solve
+  reports;
+- adaptive quadrature: reusable `GaussLegendreRule` and `GaussKronrodRule`
+  rules plus `AdaptiveQuadrature` / `adaptiveQuadrature`;
+- ODE integrators: fixed-step `RK4Integrator`, adaptive
+  `DormandPrinceIntegrator`, and implicit `ImplicitEulerIntegrator` with a
+  dense Newton solver;
 - `Complex`, typed numeric errors, and deterministic JSON serialization.
 
-Sparse iterative linear solvers, adaptive quadrature, and ODE integrators
-remain documented in the [Part 39 proposal](../proposals/39-numeric.md). The
-module-level guide is [`src/numeric/README.md`](../../src/numeric/README.md).
+The module-level guide is [`src/numeric/README.md`](../../src/numeric/README.md).
+The original design note is [`docs/proposals/39-numeric.md`](../proposals/39-numeric.md).
 
 ## Common API
 
@@ -912,6 +919,340 @@ root solvers, `b` Cauchy bound, `ε` target tolerance.
   zero derivatives/denominators return `breakdown`; no-progress steps return
   `stagnated`.
 
+## Sparse iterative solvers, adaptive quadrature, and ODE integrators
+
+```ts
+export type IterativeMatrixInput =
+  | NumericMatrix
+  | ArrayLike<ArrayLike<number>>
+  | {
+      readonly rows: number;
+      readonly columns: number;
+      matvec(x: ArrayLike<number>, out?: Float64Array): ArrayLike<number>;
+      get?(row: number, column: number): number;
+      validate?(): true | string;
+    };
+
+export type PreconditionerName = 'none' | 'jacobi' | 'diagonal';
+export type PreconditionerFunction = (
+  x: ArrayLike<number>, out?: Float64Array,
+) => ArrayLike<number>;
+export type PreconditionerInput =
+  | PreconditionerName
+  | PreconditionerFunction
+  | { apply(x: ArrayLike<number>, out?: Float64Array): ArrayLike<number> }
+  | { solve(x: ArrayLike<number>, out?: Float64Array): ArrayLike<number> };
+
+export interface IterativeSolverOptions {
+  tolerance?: number;
+  relativeTolerance?: number;
+  absoluteTolerance?: number;
+  residualTolerance?: number;
+  atol?: number;
+  maxIterations?: number;
+  initialGuess?: ArrayLike<number>;
+  x0?: ArrayLike<number>;
+  initial?: ArrayLike<number>;
+  preconditioner?: PreconditionerInput;
+}
+export interface GMRESOptions extends IterativeSolverOptions {
+  restart?: number;
+  reorthogonalize?: boolean;
+}
+export interface IterativeSolveResult {
+  readonly value: Float64Array;
+  readonly solution: Float64Array;
+  readonly x: Float64Array;
+  readonly status: SolveStatus;
+  readonly iterations: number;
+  readonly residual: number;
+  readonly absoluteResidual: number;
+  readonly converged: boolean;
+  readonly method: 'cg' | 'gmres' | 'bicgstab';
+  readonly restarts: number;
+  readonly history: Float64Array;
+}
+export class JacobiPreconditioner {
+  constructor(matrix: IterativeMatrixInput);
+  static fromDiagonal(diagonal: ArrayLike<number>): JacobiPreconditioner;
+  readonly size: number;
+  inverseDiagonal(): Float64Array;
+  apply(x: ArrayLike<number>, out?: Float64Array): Float64Array;
+  solve(x: ArrayLike<number>, out?: Float64Array): Float64Array;
+  validate(): true | string;
+  serialize(): string;
+  static deserialize(json: unknown): JacobiPreconditioner;
+}
+export class ConjugateGradient {
+  constructor(matrix: IterativeMatrixInput, options?: IterativeSolverOptions);
+  static fromMatrix(matrix: IterativeMatrixInput, options?: IterativeSolverOptions): ConjugateGradient;
+  solve(b: ArrayLike<number>, options?: IterativeSolverOptions, out?: Float64Array): IterativeSolveResult;
+  validate(): true | string;
+  serialize(): string;
+  static deserialize(json: unknown): ConjugateGradient;
+}
+export class GMRES {
+  constructor(matrix: IterativeMatrixInput, options?: GMRESOptions);
+  static fromMatrix(matrix: IterativeMatrixInput, options?: GMRESOptions): GMRES;
+  solve(b: ArrayLike<number>, options?: GMRESOptions, out?: Float64Array): IterativeSolveResult;
+  validate(): true | string;
+  serialize(): string;
+  static deserialize(json: unknown): GMRES;
+}
+export class BiCGSTAB {
+  constructor(matrix: IterativeMatrixInput, options?: IterativeSolverOptions);
+  static fromMatrix(matrix: IterativeMatrixInput, options?: IterativeSolverOptions): BiCGSTAB;
+  solve(b: ArrayLike<number>, options?: IterativeSolverOptions, out?: Float64Array): IterativeSolveResult;
+  validate(): true | string;
+  serialize(): string;
+  static deserialize(json: unknown): BiCGSTAB;
+}
+export function conjugateGradient(matrix: IterativeMatrixInput, b: ArrayLike<number>, options?: IterativeSolverOptions & { out?: Float64Array }): IterativeSolveResult;
+export function gmres(matrix: IterativeMatrixInput, b: ArrayLike<number>, options?: GMRESOptions & { out?: Float64Array }): IterativeSolveResult;
+export function bicgstab(matrix: IterativeMatrixInput, b: ArrayLike<number>, options?: IterativeSolverOptions & { out?: Float64Array }): IterativeSolveResult;
+export const cg: typeof conjugateGradient;
+export const biCGSTAB: typeof bicgstab;
+
+export interface QuadratureInterval {
+  readonly low: number;
+  readonly high: number;
+  readonly value: number;
+  readonly error: number;
+  readonly depth: number;
+  readonly evaluations: number;
+}
+export interface QuadratureResult {
+  readonly value: number;
+  readonly integral: number;
+  readonly estimate: number;
+  readonly error: number;
+  readonly estimatedError: number;
+  readonly status: SolveStatus;
+  readonly iterations: number;
+  readonly refinements: number;
+  readonly evaluations: number;
+  readonly converged: boolean;
+  readonly intervals: readonly QuadratureInterval[];
+}
+export interface QuadratureOptions {
+  tolerance?: number;
+  tol?: number;
+  absoluteTolerance?: number;
+  atol?: number;
+  relativeTolerance?: number;
+  rtol?: number;
+  maxIterations?: number;
+  maxRefinements?: number;
+  maxIntervals?: number;
+  maxEvaluations?: number;
+  initialSubdivisions?: number;
+  subdivisions?: number;
+}
+export class GaussLegendreRule {
+  constructor(order: number);
+  static forOrder(order: number): GaussLegendreRule;
+  readonly order: number;
+  readonly n: number;
+  readonly nodeCount: number;
+  readonly exactDegree: number;
+  readonly nodes: Float64Array;
+  readonly weights: Float64Array;
+  apply(f: (x: number) => number, low: number, high: number): number;
+  integrate(f: (x: number) => number, low: number, high: number): QuadratureResult;
+  validate(): true | string;
+  serialize(): string;
+  static deserialize(json: unknown): GaussLegendreRule;
+}
+export interface QuadratureRuleEvaluation {
+  readonly value: number;
+  readonly error: number;
+  readonly evaluations: number;
+}
+export class GaussKronrodRule {
+  constructor();
+  readonly order: number;       // 15
+  readonly gaussOrder: number; // 7
+  readonly nodeCount: number;
+  readonly nodes: Float64Array;
+  readonly weights: Float64Array;
+  readonly gaussNodes: Float64Array;
+  readonly gaussWeights: Float64Array;
+  evaluate(f: (x: number) => number, low: number, high: number): QuadratureRuleEvaluation;
+  integrate(f: (x: number) => number, low: number, high: number): QuadratureResult;
+  validate(): true | string;
+  serialize(): string;
+  static deserialize(json: unknown): GaussKronrodRule;
+}
+export class AdaptiveQuadrature {
+  constructor(options?: QuadratureOptions);
+  static fromOptions(options?: QuadratureOptions): AdaptiveQuadrature;
+  integrate(f: (x: number) => number, low: number, high: number, options?: QuadratureOptions): QuadratureResult;
+  validate(): true | string;
+  serialize(): string;
+  static deserialize(json: unknown): AdaptiveQuadrature;
+}
+export function gaussLegendreRule(order: number): GaussLegendreRule;
+export function gaussLegendre(order: number): GaussLegendreRule;
+export function gaussLegendre(f: (x: number) => number, low: number, high: number, orderOrOptions?: number | { order?: number }): QuadratureResult;
+export function gaussKronrodRule(): GaussKronrodRule;
+export function gaussKronrod(): GaussKronrodRule;
+export function gaussKronrod(f: (x: number) => number, low: number, high: number): QuadratureResult;
+export function adaptiveQuadrature(f: (x: number) => number, low: number, high: number, options?: QuadratureOptions): QuadratureResult;
+export const adaptiveGaussKronrod: typeof adaptiveQuadrature;
+export const quadrature: typeof adaptiveQuadrature;
+export const integrate: typeof adaptiveQuadrature;
+
+export type ODEState = number | Float64Array;
+export type ODEInitialValue = number | ArrayLike<number>;
+export type ScalarODEFunction = (t: number, y: number) => number;
+export type SystemODEFunction = (t: number, y: Float64Array) => ArrayLike<number>;
+export type ODEFunction = ScalarODEFunction | SystemODEFunction;
+export type ODEJacobianInput = number | MatrixInput;
+export interface ODEResult {
+  readonly t: number;
+  readonly time: number;
+  readonly y: ODEState;
+  readonly times: Float64Array;
+  readonly states: Float64Array[];
+  readonly status: SolveStatus;
+  readonly steps: number;
+  readonly acceptedSteps: number;
+  readonly rejectedSteps: number;
+  readonly iterations: number;
+  readonly evaluations: number;
+  readonly newtonIterations: number;
+  readonly converged: boolean;
+}
+export interface RK4Options {
+  step?: number; h?: number; steps?: number; n?: number; maxSteps?: number;
+}
+export interface DormandPrinceOptions {
+  tolerance?: number;
+  relativeTolerance?: number; rtol?: number;
+  absoluteTolerance?: number; atol?: number;
+  initialStep?: number; step?: number; h?: number; h0?: number;
+  maxStep?: number; minStep?: number;
+  maxSteps?: number; maxIterations?: number;
+  safety?: number; minScale?: number; maxScale?: number;
+  maxRejectedSteps?: number;
+}
+export interface ImplicitEulerOptions extends RK4Options {
+  newtonTolerance?: number; newtonTol?: number;
+  newtonMaxIterations?: number; maxNewtonIterations?: number;
+  jacobian?: (t: number, y: ODEState) => ODEJacobianInput;
+}
+export class RK4Integrator {
+  constructor(options?: RK4Options | number);
+  static fromOptions(options?: RK4Options | number): RK4Integrator;
+  integrate(f: ScalarODEFunction | SystemODEFunction, t0: number, y0: ODEInitialValue, t1: number, options?: RK4Options | number): ODEResult;
+  validate(): true | string;
+  serialize(): string;
+  static deserialize(json: unknown): RK4Integrator;
+}
+export class DormandPrinceIntegrator {
+  constructor(options?: DormandPrinceOptions | number);
+  static fromOptions(options?: DormandPrinceOptions | number): DormandPrinceIntegrator;
+  integrate(f: ScalarODEFunction | SystemODEFunction, t0: number, y0: ODEInitialValue, t1: number, options?: DormandPrinceOptions | number): ODEResult;
+  validate(): true | string;
+  serialize(): string;
+  static deserialize(json: unknown): DormandPrinceIntegrator;
+}
+export class ImplicitEulerIntegrator {
+  constructor(options?: ImplicitEulerOptions | number);
+  static fromOptions(options?: ImplicitEulerOptions | number): ImplicitEulerIntegrator;
+  integrate(f: ScalarODEFunction | SystemODEFunction, t0: number, y0: ODEInitialValue, t1: number, options?: ImplicitEulerOptions | number): ODEResult;
+  validate(): true | string;
+  serialize(): string;
+  static deserialize(json: unknown): ImplicitEulerIntegrator;
+}
+export function rk4(f: ODEFunction, t0: number, y0: ODEInitialValue, t1: number, options?: RK4Options | number): ODEResult;
+export function dormandPrince(f: ODEFunction, t0: number, y0: ODEInitialValue, t1: number, options?: DormandPrinceOptions | number): ODEResult;
+export function implicitEuler(f: ODEFunction, t0: number, y0: ODEInitialValue, t1: number, options?: ImplicitEulerOptions | number): ODEResult;
+```
+
+### Iterative, quadrature, and ODE implementations and complexity
+
+Definitions: `n` system size, `nnz` sparse nonzeros, `m` GMRES restart length,
+`R` quadrature refinements (live intervals `initialSubdivisions + R`),
+`k` accepted ODE steps, `s` rejected ODE attempts, `J` Newton updates.
+
+| Type / function | Preprocessing / algorithm | Space | Key queries |
+|-----------------|---------------------------|-------|-------------|
+| `JacobiPreconditioner` | diagonal inverse `O(nnz)` from matrix or `O(n)` from diagonal | `O(n)` | `apply`/`solve` `O(n)`, `validate` `O(n)` |
+| `ConjugateGradient` / `conjugateGradient` | preconditioned CG on SPD system; Jacobi default | `O(n + nnz)` working storage | each iteration one matvec `O(nnz)` plus preconditioner; convergence checked against true residual at completion |
+| `GMRES` / `gmres` | restarted GMRES with right preconditioning, modified Gram–Schmidt (optional reorthogonalization), Givens least squares | `O((m + 1)n + m²)` per restart cycle | inner Arnoldi step `O(nnz + n·j)`; `iterations` total Arnoldi steps; `restarts` cycles |
+| `BiCGSTAB` / `bicgstab` | right-preconditioned BiCGSTAB | `O(n)` working vectors | two matvecs per iteration `O(nnz)` plus preconditioner |
+| `GaussLegendreRule` | Newton Legendre nodes/weights, order ≤ 512 | `O(order)` | build `O(order²)`; `apply`/`integrate` `O(order)` |
+| `GaussKronrodRule` | fixed G7/K15 constants | `O(1)` | `evaluate`/`integrate` 15 function evaluations |
+| `AdaptiveQuadrature` / `adaptiveQuadrature` | binary max-heap over intervals keyed by embedded error; split worst interval at midpoint | `O(initialSubdivisions + R)` live intervals plus heap | each refinement two 15-point evaluations plus `O(log intervals)` heap work; total evaluations `15(initialSubdivisions + 2R)` |
+| `RK4Integrator` / `rk4` | fixed-step classical RK4 | `O(n + k)` state/history | 4 evaluations per step, `O(n)` per evaluation; `maxIterations` if capped |
+| `DormandPrinceIntegrator` / `dormandPrince` | adaptive Dormand–Prince 5(4), weighted error norm, safety-scaled step control | `O(n + k + s)` state/history | 7 stage evaluations per attempted step plus `O(n)` norm; `maxIterations` on step cap, `stagnated` if step cannot shrink |
+| `ImplicitEulerIntegrator` / `implicitEuler` | fixed-step implicit Euler, Newton iteration with `LUFactorization(I - hJ)`, optional analytic Jacobian | `O(n + k)` state/history plus `O(n²)` dense Newton matrix | per step at least one residual evaluation; finite-difference Jacobian costs `n` extra evaluations; each Newton update `O(n³)` LU plus `O(n²)` triangular solve |
+
+### Iterative, quadrature, and ODE semantics and invariants
+
+- **Iterative solver contract.** All three solvers require a square matrix or
+  operator and a finite right-hand side of length `n`. `value`, `solution`, and
+  `x` alias the returned solution; `out` is returned unchanged when supplied
+  and `out === b` is handled without corruption. `residual` is the true
+  unpreconditioned normalized residual `||b - Ax||₂ / max(||b||₂, 1)`;
+  `absoluteResidual` is the unnormalized 2-norm. `tolerance`/`relativeTolerance`
+  defaults to `1e-10`, `absoluteTolerance` defaults to `0`, and
+  `maxIterations` defaults to `1000`; a non-converged run returns
+  `status: 'maxIterations'` with `converged: false`, never claiming success.
+  CG reports `breakdown` on non-positive curvature or `rᵀMr`, GMRES on a zero
+  least-squares diagonal or invariant-subspace failure that still misses
+  tolerance, and BiCGSTAB on zero `rho`, denominator, or `omega`. GMRES counts
+  total inner Arnoldi steps in `iterations` and restart cycles in `restarts`.
+  `history` has one normalized residual estimate per completed iteration.
+- **Preconditioning.** `preconditioner` accepts `'none'`, `'jacobi'`/
+  `'diagonal'`, or a solve callback/object; CG defaults to Jacobi, GMRES and
+  BiCGSTAB default to none. Jacobi uses `1/diag(A)` with `1` for zero diagonal
+  entries. Right preconditioning keeps the GMRES/BiCGSTAB residual consistent
+  with the original system; all convergence decisions use the true residual.
+  Custom preconditioners cannot be serialized by solver classes.
+- **Quadrature rules.** `GaussLegendreRule` nodes are strictly increasing and
+  symmetric in `[-1, 1]`, weights positive and summing to `2`; `order` must be
+  a positive integer up to `512`. `GaussKronrodRule` exposes the 15 Kronrod
+  nodes/weights and embedded 7 Gauss nodes/weights; its evaluation is
+  `|K15 - G7|` scaled to `[low, high]`. `low > high` throws `RangeError`;
+  `low === high` returns zero with no evaluations; non-finite `f` values throw
+  `TypeError`. Fixed-rule `integrate` reports `error: 0` because no embedded
+  estimate exists (except `GaussKronrodRule`, which reports its G7/K15 gap).
+- **Adaptive quadrature.** The default absolute and relative tolerances are
+  `1e-10`; supplying only `tolerance` sets absolute tolerance and zero relative
+  tolerance. Refinement stops when `error <= max(absoluteTolerance,
+  relativeTolerance · |value|)`. Budgets (`maxIterations`/`maxRefinements`,
+  `maxIntervals`, `maxEvaluations`) return `status: 'maxIterations'` with the
+  current best estimate; an interval that cannot be bisected in floating point
+  reports `stagnated`. `iterations` equals `refinements`; `evaluations` counts
+  all 15-point interval evaluations; `intervals` lists the live intervals sorted
+  by position.
+- **ODE contract.** `f(t, y)` returns a finite number for scalar problems or a
+  finite vector of the initial length for systems; mismatched lengths throw
+  `RangeError` and non-finite outputs/states throw `TypeError`. `t0 === t1`
+  returns the initial state with zero steps. Backward spans (`t1 < t0`) reverse
+  the step direction. `times` and `states` include the initial state and each
+  accepted step; `y` is a number for scalar problems and a copy
+  `Float64Array` for systems; `states` always stores length-one vectors for
+  scalar problems. `steps === acceptedSteps === iterations`; rejected attempts
+  are reported separately in `rejectedSteps`. RK4 defaults to `100` equal steps
+  and four evaluations per step; a numeric final option is interpreted as a
+  step size. Dormand–Prince defaults to relative tolerance `1e-8`, absolute
+  tolerance `1e-10`, initial step `span / 10`, `maxSteps = 100_000`, safety
+  `0.9`, scale bounds `[0.2, 5]`, and `maxRejectedSteps = 10_000`; `tolerance`
+  sets both relative and absolute defaults. Implicit Euler uses Newton
+  tolerance `1e-10` and `50` Newton iterations per step by default; analytic
+  `jacobian(t, y)` may return a scalar/1×1 matrix for scalar problems or any
+  `MatrixInput` for systems, otherwise forward-difference Jacobians are built.
+  Failure to converge a Newton step reports `maxIterations` and stops before
+  accepting that step.
+- **Serialization boundaries.** Solver classes serialize their matrix densely
+  plus options; quadrature rules/plans serialize their order or resolved
+  configuration; ODE integrator classes serialize configuration. Callbacks
+  (custom preconditioners and Jacobians) are not stateful data and throw
+  `TypeError` if serialization is attempted.
+
 ## Serialization
 
 Each class has `serialize()` and a static `deserialize(json)` using the core
@@ -920,7 +1261,10 @@ Each class has `serialize()` and a static `deserialize(json)` using the core
 `SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen`, `KrylovSubspace`,
 `Complex`, `FFTPlan`, `RealFFTPlan`, `ConvolutionPlan`, `DCTPlan`, `Window`,
 `ShortTimeFourierTransform`, `PowerSpectralDensity`, `Polynomial`,
-`ChebyshevSeries`, `SubproductTree`, and `SturmSequence`. `Polynomial` and
+`ChebyshevSeries`, `SubproductTree`, `SturmSequence`, `JacobiPreconditioner`,
+`ConjugateGradient`, `GMRES`, `BiCGSTAB`, `GaussLegendreRule`,
+`GaussKronrodRule`, `AdaptiveQuadrature`, `RK4Integrator`,
+`DormandPrinceIntegrator`, and `ImplicitEulerIntegrator`. `Polynomial` and
 `ChebyshevSeries` serialize canonical coefficient arrays (no trailing zeros);
 `SubproductTree` serializes points and rebuilds its product tree;
 `SturmSequence` serializes its effective square-free polynomial and options and
@@ -934,4 +1278,7 @@ generalized Cholesky factor and eigen data, and Krylov basis/projected matrix)
 rather than the source matrix. FFT/DCT plans serialize only their size and
 options; convolution plans serialize their kernel and options; STFT/PSD plans
 serialize frame geometry and their window definition (or explicit window
-samples).
+samples). Iterative solver classes serialize their matrix entries and options
+(custom preconditioners throw on serialization); quadrature rules serialize
+their order or configuration; ODE integrator classes serialize their options
+(custom Jacobian callbacks throw on serialization).

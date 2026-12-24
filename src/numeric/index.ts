@@ -206,3 +206,73 @@ export type {
   ScalarRootOptions,
   ScalarRootResult,
 } from "./root-finding.ts";
+export {
+  BiCGSTAB,
+  BiCGSTABSolver,
+  BiCGSTAB as BiCGStabSolver,
+  CGSolver,
+  ConjugateGradient,
+  GMRES,
+  GMRESSolver,
+  JacobiPreconditioner,
+  biCGSTAB,
+  bicgStab,
+  bicgstab,
+  cg,
+  conjugateGradient,
+  gmres,
+} from "./iterative.ts";
+export type {
+  GMRESOptions,
+  IterativeMatrixInput,
+  IterativeSolveResult,
+  IterativeSolverOptions,
+  PreconditionerFunction,
+  PreconditionerInput,
+  PreconditionerName,
+} from "./iterative.ts";
+export {
+  AdaptiveQuadrature,
+  GaussKronrodRule,
+  GaussLegendreRule,
+  adaptiveGaussKronrod,
+  adaptiveQuadrature,
+  gaussKronrod,
+  gaussKronrodRule,
+  gaussLegendre,
+  gaussLegendreRule,
+  integrate,
+  quadrature,
+} from "./quadrature.ts";
+export type {
+  QuadratureInterval,
+  QuadratureOptions,
+  QuadratureResult,
+  QuadratureRuleEvaluation,
+} from "./quadrature.ts";
+export {
+  DormandPrince,
+  DormandPrinceIntegrator,
+  ImplicitEuler,
+  ImplicitEulerIntegrator,
+  RK4,
+  RK4Integrator,
+  backwardEuler,
+  dopri5,
+  dormandPrince,
+  dormandPrince54,
+  implicitEuler,
+  rk4,
+} from "./ode.ts";
+export type {
+  DormandPrinceOptions,
+  ImplicitEulerOptions,
+  ODEFunction,
+  ODEInitialValue,
+  ODEJacobianInput,
+  ODEResult,
+  ODEState,
+  RK4Options,
+  ScalarODEFunction,
+  SystemODEFunction,
+} from "./ode.ts";

@@ -1,6 +1,6 @@
-# numeric — matrix, polynomial, root-finding, Krylov, and spectral data structures
+# numeric — matrix, polynomial, root-finding, Krylov, spectral, solver, quadrature, and ODE data structures
 
-Numeric data structures for Part 39. The folder contains five layers that
+Numeric data structures for Part 39. The folder contains eight layers that
 share one accuracy and serialization contract:
 
 - **Matrix containers:** dense (including zero-copy views), banded, canonical
@@ -21,25 +21,40 @@ share one accuracy and serialization contract:
   methods (closed form, Aberth–Ehrlich, Durand–Kerner, balanced companion
   matrix + Schur, Bairstow, Sturm), and scalar finders (bisection, Brent,
   Ridders, secant, Newton, and Halley).
-
-Sparse iterative linear solvers, adaptive quadrature, and ODE integrators are
-later layers and are not in this folder yet.
+- **Sparse iterative solvers:** preconditioned conjugate gradient for SPD
+  systems, restarted GMRES, and BiCGSTAB for general square systems, with
+  Jacobi/diagonal or callback preconditioners and explicit solve reports.
+- **Adaptive quadrature:** reusable Gauss–Legendre rules, the embedded 15-point
+  Gauss–Kronrod rule, and adaptive Gauss–Kronrod integration that refines the
+  interval with the largest error first.
+- **ODE integrators:** fixed-step RK4, adaptive Dormand–Prince 5(4), and
+  fixed-step implicit Euler with a dense Newton solver for scalar and vector
+  initial-value problems.
 
 ```js
 import {
+  AdaptiveQuadrature,
   BandedMatrix,
+  BiCGSTAB,
   ChebyshevSeries,
   CholeskyFactorization,
+  ConjugateGradient,
   ConvolutionPlan,
   DCTPlan,
   DenseMatrix,
+  DormandPrinceIntegrator,
   FFTPlan,
+  GaussKronrodRule,
+  GaussLegendreRule,
   GeneralizedEigen,
+  GMRES,
+  ImplicitEulerIntegrator,
   KrylovSubspace,
   LUFactorization,
   Polynomial,
   PowerSpectralDensity,
   QRFactorization,
+  RK4Integrator,
   RealFFTPlan,
   SchurDecomposition,
   ShortTimeFourierTransform,
@@ -52,10 +67,18 @@ import {
   ToeplitzMatrix,
   VandermondeMatrix,
   Window,
+  adaptiveQuadrature,
+  bicgstab,
   brent,
+  conjugateGradient,
+  dormandPrince,
+  gaussKronrod,
+  gmres,
   hann,
+  implicitEuler,
   newton,
   polynomialRoots,
+  rk4,
 } from 'ds-app/numeric';
 
 const dense = DenseMatrix.fromRows([[2, 0], [0, 3]]);
@@ -158,6 +181,27 @@ sturm.realRoots();                    // ascending Float64Array
 
 brent((x) => x * x - 2, 0, 2).root;   // 1.414213562373...
 newton((x) => x * x - 2, (x) => 2 * x, 1).root;
+
+const cgResult = conjugateGradient(dense, dense.matvec([1, 2]), {
+  tolerance: 1e-10,
+});
+cgResult.status;                      // "converged"
+cgResult.residual;                    // normalized ||b - Ax||
+const gmresResult = gmres(dense, dense.matvec([1, 2]), { restart: 10 });
+
+const gl = new GaussLegendreRule(8);  // reusable nodes and weights
+gl.apply(Math.exp, 0, 1);             // 1.718281828...
+const quadrature = adaptiveQuadrature((x) => 1 / (1 + x * x), 0, 1, {
+  tolerance: 1e-12,
+});
+quadrature.value;                     // pi / 4
+quadrature.error;                     // estimated absolute error
+
+const rk = rk4((t, y) => -y, 0, 1, 1, { steps: 100 });
+rk.y;                                 // 0.367879441...
+const adaptive = dormandPrince((t, y) => -y, 0, 1, 1, { tolerance: 1e-9 });
+adaptive.steps;                       // accepted adaptive steps
+const implicit = implicitEuler((t, y) => -y, 0, 1, 1, { steps: 100 });
 ```
 
 ## Common matrix contract
@@ -949,6 +993,101 @@ and allocation-light; `bisection` is `O(log((b − a)/ε))`, `brent` and `ridder
 are superlinear in the bracket, and local methods cost one or two function
 evaluations per iteration.
 
+## Sparse iterative solvers (`iterative.ts`)
+
+`MatrixInput`-style matrices and linear operators are accepted by the solvers:
+a `NumericMatrix` (including canonical `SparseMatrix` without densifying), a
+two-dimensional array of rows, or an object with `rows`, `columns`, and
+`matvec(x)`. All iterative solvers require a square system, reject non-finite
+right-hand sides and guesses, and report the normalized residual
+`||b - Ax||_2 / max(||b||_2, 1)` on the original (unpreconditioned) system.
+
+`IterativeSolveResult` is `{ value, solution, x, status, iterations, residual,
+absoluteResidual, converged, method, restarts, history }`; `value`, `solution`,
+and `x` are the same `Float64Array`, `status` is the shared `SolveStatus`
+(`converged`, `maxIterations`, `breakdown`, `stagnated`), and `history` holds the
+normalized residual estimate after each completed iteration. A small residual
+estimate is verified against the true residual before reporting `converged`.
+
+| Type / function | Algorithm | Options | Notes |
+|-----------------|-----------|---------|-------|
+| `ConjugateGradient(matrix, options?)`, `conjugateGradient(matrix, b, options?)`, alias `cg` | Preconditioned CG for SPD systems | `tolerance`/`relativeTolerance` (default `1e-10`), `absoluteTolerance`/`residualTolerance`/`atol`, `maxIterations` (default `1000`), `initialGuess`/`x0`/`initial`, `preconditioner` | Default preconditioner is Jacobi (`"jacobi"`/`"diagonal"`). Non-positive curvature or non-positive `rᵀMr` reports `breakdown`. |
+| `GMRES(matrix, options?)`, `gmres(matrix, b, options?)`, alias `GMRESSolver` | Restarted GMRES with right preconditioning, modified Gram–Schmidt with optional reorthogonalization, Givens least squares | Adds `restart` (default `min(30, n)`) and `reorthogonalize` (default `true`) | `iterations` counts total Arnoldi steps across restart cycles; `restarts` counts cycles. A happy breakdown only reports `converged` if the true residual passes. |
+| `BiCGSTAB(matrix, options?)`, `bicgstab(matrix, b, options?)`, aliases `biCGSTAB`, `bicgStab` | Stabilized BiCG with right preconditioning | Shared iterative options | Zero `rho`, denominator, or `omega` reports `breakdown`. |
+| `JacobiPreconditioner(matrix)` / `fromDiagonal(diagonal)` | Stores `diag(A)⁻¹` | `.apply(x)`, `.solve(x)`, `.inverseDiagonal()`, `.size` | Zero diagonal entries use a factor of `1`; `validate()` checks finiteness. |
+
+`preconditioner` may be `"none"`, `"jacobi"`/`"diagonal"`, a callback
+`(x) => M⁻¹x`, or an object with `apply`/`solve`. Custom preconditioners work
+with every solver but cannot be serialized by the solver classes. `solve(b, out?)`
+supports an optional `Float64Array` destination (with `out === b` handled by
+copying through a temporary), and per-call options override constructor
+defaults. Each solver class exposes `fromMatrix`, `validate()`, `serialize()`,
+and static `deserialize(json)`; serialized matrices are stored densely in
+row-major form. A converged residual is always tested on `b - Ax`, even when a
+preconditioner is in use.
+
+## Adaptive quadrature (`quadrature.ts`)
+
+`GaussLegendreRule(order)` precomputes symmetric nodes and positive weights by
+Newton iteration on Legendre polynomials, up to order 512. It exposes `order`,
+`n`, `nodeCount`, `exactDegree = 2·order - 1`, copied `nodes`/`weights`, and
+`apply(f, low, high)` / `integrate(f, low, high)`. `GaussKronrodRule` is the
+fixed 15-point Kronrod rule with the embedded 7-point Gauss weights; it exposes
+`nodes`, `weights`, `gaussNodes`, `gaussWeights`, `evaluate(f, low, high)` (15
+evaluations), and `integrate(f, low, high)` with `error = |K15 - G7|`.
+
+`QuadratureResult` is `{ value, integral, estimate, error, estimatedError,
+status, iterations, refinements, evaluations, converged, intervals }`, where
+each `QuadratureInterval` is `{ low, high, value, error, depth, evaluations }`.
+Adaptive integration evaluates each interval with the 15-point Kronrod rule,
+keeps live intervals in a max-heap ordered by descending error estimate (using
+the library `BinaryHeap`), and always splits the worst interval until the total
+error passes `error <= max(absoluteTolerance, relativeTolerance · |value|)`.
+`intervals` contains the final live intervals sorted by position.
+
+| Entry point | Behavior |
+|-------------|----------|
+| `gaussLegendreRule(order)` / `gaussLegendre(order)` | Construct a reusable `GaussLegendreRule`. `gaussLegendre(f, low, high, orderOrOptions?)` is a one-shot fixed-rule integration returning a `QuadratureResult` (default order `8`, `error` is `0` because there is no embedded estimate). |
+| `gaussKronrodRule()` / `gaussKronrod()` | Construct the fixed `GaussKronrodRule`. `gaussKronrod(f, low, high)` integrates one interval and returns its result and Gauss/Kronrod error estimate. |
+| `AdaptiveQuadrature(options?)`, `.integrate(f, low, high, options?)`, `adaptiveQuadrature(f, low, high, options?)`, aliases `adaptiveGaussKronrod`, `quadrature`, `integrate` | Adaptive Gauss–Kronrod refinement. Options: `tolerance`/`tol` (absolute shortcut), `absoluteTolerance`/`atol` (default `1e-10`), `relativeTolerance`/`rtol` (default `1e-10`, or `0` when only `tolerance` is supplied), `maxIterations`/`maxRefinements` (default `1000`), `maxIntervals`, `maxEvaluations`, and `initialSubdivisions`/`subdivisions` (default `1`). |
+
+`low > high` throws `RangeError`; `low === high` returns zero with no
+evaluations. Non-finite function values throw `TypeError`. Reaching a
+refinement/interval/evaluation budget reports `status: "maxIterations"` with
+the current estimate; inability to bisect an interval reports `stagnated`.
+Reusable rules and the `AdaptiveQuadrature` plan implement `validate()` and
+serialization.
+
+## ODE integrators (`ode.ts`)
+
+Integrators accept a scalar function `f(t, y: number) => number` with scalar
+initial value `y0: number`, or a system function `f(t, y: Float64Array) =>
+ArrayLike<number>` with array-like `y0`. The canonical argument order is
+`(f, t0, y0, t1, options?)`; a vector initial value may also be placed before
+`t0` and is normalized consistently. Backward integration (`t1 < t0`) works by
+reversing the step direction. Function outputs are checked for finiteness and
+dimension on every evaluation.
+
+`ODEResult` is `{ t, time, y, times, states, status, steps, acceptedSteps,
+rejectedSteps, iterations, evaluations, newtonIterations, converged }`. `y` is
+a number for scalar problems and a `Float64Array` for systems; `times` and
+`states` record the initial point and every accepted step (`states` are always
+`Float64Array` vectors, with scalar states stored in length-one vectors).
+`iterations` aliases `steps`; `newtonIterations` is the total Newton update
+count for implicit methods (zero otherwise).
+
+| Integrator | Signature / options | Algorithm and accuracy |
+|------------|---------------------|------------------------|
+| `RK4Integrator`, `rk4(f, t0, y0, t1, options?)`, alias `RK4` | `step`/`h`, `steps`/`n` (default `100`, overrides step when both given), `maxSteps` (default `1_000_000`); a numeric final argument is treated as `step` | Classical fixed-step fourth-order Runge–Kutta; four evaluations per accepted step; clipping the final step to hit `t1` exactly. Reports `maxIterations` if capped before `t1`. |
+| `DormandPrinceIntegrator`, `dormandPrince(f, t0, y0, t1, options?)`, aliases `dopri5`, `dormandPrince54`, `DormandPrince` | `tolerance` shortcut; `relativeTolerance`/`rtol` (default `1e-8`); `absoluteTolerance`/`atol` (default `1e-10`); `initialStep`/`step`/`h`/`h0` (default `span / 10`); `maxStep`, `minStep`, `maxSteps`/`maxIterations` (default `100_000`), `maxRejectedSteps` (default `10_000`), `safety` (default `0.9`), `minScale` (default `0.2`), `maxScale` (default `5`) | Adaptive Dormand–Prince 5(4) with embedded error estimate, RMS weighted error norm, accepted/rejected step accounting, and step-size growth/shrinkage. A numeric final argument is treated as `initialStep`. Exhausting `maxSteps` reports `maxIterations`; an unshrinkable step reports `stagnated`. |
+| `ImplicitEulerIntegrator`, `implicitEuler(f, t0, y0, t1, options?)`, alias `backwardEuler`, `ImplicitEuler` | Fixed-step options plus `newtonTolerance`/`newtonTol` (default `1e-10`), `newtonMaxIterations`/`maxNewtonIterations` (default `50`), and optional `jacobian: (t, y) => number | MatrixInput` | Fixed-step implicit Euler. Each step solves `y_{n+1} = y_n + h f(t_{n+1}, y_{n+1})` with Newton iteration using `LUFactorization` of `I - h J`; finite-difference Jacobians are built when no callback is supplied. A step whose Newton iteration fails reports `maxIterations` and stops before accepting that step; `newtonIterations` counts total updates. |
+
+Each integrator class validates options, serializes its configuration, and
+`deserialize(json)` rebuilds it. A custom `jacobian` callback cannot be
+serialized (`TypeError`). `t0 === t1` returns the initial state with zero steps
+and `converged`. Non-finite `f` results or non-finite updated states throw
+`TypeError`; mismatched derivative dimensions throw `RangeError`.
+
 ## Accuracy and tolerance conventions
 
 - All arithmetic is IEEE-754 double precision. Constructors reject non-finite
@@ -983,6 +1122,20 @@ evaluations per iteration.
   missing sign change, while crossing the iteration budget returns an explicit
   `maxIterations` status rather than claiming convergence.
 
+- Iterative solvers report residual convergence only after evaluating the true
+  residual `b - Ax`; residual estimates are normalized by `max(||b||₂, 1)`.
+  Preconditioner convergence is never accepted on the preconditioned residual
+  alone, and zero-curvature/breakdown conditions report `breakdown` rather than
+  claiming success.
+- Adaptive quadrature's reported error is the sum of per-interval
+  `|K15 - G7|` estimates; convergence is tested against
+  `max(absoluteTolerance, relativeTolerance · |value|)`. Fixed
+  `GaussLegendreRule` integrations have no embedded error estimate and report
+  `error = 0`.
+- ODE adaptive error is an RMS norm of `error_i / (atol + rtol · max(|y_i|,
+  |y_{n+1,i}|))`; `steps` counts accepted steps and `rejectedSteps` counts
+  rejected attempts. Implicit Euler's Newton residual uses the same scaled
+  tolerance with the step's previous and current state magnitudes.
 ## Serialization
 
 Each class has `serialize()` and a static `deserialize(json)` that validates the
@@ -1007,7 +1160,14 @@ derived tables from their parameters: `FFTPlan` stores `{ size }`,
 `ConvolutionPlan` stores its kernel and options, `ShortTimeFourierTransform`
 stores frame geometry and the window definition/samples, and
 `PowerSpectralDensity` stores its resolved options and window definition/samples.
-Malformed or non-canonical payloads throw `TypeError`/`RangeError`.
+Solver classes serialize their matrix densely plus options (`ConjugateGradient`,
+`GMRES`, `BiCGSTAB`, `JacobiPreconditioner`), quadrature classes serialize
+configuration or rule order (`GaussLegendreRule`, `GaussKronrodRule`,
+`AdaptiveQuadrature`), and ODE integrator classes serialize their
+configuration (`RK4Integrator`, `DormandPrinceIntegrator`,
+`ImplicitEulerIntegrator`); custom preconditioners/Jacobians are intentionally
+not serializable. Malformed or non-canonical payloads throw
+`TypeError`/`RangeError`.
 
 ## Complexity summary
 
@@ -1045,9 +1205,19 @@ dimension where noted), `r = rank`, `nnz = stored non-zeros`,
 | `SturmSequence` | `O(n²)` chain coefficients | build `O(n²)` divisions; `signVariations` `O(n²)`; `countRoots` one query; `isolate`/`realRoots` repeated queries plus bisection | `O(n²)` |
 | Polynomial root finders | `O(n)` to `O(n²)` working state | closed form `O(1)`; Aberth/Durand–Kerner `O(n²)` per iteration; companion `O(n³)`; Bairstow deflation `O(n³)` worst case; Sturm `O(n²)`+isolation | result-dependent |
 | Scalar root finders | `O(1)` | `O(log((b−a)/ε))` bisection; superlinear Brent/Ridders/local Newton/Halley/secant | — |
+| `ConjugateGradient` | `O(n)` working vectors | build `O(nnz + n)` with Jacobi; each iteration `O(nnz)` plus preconditioner; `O(n)` Jacobi apply | source matrix check |
+| `GMRES` | `O((restart + 1)n + restart²)` basis and Hessenberg per cycle | each inner step `O(nnz + n·j)` orthogonalization; total `O(iterations · (nnz + n·restart))` | source matrix check |
+| `BiCGSTAB` | `O(n)` working vectors | each iteration two matvecs `O(nnz)` plus preconditioner | source matrix check |
+| `JacobiPreconditioner` | `O(n)` | build `O(n)`, `apply` `O(n)` | `O(n)` |
+| `GaussLegendreRule` | `O(order)` nodes/weights | build `O(order²)` Newton evaluations; `apply`/`integrate` `O(order)` | `O(order)` |
+| `GaussKronrodRule` | `O(1)` (15 nodes) | `evaluate`/`integrate` 15 evaluations | `O(1)` |
+| `AdaptiveQuadrature` | `O(input + refinements)` live intervals plus heap | each refinement evaluates two 15-point intervals and heap updates `O(log intervals)`; total evaluations `15 · (initialSubdivisions + 2·refinements)` | config check |
+| `RK4Integrator` | `O(n)` state plus `O(steps)` history | `4` evaluations per step, `O(n)` work per evaluation | config check |
+| `DormandPrinceIntegrator` | `O(n)` state plus `O(steps)` history | `7` stage evaluations per attempted step plus `O(n)` error norm | config check |
+| `ImplicitEulerIntegrator` | `O(n)` state plus `O(n²)` dense Newton system | per step: Newton evaluations, finite-difference Jacobian `O(n)` extra evaluations when analytic callback omitted, `O(n³)` LU per Newton update | config check |
 
 `validate()` is linear in the stored representation unless orthogonality or
 residual invariants require a dense scan as noted; `serialize()` and
-`deserialize()` are linear in the payload. Remaining Part 39 layers (sparse
-iterative solvers, adaptive quadrature, and ODE integrators) are tracked in the
-[Part 39 proposal](../../docs/proposals/39-numeric.md).
+`deserialize()` are linear in the payload. The Part 39 layers described in the
+[Part 39 proposal](../../docs/proposals/39-numeric.md) are implemented in this
+folder.

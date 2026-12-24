@@ -1,13 +1,15 @@
 # Part 39 — Numeric: matrix, spectral, and numerical data structures
 
-**Status:** partially implemented — the matrix container layer (dense, banded,
-sparse CSR/CSC, structured, and low-rank matrices), reusable decompositions
-(LU, QR, Cholesky, SVD, symmetric eigen, real Schur, generalized eigen with SPD
-`B`), Krylov subspaces, FFT/spectral plans (arbitrary-length FFT, real FFT,
+**Status:** implemented — the matrix container layer (dense, banded, sparse
+CSR/CSC, structured, and low-rank matrices), reusable decompositions (LU, QR,
+Cholesky, SVD, symmetric eigen, real Schur, generalized eigen with SPD `B`),
+Krylov subspaces, FFT/spectral plans (arbitrary-length FFT, real FFT,
 convolution, DCT, windows, STFT, periodogram/Welch PSD), polynomials, Chebyshev
-series, subproduct trees, Sturm sequences, and root finders are implemented in
-`ds-app/numeric`; sparse iterative solvers, adaptive quadrature, and ODE
-integrators remain planned · **Proposed module:**
+series, subproduct trees, Sturm sequences, root finders, sparse iterative
+solvers (preconditioned CG, restarted GMRES, BiCGSTAB), adaptive quadrature
+(Gauss–Legendre/Gauss–Kronrod rules and heap-driven adaptive refinement), and
+ODE integrators (fixed RK4, adaptive Dormand–Prince 5(4), implicit Euler with
+Newton) are implemented in `ds-app/numeric` · **Proposed module:**
 `ds-app/numeric` · **Builds on:** `core`; intended to compose with `graphs`,
 `heaps`, `spatial`, `interval-trees`, and `r-trees`
 

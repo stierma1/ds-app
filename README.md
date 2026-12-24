@@ -8,13 +8,16 @@ algorithms. The book's application areas are next on the roadmap; A1 (IP router
 tables), A2 (multi-dimensional packet classification), A3 (dynamic web graph), A4 (VLSI
 layout), A5 (floorplan representation), A6 (computer graphics), A7 (GIS), A8 (collision
 detection), and A9 (computational geometry) are implemented. The Part 39 numeric
-extension is in progress: its matrix container layer (dense, banded, sparse,
-structured, and low-rank matrices), dense and sparse decompositions (LU, QR,
-Cholesky, SVD, symmetric eigen, Schur, generalized eigen for SPD `B`), Krylov
-subspaces, FFT/spectral plans (arbitrary-length FFT, real FFT, convolution,
-DCT, windows, STFT, and power-spectral-density helpers), polynomials,
-Chebyshev series, multipoint evaluation, Sturm sequences, and root finders are
-implemented in `ds-app/numeric`.
+extension is implemented: its matrix container layer (dense, banded, sparse,
+structured, and low-rank matrices), dense and sparse decompositions (LU, QR, Cholesky, SVD,
+symmetric eigen, Schur, generalized eigen for SPD `B`), Krylov subspaces,
+FFT/spectral plans (arbitrary-length FFT, real FFT, convolution, DCT, windows,
+STFT, and power-spectral-density helpers), polynomials, Chebyshev series,
+multipoint evaluation, Sturm sequences, root finders, sparse iterative solvers
+(preconditioned CG, restarted GMRES, BiCGSTAB), adaptive quadrature
+(Gauss–Legendre/Gauss–Kronrod rules and adaptive refinement), and ODE
+integrators (RK4, Dormand–Prince, implicit Euler) are implemented in
+`ds-app/numeric`.
 
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
@@ -162,7 +165,7 @@ Every ordered tree passes one shared ordered-map conformance suite.
 
 | # | Module | Contents |
 |---|--------|----------|
-| 39 | `numeric` | Matrix containers sharing one `NumericMatrix` contract: `DenseMatrix`/`DenseMatrixView`/`DenseVector`, `BandedMatrix`, canonical CSR/CSC `SparseMatrix` and `SparseMatrixBuilder`, `SymmetricMatrix` (dense and banded), structured `DiagonalMatrix`, `PermutationMatrix`, `ToeplitzMatrix`, `HankelMatrix`, `CirculantMatrix`, `VandermondeMatrix`, and `LowRankMatrix`. Reusable decompositions: `LUFactorization`, `CholeskyFactorization`, `QRFactorization`, `SVDFactorization`, `SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen`, plus `KrylovSubspace` (Arnoldi/Lanczos, Ritz pairs, GMRES state) and the `Complex` value type. Polynomials and multipoint evaluation: `Polynomial`, `ChebyshevSeries`, and `SubproductTree`. Root finding: `SturmSequence`, closed-form quadratics, `aberth`, `durandKerner`, balanced companion-matrix + Schur roots, `bairstow`, `polynomialRoots`, and scalar `bisection`, `brent`, `ridders`, `secant`, `newton`, and `halley`. See [`src/numeric/README.md`](./src/numeric/README.md). |
+| 39 | `numeric` | Matrix containers sharing one `NumericMatrix` contract: `DenseMatrix`/`DenseMatrixView`/`DenseVector`, `BandedMatrix`, canonical CSR/CSC `SparseMatrix` and `SparseMatrixBuilder`, `SymmetricMatrix` (dense and banded), structured `DiagonalMatrix`, `PermutationMatrix`, `ToeplitzMatrix`, `HankelMatrix`, `CirculantMatrix`, `VandermondeMatrix`, and `LowRankMatrix`. Reusable decompositions: `LUFactorization`, `CholeskyFactorization`, `QRFactorization`, `SVDFactorization`, `SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen`, plus `KrylovSubspace` (Arnoldi/Lanczos, Ritz pairs, GMRES state) and the `Complex` value type. Polynomials and multipoint evaluation: `Polynomial`, `ChebyshevSeries`, and `SubproductTree`. Root finding: `SturmSequence`, closed-form quadratics, `aberth`, `durandKerner`, balanced companion-matrix + Schur roots, `bairstow`, `polynomialRoots`, and scalar `bisection`, `brent`, `ridders`, `secant`, `newton`, and `halley`. Sparse iterative solvers: `ConjugateGradient`, restarted `GMRES`, `BiCGSTAB`, `JacobiPreconditioner`, and solve reports. Quadrature: `GaussLegendreRule`, `GaussKronrodRule`, `AdaptiveQuadrature`. ODEs: `RK4Integrator`, `DormandPrinceIntegrator`, `ImplicitEulerIntegrator`. See [`src/numeric/README.md`](./src/numeric/README.md). |
 
 `core` (`ds-app/core`) holds the shared comparators, iterator helpers, error
 types, invariant helpers, and the seeded PRNG.
@@ -444,11 +447,11 @@ and will be revisited if an application needs the performance.
 
 ## Future release
 
-The next planned structure part is an extension beyond the Handbook's 38
-parts: **Part 39 — `numeric`**, for matrix, spectral, polynomial, and numerical
-data structures. Its matrix container layer, decompositions, Krylov state,
-spectral plans, polynomial layer, and root finders are now implemented in
-`ds-app/numeric` and documented in
+The extension beyond the Handbook's 38 parts is **Part 39 — `numeric`**, for
+matrix, spectral, polynomial, and numerical data structures. Its matrix
+container layer, decompositions, Krylov state, spectral plans, polynomial
+layer, root finders, sparse iterative solvers, adaptive quadrature, and ODE
+integrators are implemented in `ds-app/numeric` and documented in
 [`src/numeric/README.md`](./src/numeric/README.md) and
 [`docs/api/39-numeric.md`](./docs/api/39-numeric.md):
 
@@ -466,10 +469,13 @@ spectral plans, polynomial layer, and root finders are now implemented in
 - `SturmSequence` real-root counting/isolation and root finders: closed-form
   quadratics, Aberth–Ehrlich, Durand–Kerner, balanced companion-matrix + Schur,
   Bairstow, and scalar bisection, Brent, Ridders, secant, Newton, and Halley.
-
-The remaining layers are still planned. The proposal covers:
-
-- Sparse iterative solvers, adaptive quadrature, and ODE integrators.
+- Sparse iterative solvers: preconditioned `ConjugateGradient`, restarted
+  `GMRES`, and `BiCGSTAB` with `JacobiPreconditioner` and explicit solve
+  reports.
+- Adaptive quadrature: reusable Gauss–Legendre and Gauss–Kronrod rules plus
+  heap-driven `AdaptiveQuadrature` refining the worst interval first.
+- ODE integrators: fixed-step RK4, adaptive Dormand–Prince 5(4), and
+  fixed-step implicit Euler with a Newton solver.
 
 The [Part 39 proposal](./docs/proposals/39-numeric.md) records the data
 structures, accuracy contract, suggested uses alongside the existing modules,
