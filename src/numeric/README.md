@@ -1,6 +1,6 @@
-# numeric — matrix, factorization, Krylov, and spectral data structures
+# numeric — matrix, polynomial, root-finding, Krylov, and spectral data structures
 
-Numeric data structures for Part 39. The folder contains three layers that
+Numeric data structures for Part 39. The folder contains five layers that
 share one accuracy and serialization contract:
 
 - **Matrix containers:** dense (including zero-copy views), banded, canonical
@@ -14,13 +14,21 @@ share one accuracy and serialization contract:
   (mixed radix and Bluestein), real FFTs, fast convolution and correlation
   (including overlap-add and overlap-save), DCT I–IV, window definitions, STFT
   frames, and periodogram/Welch power-spectral-density estimation.
+- **Polynomials and multipoint evaluation:** immutable `Polynomial` arithmetic
+  and calculus, `ChebyshevSeries` in the Chebyshev basis, and the balanced
+  `SubproductTree` for multipoint evaluation and interpolation.
+- **Root finders:** certified `SturmSequence` counting/isolation, all-roots
+  methods (closed form, Aberth–Ehrlich, Durand–Kerner, balanced companion
+  matrix + Schur, Bairstow, Sturm), and scalar finders (bisection, Brent,
+  Ridders, secant, Newton, and Halley).
 
-Polynomials, root finders, and iterative linear solvers are later layers and
-are not in this folder yet.
+Sparse iterative linear solvers, adaptive quadrature, and ODE integrators are
+later layers and are not in this folder yet.
 
 ```js
 import {
   BandedMatrix,
+  ChebyshevSeries,
   CholeskyFactorization,
   ConvolutionPlan,
   DCTPlan,
@@ -29,19 +37,25 @@ import {
   GeneralizedEigen,
   KrylovSubspace,
   LUFactorization,
+  Polynomial,
   PowerSpectralDensity,
   QRFactorization,
   RealFFTPlan,
   SchurDecomposition,
   ShortTimeFourierTransform,
   SparseMatrixBuilder,
+  SturmSequence,
+  SubproductTree,
   SVDFactorization,
   SymmetricEigen,
   SymmetricMatrix,
   ToeplitzMatrix,
   VandermondeMatrix,
   Window,
+  brent,
   hann,
+  newton,
+  polynomialRoots,
 } from 'ds-app/numeric';
 
 const dense = DenseMatrix.fromRows([[2, 0], [0, 3]]);
@@ -123,6 +137,27 @@ stft.power(signal);                   // power matrix
 const psd = new PowerSpectralDensity({ frameSize: 64, hopSize: 32, sampleRate: 8000 });
 psd.periodogram(signal);              // Float64Array bins
 psd.welch(signal);                    // averaged frames
+
+const polynomial = Polynomial.fromRoots([1, 2, 3]); // x^3 - 6x^2 + 11x - 6
+polynomial.evaluate(2);               // 0
+polynomial.derivative();              // 11 - 12x + 3x^2
+polynomial.divideAndRemainder(new Polynomial([-3, 1])); // x^2 - 3x + 2 exactly
+
+const roots = polynomialRoots(polynomial); // [{ value: Complex, multiplicity, residual }, ...]
+const chebyshev = ChebyshevSeries.fromPowerBasis(polynomial);
+chebyshev.evaluate(0.5);              // Clenshaw evaluation
+chebyshev.integral(0).derivative();   // recovers the series
+
+const tree = new SubproductTree([-1, 0, 1, 2]);
+tree.evaluate(polynomial);            // values at the four points
+tree.interpolate([1, 0, 1, 4]);       // interpolating Polynomial
+
+const sturm = new SturmSequence(polynomial);
+sturm.countRoots(0, 4);               // distinct real roots in (0, 4]
+sturm.realRoots();                    // ascending Float64Array
+
+brent((x) => x * x - 2, 0, 2).root;   // 1.414213562373...
+newton((x) => x * x - 2, (x) => 2 * x, 1).root;
 ```
 
 ## Common matrix contract
@@ -715,6 +750,205 @@ Standalone helpers mirror the class defaults:
 - `welch(signal, options?)`
 - `powerSpectrumFrequencies(fftSize, sampleRate = 1, twoSided = false)`
 
+## Polynomials, multipoint evaluation, and root finding
+
+Polynomials use coefficients in ascending degree order `[c0, c1, c2, ...]`,
+matching the trajectory convention in `kinetic`. The zero polynomial is the
+empty coefficient list with degree `-1`; trailing zeros are always trimmed.
+`Polynomial`, `ChebyshevSeries`, and `SubproductTree` are immutable value-like
+objects with `validate()` and core-envelope serialization. Root results carry a
+`residual` that is the absolute polynomial residual `|p(z)|` on the original
+coefficients; it measures backward error and does not promise forward accuracy
+for ill-conditioned or repeated roots.
+
+### `Polynomial` (`polynomial.ts`)
+
+`new Polynomial(coefficients?)` validates finite coefficients, copies its
+input, trims trailing zeros, and normalizes `-0` to `0`. Static factories are
+`zero()`, `one()`, `constant(value)`, `monomial(degree, coefficient?)`,
+`fromRoots(roots, leading?)`, and `fromCoefficients(values)`. Accessors are
+`coefficients` and `toArray()` copies, `degree`, `length`, `isZero`,
+`isConstant`, `leadingCoefficient`, `constantTerm`, and `coefficient(degree)`
+(out-of-range degrees return `0`, negative degrees throw).
+
+| Operation | Members | Complexity |
+|-----------|---------|------------|
+| Evaluation | `evaluate(x)` (Horner), `evaluateComplex(z)`, `evaluateWithDerivative(x)`, `evaluateWithDerivativeComplex(z)` | `O(degree)` |
+| Calculus | `derivative(order?)`, `integral(constant = 0)` (power-basis constant term) | `O(degree)` per derivative order |
+| Arithmetic | `add`/`plus`, `sub`/`subtract`/`minus`, `neg`/`negate`, `scale(factor)`, `multiply`/`mul`/`times`, `power`/`pow` | `O(n)` add/scale, `O(nm)` naive or FFT product, `O(log k)` products for power |
+| Division | `divideAndRemainder`/`divmod` returning iterable `{ quotient, remainder }`, `divide`/`div`, `remainder`/`mod` | `O(nm)` long division for small inputs; reversal + Newton-series fast path for large inputs |
+| GCD and square-free | `gcd(other, { tolerance? })`, `lcm`, `monic`, `squareFreePart`, `squareFreeDecomposition`/`squareFree` | Euclidean `O(n²)` divisions; Yun factors `{ polynomial, multiplicity }` |
+| Composition and roots | `compose(other)`, `companionMatrix()`, `roots(options?)` | Horner composition; companion `O(n²)` storage; `roots` delegates to `polynomialRoots` |
+| Comparison / utility | `equals(other, tolerance?)`, `clone()`, `toString()`, `validate()`, `serialize()`, `deserialize()` | linear in stored coefficients |
+
+- Division by the zero polynomial throws `RangeError`. Quotient and remainder
+  satisfy `A = B·Q + R` with `deg R < deg B` (up to floating-point rounding).
+  Large products switch to the `ConvolutionPlan` FFT path only when a
+  coefficient-scale guard predicts acceptable error; otherwise they use direct
+  convolution. High dynamic-range polynomials can still lose tiny coefficients
+  under rounding in both paths, as in any power-basis division.
+- `gcd` returns the monic greatest common divisor (zero for two zero inputs)
+  and cleans remainder coefficients below a size- and scale-scaled tolerance
+  by default. `squareFreePart()` returns the monic `f / gcd(f, f')`;
+  `squareFreeDecomposition()` applies Yun's algorithm and returns monic
+  pairwise-coprime factors with multiplicities (empty for constants and zero).
+- `companionMatrix()` returns the `n × n` matrix with subdiagonal ones and last
+  column `-c_i / c_n`; its eigenvalues are the roots. The zero polynomial has no
+  companion matrix (`RangeError`); constants produce an empty `0 × 0` matrix.
+- Top-level coefficient helpers `evaluatePolynomial`, `derivativePolynomial`,
+  `addPolynomials`, `subtractPolynomials`, `multiplyPolynomials`,
+  `polynomialDegree`, `trimPolynomialCoefficients`, and `companionMatrix`
+  accept either a `Polynomial` or a coefficient array-like.
+- `validate()` checks finiteness and absence of trailing zeros. Serialization
+  stores `{ coefficients }` and rejects trailing zeros on deserialization.
+
+### `ChebyshevSeries` (`chebyshev.ts`)
+
+`ChebyshevSeries` represents `Σ c_k T_k(x)` with low-degree cosine coefficients,
+evaluated by Clenshaw recurrence. `ChebyshevSeries.nodes(n)` /
+`chebyshevNodes(n)` return first-kind nodes `cos((2k + 1)π / (2n))` in
+decreasing order.
+
+- `fromPowerBasis(polynomial)` / `fromPolynomial` and `toPowerBasis()` convert
+  to and from the power basis in `O(n²)` using `T_k` recurrence tables. The
+  conversion is inherently lossy at high degree; round-off grows with the
+  power-basis dynamic range.
+- `interpolate(values)` (also `fromValues`, `fromValuesAtChebyshevNodes`)
+  builds the degree `< n` interpolant at the canonical Chebyshev nodes using
+  the discrete cosine formula. `interpolate(nodes, values)` accepts arbitrary
+  distinct real nodes via Newton divided differences; repeated nodes throw
+  `RangeError`.
+- `derivative()` and `integral(constant = 0)` use direct Chebyshev recurrences.
+  `integral` returns an antiderivative whose value at `x = 0` is `constant`;
+  differentiating it recovers the original series (up to round-off).
+- `evaluate(x)` is `O(n)`; `derivative`/`integral` are `O(n)`; conversions and
+  interpolation are `O(n²)` time with `O(n²)` temporary power tables. `equals`,
+  `validate`, and serialization (`{ coefficients }`) follow the same canonical
+  trimming rules as `Polynomial`.
+
+### `SubproductTree` (`multipoint.ts`)
+
+`new SubproductTree(points)` builds a balanced binary tree whose leaves are
+`(x - x_i)` and whose internal nodes store the product polynomials.
+`root`/`rootPolynomial()`/`product()` expose the root product (or the constant
+polynomial `1` when empty); `size`/`count`, `height`, `nodeCount`, `points`,
+and `levels()` expose the geometry and level-by-level coefficient copies.
+
+- `evaluate(polynomial)` (aliases `evaluateAll`, `valuesAt`,
+  `multipointEvaluate`) runs a remainder tree and returns values in input point
+  order. It costs `O(M(n) log n)` for degree `n` after `O(M(n) log n)` tree
+  construction, where `M(n)` is polynomial multiplication cost.
+- `barycentricWeights()` computes `w_i = 1 / P'(x_i)` by evaluating the root's
+  derivative; repeated points throw `RangeError`.
+- `interpolate(values)` (alias `interpolatePolynomial`) combines weighted leaf
+  constants bottom-up as `f_node = f_left · P_right + f_right · P_left` in
+  `O(M(n) log n)`. Empty trees return the zero polynomial for an empty value
+  list and reject non-empty values. Repeated nodes or mismatched lengths throw.
+- `validate()` checks points, leaf factors, and every node's child product.
+  Serialization stores only `{ points }`; deserialization rebuilds the tree.
+
+### `SturmSequence` (`sturm.ts`)
+
+`new SturmSequence(polynomial, { tolerance?, evaluationTolerance? })` builds
+the Sturm chain of the monic square-free part, so repeated roots are counted
+once. The zero polynomial throws `RangeError`; a non-zero constant has chain
+`[1]` and no roots. `polynomial`, `degree`, `length`, `sequence()`/`terms()`,
+and `tolerance` expose the effective chain.
+
+- `signVariations(x)` (aliases `variationsAt`, `signChanges`) evaluates every
+  chain term at `x`, skips zeros, and counts sign changes. Terms within a
+  dynamic evaluation threshold are treated as zero; `evaluationTolerance`
+  overrides that threshold.
+- `countRoots(low, high)` / `countRootsInInterval` follows the standard Sturm
+  convention and counts distinct real roots in `(low, high]`. `low > high`
+  throws `RangeError`; `low === high` returns `0`. `rootBound()` returns the
+  Cauchy bound used for isolation.
+- `isolate(options)` (aliases `isolatingIntervals`, `isolateRoots`) returns
+  sorted disjoint `{ low, high }` intervals, each containing one distinct real
+  root and refined to width `precision` (default `1e-10 · max(1, bound)`).
+  `maxIterations` bounds bisection refinement per interval (default `200`).
+- `realRoots(options)` (alias `roots`) returns the distinct real roots in
+  ascending order as a `Float64Array`, refining each isolating interval with
+  bisection to floating-point precision.
+- Construction is `O(n²)` polynomial long divisions; one sign-variation query
+  evaluates `O(n²)` coefficients; isolation costs one or several sign-variation
+  queries per interval split/bisection step. `validate()` checks strictly
+  decreasing degrees and that each term is the negative remainder of the
+  previous pair (within tolerance). Serialization stores the effective
+  square-free polynomial and evaluation/cleanup options; deserialization
+  rebuilds the chain.
+
+### Root finders (`polynomial-roots.ts`, `root-finding.ts`)
+
+`PolynomialRoot` is `{ value: Complex, multiplicity: number | null,
+residual: number }`. All polynomial root functions return a
+`PolynomialRootList`, an array of `PolynomialRoot` augmented with
+non-enumerable report properties `status`, `iterations`, `residual` (maximum
+root residual), and `roots` (the array itself). `status` uses the shared
+`SolveStatus` values `converged`, `maxIterations`, `breakdown`, `stagnated`.
+Roots are sorted by real part and then imaginary part; near-zero imaginary
+parts within `4·tolerance·max(1, |real|)` are snapped to zero.
+
+`PolynomialRootsOptions`: `method` (`auto` default, `closed-form`, `aberth`,
+`durand-kerner`, `companion`, `bairstow`, `sturm`), `tolerance` (default
+`1e-12`), `maxIterations` (default `500`), `seed` (default `0x39`, deterministic
+xoshiro128** guesses), `distinct` (default `true`), `polish` (default `true`,
+complex Newton polishing), `coefficientTolerance` (square-free cleanup), and
+`precision` (Sturm isolation width).
+
+| Method / export | Behavior | Accuracy / complexity |
+|-----------------|----------|----------------------|
+| `quadraticRoots(a, b, c)`, `closedFormRoots(poly)` | Stable cancellation-free quadratic formula; complex conjugate pairs; double root has multiplicity `2`; linear/constant handled. Higher degrees throw `RangeError`. | `O(1)`; scale coefficients by max magnitude |
+| `aberth(poly, options?)` / `aberthEhrlich` | Aberth–Ehrlich simultaneous complex iteration for degrees `>= 3`. | `O(n²)` per iteration, up to `maxIterations` |
+| `durandKerner(poly, options?)` | Durand–Kerner simultaneous iteration (reference method). | `O(n²)` per iteration |
+| `companionMatrixRoots(poly, options?)` / `companionRoots` | Eigenvalues of the Osborne-diagonally-balanced companion matrix via `SchurDecomposition`; `balancedCompanionMatrix(poly)` exposes the balanced matrix. | `O(n³)` Schur; `O(n²)` matrix |
+| `bairstow(poly, options?)` | Iterative extraction of real quadratic factors; returns `maxIterations` report if factor extraction fails. | Teaching/reference; fragile on clustered roots |
+| `sturmRoots(poly, options?)`, `sturmRealRoots(poly, options?)` | Certified distinct real roots; `sturmRealRoots` returns an ascending `Float64Array` and accepts `precision`/`tolerance` isolation width plus `coefficientTolerance`/`evaluationTolerance` and `maxIterations`. | Sturm chain cost; ignores non-real roots |
+| `polynomialRoots(poly, options?)` / `findPolynomialRoots`, `Polynomial.roots` | Unified dispatcher. `auto` uses closed forms through degree two and Aberth (with balanced-companion fallback on non-convergence) above. | Result includes status/iterations/residual |
+
+- With `distinct: true` (default) `polynomialRoots` decomposes repeated roots
+  through `squareFreeDecomposition` and returns one entry per distinct root
+  with its multiplicity; simple roots carry multiplicity `1`. With
+  `distinct: false`, a single raw solver call returns one entry per degree
+  (repeated roots appear as separate entries with `multiplicity: null`).
+  `method: "sturm"` returns only real roots and still reports multiplicities
+  for them through the square-free factors.
+- The zero polynomial throws `RangeError` (no finite root list); non-zero
+  constants return an empty list. The residual is computed on the original
+  coefficients after polishing. Repeated and clustered roots remain
+  ill-conditioned; use `distinct`/multiplicity or a square-free decomposition
+  when a cluster is expected.
+- `SchurDecomposition` failure still throws its typed `ConvergenceError` from
+  the companion-matrix path; iterative methods themselves report a non-converged
+  `status` rather than throwing.
+
+Scalar finders accept `(f, ...)` and return `ScalarRootResult`:
+`{ value, root, status, iterations, residual, converged, bracket? }`, where
+`value` and `root` are aliases and `residual` is `|f(root)|`. Options are
+`tolerance` (step/width, default `1e-12`), `residualTolerance` (alias
+`functionTolerance`, default `0` so only exact zero or step convergence stops),
+`maxIterations` (default `200`), `derivative`, `secondDerivative`, and
+`derivativeStep` (default `√ε` scaled by `max(1, |x|)`).
+
+| Finder | Signature notes | Behavior |
+|--------|-----------------|----------|
+| `bisection(f, low, high, options?)` | Requires `f(low)·f(high) <= 0` and `low < high`; returns `bracket` | Guaranteed linear convergence; `RangeError` when no sign change |
+| `brent(f, low, high, options?)` | Same bracket policy; returns `bracket` | Default bracketed finder; inverse quadratic interpolation with bisection safeguard |
+| `ridders(f, low, high, options?)` | Same bracket policy; returns `bracket` | Exponential midpoint interpolation with brackets |
+| `secant(f, x0, x1, options?)` | Two initial points | Derivative-free local iteration; `breakdown` on zero denominator |
+| `newton(f, ...)` | `(f, x0, options?)`, `(f, x0, df, options?)`, or `(f, df, x0, options?)`; derivative may come from `options.derivative`; finite-difference fallback when omitted | Quadratic local convergence; `breakdown` on zero derivative |
+| `halley(f, ...)` | `(f, x0, options?)`, `(f, x0, df, options?)`, `(f, x0, df, d2f, options?)`, or `(f, df, d2f, x0, options?)`; second derivative optional with finite-difference fallback | Cubic local convergence with guarded denominator |
+
+Aliases `bisectionRoot`, `brentRoot`, `riddersRoot`, `secantRoot`,
+`newtonRoot`, and `halleyRoot` mirror the function names. Endpoint roots return
+immediately with `iterations = 0`. Non-finite function/derivative values throw
+`TypeError`; invalid brackets (including `low > high` or no sign change) throw
+`RangeError`; exceeding `maxIterations` returns `status: "maxIterations"` and
+`converged: false` rather than throwing. All scalar finders are deterministic
+and allocation-light; `bisection` is `O(log((b − a)/ε))`, `brent` and `ridders`
+are superlinear in the bracket, and local methods cost one or two function
+evaluations per iteration.
+
 ## Accuracy and tolerance conventions
 
 - All arithmetic is IEEE-754 double precision. Constructors reject non-finite
@@ -735,13 +969,31 @@ Standalone helpers mirror the class defaults:
   `max(‖b‖₂, 1)`.
 - Iterative/direct decomposition convergence that cannot finish throws
   `ConvergenceError` or returns an explicit status rather than claiming success.
-- Randomized algorithms in later layers accept seeded PRNGs; the Krylov
-  implementation here is deterministic for a given start vector.
+- Randomized algorithms accept seeded PRNGs: Krylov's default start vector
+  uses seed `0x39`, and polynomial simultaneous root finders use deterministic
+  xoshiro128** initial guesses (seed `0x39` by default, overridable with
+  `seed`). Scalar finders and Sturm isolation are deterministic.
+- Polynomial root residuals are absolute `|p(z)|`; repeated roots are reported
+  with multiplicities through square-free decomposition by default, and
+  high-degree power-basis roots can be ill-conditioned even when residuals are
+  small. Chebyshev series use Clenshaw evaluation on and near `[-1, 1]` and
+  document lossy power-basis conversion. `SturmSequence` counts distinct real
+  roots and treats values below a dynamic evaluation threshold as zero.
+- Scalar root results report absolute `|f(root)|`; bracket methods throw on a
+  missing sign change, while crossing the iteration budget returns an explicit
+  `maxIterations` status rather than claiming convergence.
 
 ## Serialization
 
 Each class has `serialize()` and a static `deserialize(json)` that validates the
 type tag, version, fields, and invariants through `parseSerialized` from `core`.
+Polynomial-layer tags are `Polynomial` (`{ coefficients }`, canonical no
+trailing zeros), `ChebyshevSeries` (`{ coefficients }`), `SubproductTree`
+(`{ points }`, tree rebuilt on load), and `SturmSequence` (effective square-free
+`polynomial` coefficients plus optional `tolerance`/`evaluationTolerance`,
+chain rebuilt on load). Root-finding results are plain value objects
+(`PolynomialRoot.value` is a serializable `Complex` and `ScalarRootResult` is
+JSON-compatible), not stateful containers.
 Serialized parameter matrices (`BandedMatrix`, `SparseMatrix`,
 `SymmetricMatrix`, structured matrices, `LowRankMatrix`) store only their
 parameters; dense matrices and views store row-major values. Factorizations
@@ -787,8 +1039,15 @@ dimension where noted), `r = rank`, `nnz = stored non-zeros`,
 | `Window` | `O(n)` samples | build/stats `O(n)` | `O(n)` |
 | `ShortTimeFourierTransform` | `O(fftSize)` plan + result `O(frames · bins)` | frame `O(fftSize log fftSize)` | `O(frameSize)` + plan |
 | `PowerSpectralDensity` | `O(bins)` + cached FFT plans | periodogram `O(N + F log F)`; Welch `O(frames · (frame + F log F))` | config + cached plans |
+| `Polynomial` | `O(n)` coefficients | `O(n)` eval/calculus/add; `O(n²)` or FFT multiply; division `O(n²)` / reversal fast path; gcd/square-free repeated divisions | `O(n)` |
+| `ChebyshevSeries` | `O(n)` | `O(n)` eval/derivative/integral; `O(n²)` basis conversion and interpolation | `O(n)` |
+| `SubproductTree` | `O(n log n)` coefficients in nodes | build/evaluate/interpolate `O(M(n) log n)`; `barycentricWeights` one multipoint evaluation | `O(n log n)` product checks |
+| `SturmSequence` | `O(n²)` chain coefficients | build `O(n²)` divisions; `signVariations` `O(n²)`; `countRoots` one query; `isolate`/`realRoots` repeated queries plus bisection | `O(n²)` |
+| Polynomial root finders | `O(n)` to `O(n²)` working state | closed form `O(1)`; Aberth/Durand–Kerner `O(n²)` per iteration; companion `O(n³)`; Bairstow deflation `O(n³)` worst case; Sturm `O(n²)`+isolation | result-dependent |
+| Scalar root finders | `O(1)` | `O(log((b−a)/ε))` bisection; superlinear Brent/Ridders/local Newton/Halley/secant | — |
 
 `validate()` is linear in the stored representation unless orthogonality or
 residual invariants require a dense scan as noted; `serialize()` and
-`deserialize()` are linear in the payload. Polynomial roots and iterative
-solvers are documented in the [Part 39 proposal](../../docs/proposals/39-numeric.md).
+`deserialize()` are linear in the payload. Remaining Part 39 layers (sparse
+iterative solvers, adaptive quadrature, and ODE integrators) are tracked in the
+[Part 39 proposal](../../docs/proposals/39-numeric.md).

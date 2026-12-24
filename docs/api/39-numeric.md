@@ -1,6 +1,6 @@
-# Part 39 — Numeric: matrices, decompositions, Krylov, and spectral state
+# Part 39 — Numeric: matrices, polynomials, decompositions, Krylov, and spectral state
 
-**Module:** `ds-app/numeric` · **Source:** `src/numeric/` · **Status:** matrix containers, dense/sparse decompositions (LU, QR, Cholesky, SVD, symmetric eigen, Schur, generalized eigen), Krylov subspaces, FFT/spectral plans, and power-spectral-density helpers implemented; polynomials, root finders, and iterative solvers planned
+**Module:** `ds-app/numeric` · **Source:** `src/numeric/` · **Status:** matrix containers, dense/sparse decompositions (LU, QR, Cholesky, SVD, symmetric eigen, Schur, generalized eigen), Krylov subspaces, FFT/spectral plans, power-spectral-density helpers, polynomials, Chebyshev series, subproduct trees, Sturm sequences, and root finders implemented; sparse iterative solvers, adaptive quadrature, and ODE integrators planned
 
 ## Scope
 
@@ -22,12 +22,18 @@ The Part 39 numeric data-structure layer:
   (`rectangular`, `hann`, `hamming`, `blackman`, `kaiser`, `Window`),
   `ShortTimeFourierTransform`, `PowerSpectralDensity`, and periodogram/Welch
   helpers;
+- polynomials and multipoint evaluation: `Polynomial` arithmetic/calculus,
+  `ChebyshevSeries`, and `SubproductTree` for multipoint evaluation and
+  interpolation;
+- root finders: `SturmSequence`, closed-form quadratics, `aberth`,
+  `durandKerner`, balanced companion-matrix + Schur roots, `bairstow`,
+  `polynomialRoots`, and scalar `bisection`, `brent`, `ridders`, `secant`,
+  `newton`, and `halley`;
 - `Complex`, typed numeric errors, and deterministic JSON serialization.
 
-Polynomial arithmetic and root finding, adaptive quadrature, ODE integrators,
-and iterative linear solvers remain documented in the
-[Part 39 proposal](../proposals/39-numeric.md). The module-level guide is
-[`src/numeric/README.md`](../../src/numeric/README.md).
+Sparse iterative linear solvers, adaptive quadrature, and ODE integrators
+remain documented in the [Part 39 proposal](../proposals/39-numeric.md). The
+module-level guide is [`src/numeric/README.md`](../../src/numeric/README.md).
 
 ## Common API
 
@@ -583,6 +589,329 @@ Definitions: `n` transform size, `F = fftSize` convolution/padded frame length,
   is unchanged. `detrend: 'constant'` removes the mean of actual samples before
   windowing. Custom window sample arrays must match `frameSize`.
 
+## Polynomial, multipoint, and root-finding API
+
+```ts
+export type PolynomialInput = Polynomial | ArrayLike<number>;
+
+export interface DivisionResult extends Iterable<Polynomial> {
+  readonly quotient: Polynomial;
+  readonly remainder: Polynomial;
+}
+export interface PolynomialGcdOptions { tolerance?: number }
+export interface SquareFreeFactor {
+  readonly polynomial: Polynomial;
+  readonly multiplicity: number;
+}
+
+export class Polynomial {
+  constructor(coefficients?: ArrayLike<number>);
+  static zero(): Polynomial;
+  static one(): Polynomial;
+  static constant(value: number): Polynomial;
+  static monomial(degree: number, coefficient?: number): Polynomial;
+  static fromRoots(roots: ArrayLike<number>, leading?: number): Polynomial;
+  static fromCoefficients(coefficients: ArrayLike<number>): Polynomial;
+  readonly coefficients: Float64Array;
+  readonly degree: number;
+  readonly length: number;
+  readonly isZero: boolean;
+  readonly isConstant: boolean;
+  readonly leadingCoefficient: number;
+  readonly constantTerm: number;
+  coefficient(degree: number): number;
+  toArray(): Float64Array;
+  evaluate(x: number): number;
+  evaluateComplex(z: Complex | ComplexLike | number): Complex;
+  evaluateWithDerivative(x: number): { value: number; derivative: number };
+  evaluateWithDerivativeComplex(z: Complex | ComplexLike | number): {
+    value: Complex; derivative: Complex;
+  };
+  derivative(order?: number): Polynomial;
+  integral(constant?: number): Polynomial;
+  clone(): Polynomial;
+  monic(): Polynomial;
+  scale(factor: number): Polynomial;
+  neg(): Polynomial;
+  add(other: PolynomialInput): Polynomial;
+  sub(other: PolynomialInput): Polynomial;
+  multiply(other: PolynomialInput): Polynomial;
+  divideAndRemainder(divisor: PolynomialInput): DivisionResult;
+  divide(divisor: PolynomialInput): Polynomial;
+  remainder(divisor: PolynomialInput): Polynomial;
+  gcd(other: PolynomialInput, options?: PolynomialGcdOptions): Polynomial;
+  lcm(other: PolynomialInput): Polynomial;
+  squareFreePart(options?: PolynomialGcdOptions): Polynomial;
+  squareFreeDecomposition(options?: PolynomialGcdOptions): SquareFreeFactor[];
+  compose(other: PolynomialInput): Polynomial;
+  power(exponent: number): Polynomial;
+  companionMatrix(): DenseMatrix;
+  roots(options?: PolynomialRootsOptions): PolynomialRootList;
+  equals(other: PolynomialInput, tolerance?: number): boolean;
+  validate(): true | string;
+  serialize(): string;
+  static deserialize(json: unknown): Polynomial;
+}
+export function evaluatePolynomial(coefficients: ArrayLike<number>, x: number): number;
+export function derivativePolynomial(coefficients: ArrayLike<number>): Float64Array;
+export function addPolynomials(a: ArrayLike<number>, b: ArrayLike<number>): Float64Array;
+export function subtractPolynomials(a: ArrayLike<number>, b: ArrayLike<number>): Float64Array;
+export function multiplyPolynomials(a: ArrayLike<number>, b: ArrayLike<number>): Float64Array;
+export function polynomialDegree(coefficients: ArrayLike<number>): number;
+export function trimPolynomialCoefficients(
+  coefficients: ArrayLike<number>, tolerance?: number,
+): Float64Array;
+export function companionMatrix(input: PolynomialInput): DenseMatrix;
+
+export class ChebyshevSeries {
+  constructor(coefficients?: ArrayLike<number>);
+  static zero(): ChebyshevSeries;
+  static constant(value: number): ChebyshevSeries;
+  static nodes(size: number): Float64Array;
+  static fromPowerBasis(polynomial: PolynomialInput): ChebyshevSeries;
+  static fromPolynomial(polynomial: PolynomialInput): ChebyshevSeries;
+  static interpolate(values: ArrayLike<number>): ChebyshevSeries;
+  static interpolate(nodes: ArrayLike<number>, values: ArrayLike<number>): ChebyshevSeries;
+  static fromValues(values: ArrayLike<number>): ChebyshevSeries;
+  readonly coefficients: Float64Array;
+  readonly degree: number;
+  readonly length: number;
+  readonly isZero: boolean;
+  evaluate(x: number): number;
+  derivative(): ChebyshevSeries;
+  integral(constant?: number): ChebyshevSeries;
+  toPowerBasis(): Polynomial;
+  equals(other: ChebyshevSeries | ArrayLike<number>, tolerance?: number): boolean;
+  validate(): true | string;
+  serialize(): string;
+  static deserialize(json: unknown): ChebyshevSeries;
+}
+export function chebyshevNodes(size: number): Float64Array;
+
+export class SubproductTree {
+  constructor(points: ArrayLike<number>);
+  static from(points: ArrayLike<number>): SubproductTree;
+  readonly size: number;
+  readonly count: number;
+  readonly height: number;
+  readonly nodeCount: number;
+  readonly points: Float64Array;
+  readonly root: Polynomial;
+  rootPolynomial(): Polynomial;
+  product(): Polynomial;
+  levels(): Float64Array[][];
+  evaluate(polynomial: PolynomialInput): Float64Array;
+  evaluateAll(polynomial: PolynomialInput): Float64Array;
+  valuesAt(polynomial: PolynomialInput): Float64Array;
+  multipointEvaluate(polynomial: PolynomialInput): Float64Array;
+  barycentricWeights(): Float64Array;
+  interpolate(values: ArrayLike<number>): Polynomial;
+  interpolatePolynomial(values: ArrayLike<number>): Polynomial;
+  validate(): true | string;
+  serialize(): string;
+  static deserialize(json: unknown): SubproductTree;
+}
+
+export interface SturmOptions {
+  tolerance?: number;
+  evaluationTolerance?: number;
+}
+export interface SturmIsolationOptions {
+  precision?: number;
+  tolerance?: number;
+  maxIterations?: number;
+}
+export interface SturmInterval { readonly low: number; readonly high: number; }
+export class SturmSequence {
+  constructor(polynomial: PolynomialInput, options?: SturmOptions);
+  static from(polynomial: PolynomialInput, options?: SturmOptions): SturmSequence;
+  readonly polynomial: Polynomial;
+  readonly degree: number;
+  readonly length: number;
+  readonly tolerance: number;
+  sequence(): Polynomial[];
+  terms(): Polynomial[];
+  signVariations(x: number): number;
+  variationsAt(x: number): number;
+  signChanges(x: number): number;
+  countRoots(low: number, high: number): number;
+  countRootsInInterval(low: number, high: number): number;
+  rootBound(): number;
+  isolate(options?: SturmIsolationOptions): SturmInterval[];
+  isolatingIntervals(options?: SturmIsolationOptions): SturmInterval[];
+  isolateRoots(options?: SturmIsolationOptions): SturmInterval[];
+  realRoots(options?: SturmIsolationOptions): Float64Array;
+  roots(options?: SturmIsolationOptions): Float64Array;
+  validate(): true | string;
+  serialize(): string;
+  static deserialize(json: unknown): SturmSequence;
+}
+
+export interface PolynomialRoot {
+  readonly value: Complex;
+  readonly multiplicity: number | null;
+  readonly residual: number;
+}
+export interface PolynomialRootReport {
+  readonly status: SolveStatus;
+  readonly iterations: number;
+  readonly residual: number;
+  readonly roots: PolynomialRoot[];
+}
+export type PolynomialRootList = PolynomialRoot[] & PolynomialRootReport;
+export type PolynomialRootMethod =
+  | 'auto' | 'closed-form' | 'aberth' | 'durand-kerner'
+  | 'companion' | 'bairstow' | 'sturm';
+export interface PolynomialRootsOptions {
+  method?: PolynomialRootMethod;
+  tolerance?: number;
+  maxIterations?: number;
+  seed?: number;
+  distinct?: boolean;
+  polish?: boolean;
+  coefficientTolerance?: number;
+  precision?: number;
+}
+export interface PolynomialRealRootOptions {
+  coefficientTolerance?: number;
+  evaluationTolerance?: number;
+  precision?: number;
+  tolerance?: number;
+  maxIterations?: number;
+}
+export function quadraticRoots(a: number, b: number, c: number): PolynomialRootList;
+export function closedFormRoots(input: PolynomialInput): PolynomialRootList;
+export function aberth(input: PolynomialInput, options?: PolynomialRootsOptions): PolynomialRootList;
+export const aberthEhrlich: typeof aberth;
+export function durandKerner(input: PolynomialInput, options?: PolynomialRootsOptions): PolynomialRootList;
+export function balancedCompanionMatrix(input: PolynomialInput): DenseMatrix;
+export function companionMatrixRoots(input: PolynomialInput, options?: PolynomialRootsOptions): PolynomialRootList;
+export function companionRoots(input: PolynomialInput, options?: PolynomialRootsOptions): PolynomialRootList;
+export function bairstow(input: PolynomialInput, options?: PolynomialRootsOptions): PolynomialRootList;
+export function sturmRoots(input: PolynomialInput, options?: PolynomialRootsOptions): PolynomialRootList;
+export function sturmRealRoots(input: PolynomialInput, options?: PolynomialRealRootOptions): Float64Array;
+export function polynomialRoots(input: PolynomialInput, options?: PolynomialRootsOptions): PolynomialRootList;
+export function findPolynomialRoots(input: PolynomialInput, options?: PolynomialRootsOptions): PolynomialRootList;
+
+export interface ScalarRootOptions {
+  tolerance?: number;
+  residualTolerance?: number;
+  functionTolerance?: number;
+  maxIterations?: number;
+  derivative?: (x: number) => number;
+  secondDerivative?: (x: number) => number;
+  derivativeStep?: number;
+}
+export interface RootBracket { readonly low: number; readonly high: number; }
+export interface ScalarRootResult {
+  readonly value: number;
+  readonly root: number;
+  readonly status: SolveStatus;
+  readonly iterations: number;
+  readonly residual: number;
+  readonly converged: boolean;
+  readonly bracket?: RootBracket;
+}
+export function bisection(f: (x: number) => number, low: number, high: number, options?: ScalarRootOptions): ScalarRootResult;
+export function brent(f: (x: number) => number, low: number, high: number, options?: ScalarRootOptions): ScalarRootResult;
+export function ridders(f: (x: number) => number, low: number, high: number, options?: ScalarRootOptions): ScalarRootResult;
+export function secant(f: (x: number) => number, x0: number, x1: number, options?: ScalarRootOptions): ScalarRootResult;
+export function newton(f: (x: number) => number, x0: number, options?: ScalarRootOptions): ScalarRootResult;
+export function newton(f: (x: number) => number, x0: number, derivative: (x: number) => number, options?: ScalarRootOptions): ScalarRootResult;
+export function newton(f: (x: number) => number, derivative: (x: number) => number, x0: number, options?: ScalarRootOptions): ScalarRootResult;
+export function halley(f: (x: number) => number, x0: number, options?: ScalarRootOptions): ScalarRootResult;
+export function halley(f: (x: number) => number, x0: number, derivative: (x: number) => number, options?: ScalarRootOptions): ScalarRootResult;
+export function halley(f: (x: number) => number, x0: number, derivative: (x: number) => number, secondDerivative: (x: number) => number, options?: ScalarRootOptions): ScalarRootResult;
+export function halley(f: (x: number) => number, derivative: (x: number) => number, secondDerivative: (x: number) => number, x0: number, options?: ScalarRootOptions): ScalarRootResult;
+export const bisectionRoot: typeof bisection;
+export const brentRoot: typeof brent;
+export const riddersRoot: typeof ridders;
+export const secantRoot: typeof secant;
+export const newtonRoot: typeof newton;
+export const halleyRoot: typeof halley;
+```
+
+### Polynomial-layer implementations and complexity
+
+Definitions: `n` polynomial degree, `m` divisor degree, `k` point count,
+`M(n)` polynomial multiplication cost, `d` iteration count for simultaneous
+root solvers, `b` Cauchy bound, `ε` target tolerance.
+
+| Type | Representation / preprocessing | Space | Key queries |
+|------|--------------------------------|-------|-------------|
+| `Polynomial` | ASCENDING real coefficients, trailing zeros trimmed, zero = empty (`degree -1`); immutable | `O(n)` | `evaluate`/calculus `O(n)`; add/scale `O(n)`; multiply `O(n²)` naive or safe FFT/ConvolutionPlan path; division `O(nm)` long form or reversal + Newton series fast path; gcd/square-free repeated divisions; `companionMatrix` `O(n²)`; `roots` delegates to `polynomialRoots` |
+| `ChebyshevSeries` | ASCENDING Chebyshev coefficients `c_k` for `Σ c_k T_k`; Clenshaw evaluation | `O(n)` (+ `O(n²)` temporary tables for conversion) | `evaluate`/`derivative`/`integral` `O(n)`; `toPowerBasis`/`fromPowerBasis` `O(n²)`; canonical interpolation `O(n²)`; arbitrary-node interpolation via Newton `O(n²)` |
+| `SubproductTree` | Balanced leaves `(x - x_i)` with internal node products | `O(k log k)` coefficients | build/evaluate/interpolate `O(M(k) log k)`; `barycentricWeights` one multipoint derivative evaluation; duplicate nodes throw on interpolation |
+| `SturmSequence` | Monic square-free chain `p_0, p_1 = p_0', p_{i+1} = -rem(p_{i-1}, p_i)`, terms scaled by positive constants | `O(n²)` | build `O(n²)` divisions; `signVariations` `O(n²)`; `countRoots` one query; `isolate` splits/bisects with sign-variation queries; `realRoots` refines with bisection |
+| Polynomial root finders | Closed form (`degree <= 2`), Aberth, Durand–Kerner, balanced companion + Schur, Bairstow, Sturm | `O(n)` to `O(n²)` | closed form `O(1)`; iterative `O(n²)` per iteration up to `maxIterations`; companion `O(n³)`; Bairstow deflation `O(n³)` worst case; Sturm cost plus isolation |
+| Scalar root finders | Stateless function/derivative evaluators | `O(1)` | `bisection` `O(log((b-a)/ε))`; `brent`/`ridders` superlinear with bracket; `secant`/`newton`/`halley` local iterations, finite-difference derivatives when omitted |
+
+### Polynomial and root-finding semantics
+
+- **Canonical coefficients.** `Polynomial` and `ChebyshevSeries` trim trailing
+  zeros, normalize `-0`, reject non-finite inputs, and serialize canonical
+  coefficients; deserialization rejects trailing zeros. Coefficients are
+  ascending (constant term first). `evaluateComplex` accepts `Complex`, numbers,
+  or complex-like objects.
+- **Safe fast paths.** Polynomial multiplication switches to the FFT
+  convolution path only above the direct threshold and after a scale/condition
+  guard and edge-coefficient check; it falls back to direct convolution when
+  FFT rounding or overflow would be unsafe. Large division uses reversal plus a
+  Newton series inverse with the same guarded multiplication; high dynamic
+  range or ill-conditioning can still limit power-basis accuracy, and division
+  by zero throws `RangeError`. `divideAndRemainder` returns an iterable
+  `{ quotient, remainder }`.
+- **GCD and square-free.** `gcd` returns monic results and cleans remainders
+  with a scaled epsilon tolerance unless `tolerance` is given.
+  `squareFreeDecomposition` uses Yun's algorithm and returns monic factors in
+  increasing multiplicity order; `squareFreePart` returns the monic square-free
+  part. Constants and zero have no square-free factors.
+- **Chebyshev conventions.** Clenshaw evaluation is `O(n)`. Power-basis
+  conversion is `O(n²)` and lossy at high degree. `integral(constant)` returns
+  an antiderivative with value `constant` at `x = 0`; differentiating recovers
+  the series. Canonical interpolation uses first-kind nodes
+  `cos((2i + 1)π / (2n))` in decreasing order; arbitrary nodes must be distinct.
+- **Subproduct tree.** Evaluation and interpolation return results in input
+  point order / degree `< k`. Repeated points make interpolation throw
+  `RangeError`. `validate()` checks leaf factors and every internal product.
+  Serialization stores points only and rebuilds node polynomials.
+- **Sturm chains.** Repeated roots are removed through the square-free part, so
+  `countRoots`, `isolate`, and `realRoots` report distinct real roots;
+  complex roots are ignored. `countRoots(low, high)` counts in `(low, high]`,
+  throws `RangeError` for `low > high`, and returns `0` when `low === high`.
+  Isolation returns sorted disjoint intervals of width at most `precision`
+  (default `1e-10 · max(1, bound)`). The zero polynomial throws `RangeError`.
+  `validate()` checks term degrees and remainder relations.
+- **Polynomial roots.** `PolynomialRoot` carries `value` (`Complex`),
+  `multiplicity` (`number | null`), and absolute residual `|p(z)|` on the
+  original coefficients. `PolynomialRootList` is an array augmented with
+  non-enumerable `status`, `iterations`, `residual`, and `roots` report fields.
+  `auto` uses `closedFormRoots` through degree two and Aberth with
+  companion-matrix fallback above; `closed-form` rejects degree > 2. With
+  `distinct: true` (default), square-free decomposition returns one entry per
+  distinct root with its multiplicity (simple roots multiplicity `1`);
+  `distinct: false` returns one raw solver entry per degree. `method: 'sturm'`
+  returns certified real roots only. Roots are sorted by real then imaginary
+  part and near-zero imaginary parts are snapped to zero. `quadraticRoots`
+  uses the cancellation-free formula and reports double roots with
+  multiplicity `2`. Companion roots use Osborne diagonal balancing + Schur;
+  Bairstow extraction reports `maxIterations` on failure; iterative methods
+  report `maxIterations`/`breakdown`/`stagnated` instead of throwing. The zero
+  polynomial throws `RangeError`; constants yield an empty list. Default seed
+  `0x39` makes Aberth/Durand–Kerner deterministic.
+- **Scalar roots.** `ScalarRootResult` exposes `value` and `root` aliases,
+  `status`, `iterations`, absolute residual `|f(root)|`, `converged`, and an
+  optional `bracket` for `bisection`/`brent`/`ridders`. Bracket methods require
+  `low < high` and a sign change (or an endpoint root), returning `iterations:
+  0` for an endpoint root; invalid brackets throw `RangeError`. `newton`
+  accepts `(f, x0, options?)`, `(f, x0, df, options?)`, or `(f, df, x0,
+  options?)`; `halley` adds optional second-derivative positions, and both
+  support `options.derivative`/`secondDerivative` with finite-difference
+  fallbacks. Non-finite `f`/derivative values throw `TypeError`. Exhausting
+  `maxIterations` returns `status: 'maxIterations'` with `converged: false`;
+  zero derivatives/denominators return `breakdown`; no-progress steps return
+  `stagnated`.
+
 ## Serialization
 
 Each class has `serialize()` and a static `deserialize(json)` using the core
@@ -590,7 +919,12 @@ Each class has `serialize()` and a static `deserialize(json)` using the core
 `CholeskyFactorization`, `QRFactorization`, `SVDFactorization`,
 `SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen`, `KrylovSubspace`,
 `Complex`, `FFTPlan`, `RealFFTPlan`, `ConvolutionPlan`, `DCTPlan`, `Window`,
-`ShortTimeFourierTransform`, and `PowerSpectralDensity`. Deserialization
+`ShortTimeFourierTransform`, `PowerSpectralDensity`, `Polynomial`,
+`ChebyshevSeries`, `SubproductTree`, and `SturmSequence`. `Polynomial` and
+`ChebyshevSeries` serialize canonical coefficient arrays (no trailing zeros);
+`SubproductTree` serializes points and rebuilds its product tree;
+`SturmSequence` serializes its effective square-free polynomial and options and
+rebuilds its chain. Deserialization
 validates field shapes, finite values, permutation structure,
 triangularity/orthogonality, eigen ordering, plan sizes, window lengths, and
 option domains, and throws `TypeError` on malformed payloads. Serialized factors

@@ -139,3 +139,70 @@ export type {
   WindowSymmetry,
   WindowType,
 } from "./windows.ts";
+export { ChebyshevSeries, chebyshevNodes } from "./chebyshev.ts";
+export { Polynomial, companionMatrix } from "./polynomial.ts";
+export type {
+  DivisionResult,
+  PolynomialGcdOptions,
+  PolynomialInput,
+  SquareFreeFactor,
+} from "./polynomial.ts";
+export {
+  addPolynomials,
+  derivativePolynomial,
+  evaluatePolynomial,
+  multiplyPolynomials,
+  polynomialDegree,
+  subtractPolynomials,
+  trimPolynomialCoefficients,
+} from "./polynomial.ts";
+export { SubproductTree } from "./multipoint.ts";
+export { SturmSequence } from "./sturm.ts";
+export type {
+  SturmInterval,
+  SturmIsolationOptions,
+  SturmOptions,
+} from "./sturm.ts";
+export {
+  aberth,
+  aberthEhrlich,
+  bairstow,
+  balancedCompanionMatrix,
+  closedFormRoots,
+  companionMatrixRoots,
+  companionRoots,
+  durandKerner,
+  findPolynomialRoots,
+  polynomialRoots,
+  quadraticRoots,
+  sturmRealRoots,
+  sturmRoots,
+} from "./polynomial-roots.ts";
+export type {
+  PolynomialRealRootOptions,
+  PolynomialRoot,
+  PolynomialRootList,
+  PolynomialRootMethod,
+  PolynomialRootReport,
+  PolynomialRootsOptions,
+} from "./polynomial-roots.ts";
+export {
+  bisection,
+  bisectionRoot,
+  brent,
+  brentRoot,
+  halley,
+  halleyRoot,
+  newton,
+  newtonRoot,
+  ridders,
+  riddersRoot,
+  secant,
+  secantRoot,
+} from "./root-finding.ts";
+export type {
+  RootBracket,
+  RootStatus,
+  ScalarRootOptions,
+  ScalarRootResult,
+} from "./root-finding.ts";

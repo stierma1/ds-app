@@ -3,9 +3,11 @@
 **Status:** partially implemented — the matrix container layer (dense, banded,
 sparse CSR/CSC, structured, and low-rank matrices), reusable decompositions
 (LU, QR, Cholesky, SVD, symmetric eigen, real Schur, generalized eigen with SPD
-`B`), Krylov subspaces, and FFT/spectral plans (arbitrary-length FFT, real FFT,
-convolution, DCT, windows, STFT, periodogram/Welch PSD) are implemented in
-`ds-app/numeric`; polynomials, root finding, and solvers remain planned · **Proposed module:**
+`B`), Krylov subspaces, FFT/spectral plans (arbitrary-length FFT, real FFT,
+convolution, DCT, windows, STFT, periodogram/Welch PSD), polynomials, Chebyshev
+series, subproduct trees, Sturm sequences, and root finders are implemented in
+`ds-app/numeric`; sparse iterative solvers, adaptive quadrature, and ODE
+integrators remain planned · **Proposed module:**
 `ds-app/numeric` · **Builds on:** `core`; intended to compose with `graphs`,
 `heaps`, `spatial`, `interval-trees`, and `r-trees`
 

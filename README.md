@@ -11,9 +11,10 @@ detection), and A9 (computational geometry) are implemented. The Part 39 numeric
 extension is in progress: its matrix container layer (dense, banded, sparse,
 structured, and low-rank matrices), dense and sparse decompositions (LU, QR,
 Cholesky, SVD, symmetric eigen, Schur, generalized eigen for SPD `B`), Krylov
-subspaces, and FFT/spectral plans (arbitrary-length FFT, real FFT, convolution,
-DCT, windows, STFT, and power-spectral-density helpers) are implemented in
-`ds-app/numeric`.
+subspaces, FFT/spectral plans (arbitrary-length FFT, real FFT, convolution,
+DCT, windows, STFT, and power-spectral-density helpers), polynomials,
+Chebyshev series, multipoint evaluation, Sturm sequences, and root finders are
+implemented in `ds-app/numeric`.
 
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
@@ -161,7 +162,7 @@ Every ordered tree passes one shared ordered-map conformance suite.
 
 | # | Module | Contents |
 |---|--------|----------|
-| 39 | `numeric` | Matrix containers sharing one `NumericMatrix` contract: `DenseMatrix`/`DenseMatrixView`/`DenseVector`, `BandedMatrix`, canonical CSR/CSC `SparseMatrix` and `SparseMatrixBuilder`, `SymmetricMatrix` (dense and banded), structured `DiagonalMatrix`, `PermutationMatrix`, `ToeplitzMatrix`, `HankelMatrix`, `CirculantMatrix`, `VandermondeMatrix`, and `LowRankMatrix`. Reusable decompositions: `LUFactorization`, `CholeskyFactorization`, `QRFactorization`, `SVDFactorization`, `SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen`, plus `KrylovSubspace` (Arnoldi/Lanczos, Ritz pairs, GMRES state) and the `Complex` value type. See [`src/numeric/README.md`](./src/numeric/README.md). |
+| 39 | `numeric` | Matrix containers sharing one `NumericMatrix` contract: `DenseMatrix`/`DenseMatrixView`/`DenseVector`, `BandedMatrix`, canonical CSR/CSC `SparseMatrix` and `SparseMatrixBuilder`, `SymmetricMatrix` (dense and banded), structured `DiagonalMatrix`, `PermutationMatrix`, `ToeplitzMatrix`, `HankelMatrix`, `CirculantMatrix`, `VandermondeMatrix`, and `LowRankMatrix`. Reusable decompositions: `LUFactorization`, `CholeskyFactorization`, `QRFactorization`, `SVDFactorization`, `SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen`, plus `KrylovSubspace` (Arnoldi/Lanczos, Ritz pairs, GMRES state) and the `Complex` value type. Polynomials and multipoint evaluation: `Polynomial`, `ChebyshevSeries`, and `SubproductTree`. Root finding: `SturmSequence`, closed-form quadratics, `aberth`, `durandKerner`, balanced companion-matrix + Schur roots, `bairstow`, `polynomialRoots`, and scalar `bisection`, `brent`, `ridders`, `secant`, `newton`, and `halley`. See [`src/numeric/README.md`](./src/numeric/README.md). |
 
 `core` (`ds-app/core`) holds the shared comparators, iterator helpers, error
 types, invariant helpers, and the seeded PRNG.
@@ -444,9 +445,10 @@ and will be revisited if an application needs the performance.
 ## Future release
 
 The next planned structure part is an extension beyond the Handbook's 38
-parts: **Part 39 — `numeric`**, for matrix, spectral, and numerical data
-structures. Its matrix container layer, decompositions, Krylov state, and
-spectral plans are now implemented in `ds-app/numeric` and documented in
+parts: **Part 39 — `numeric`**, for matrix, spectral, polynomial, and numerical
+data structures. Its matrix container layer, decompositions, Krylov state,
+spectral plans, polynomial layer, and root finders are now implemented in
+`ds-app/numeric` and documented in
 [`src/numeric/README.md`](./src/numeric/README.md) and
 [`docs/api/39-numeric.md`](./docs/api/39-numeric.md):
 
@@ -458,13 +460,16 @@ spectral plans are now implemented in `ds-app/numeric` and documented in
   FFTs, fixed-kernel convolution/correlation with overlap-add and overlap-save,
   DCT I–IV, window definitions with gain/energy statistics, STFT frames, and
   periodogram/Welch power-spectral-density helpers.
+- `Polynomial` arithmetic, calculus, division, GCD, square-free decomposition,
+  and companion matrices; `ChebyshevSeries`; and `SubproductTree` for
+  multipoint evaluation and interpolation.
+- `SturmSequence` real-root counting/isolation and root finders: closed-form
+  quadratics, Aberth–Ehrlich, Durand–Kerner, balanced companion-matrix + Schur,
+  Bairstow, and scalar bisection, Brent, Ridders, secant, Newton, and Halley.
 
 The remaining layers are still planned. The proposal covers:
 
-- Polynomials, multipoint evaluation, and root finders (Sturm, Aberth,
-  companion-matrix, Brent, Newton, and others).
-- Sparse iterative solvers, adaptive quadrature, ODE integrators,
-  interpolation, and least squares.
+- Sparse iterative solvers, adaptive quadrature, and ODE integrators.
 
 The [Part 39 proposal](./docs/proposals/39-numeric.md) records the data
 structures, accuracy contract, suggested uses alongside the existing modules,
@@ -610,6 +615,7 @@ one with `npm run benchmark:<name>`:
 | String indexes | `tries`, `suffix` |
 | Spatial and geometric | `spatial`, `pslg`, `interval`, `quadtrees`, `bsp`, `r-trees`, `r-plus-trees`, `r-star-trees`, `hilbert-r-trees`, `approximate` |
 | Advanced structures | `dynamic-trees`, `succinct`, `integer-keys`, `persistent`, `dynamic-graphs`, `cache-oblivious`, `kinetic`, `pq-trees`, `spatiotemporal`, `external-memory`, `string-search`, `distance-oracles`, `cuttings`, `online-dictionaries` |
+| Numeric | `numeric` |
 | Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan`, `graphics`, `gis`, `collision`, `computational-geometry` |
 
 ### Contributing

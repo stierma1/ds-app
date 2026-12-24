@@ -1,15 +1,21 @@
 import {
   BandedMatrix,
+  ChebyshevSeries,
   CholeskyFactorization,
   DenseMatrix,
   KrylovSubspace,
   LowRankMatrix,
   LUFactorization,
+  Polynomial,
   QRFactorization,
   SchurDecomposition,
   SparseMatrix,
+  SturmSequence,
+  SubproductTree,
   SVDFactorization,
   SymmetricEigen,
+  brent,
+  polynomialRoots,
 } from "../src/numeric/index.ts";
 
 function seeded(seed: number): () => number {
@@ -147,3 +153,48 @@ const krylovMs = milliseconds(() => {
 console.log(
   `Krylov Lanczos basis (k=${krylov?.dimension}): ${krylovMs.toFixed(2)} ms`,
 );
+
+const polynomialDegree = Number(process.argv[4] ?? Math.min(64, factorSize));
+const nodes = Array.from(
+  { length: polynomialDegree },
+  (_, index) => Math.cos(((2 * index + 1) * Math.PI) / (2 * polynomialDegree)),
+);
+console.log(`Numeric polynomial benchmark: degree ${polynomialDegree}`);
+const polynomial = Polynomial.fromRoots(nodes);
+const tree = new SubproductTree(nodes);
+const treeMs = milliseconds(() => {
+  tree.evaluate(polynomial);
+});
+console.log(`subproduct tree build + multipoint evaluation: ${treeMs.toFixed(2)} ms (${tree.validate() === true})`);
+const sampleValues = nodes.map((x) => 1 / (1 + x * x));
+const interpolationMs = milliseconds(() => {
+  tree.interpolate(sampleValues);
+});
+console.log(`multipoint interpolation: ${interpolationMs.toFixed(2)} ms`);
+const multiplyMs = milliseconds(() => {
+  polynomial.multiply(polynomial);
+});
+console.log(`polynomial multiply (degree ${polynomialDegree}): ${multiplyMs.toFixed(2)} ms`);
+const sturm = new SturmSequence(polynomial);
+const sturmMs = milliseconds(() => {
+  sturm.countRoots(-2, 2);
+});
+console.log(`Sturm count over [-2, 2]: ${sturmMs.toFixed(2)} ms (${sturm.validate() === true})`);
+const realMs = milliseconds(() => {
+  sturm.realRoots({ precision: 1e-8 });
+});
+console.log(`Sturm real-root isolation + refinement: ${realMs.toFixed(2)} ms`);
+const chebyshev = ChebyshevSeries.fromPowerBasis(polynomial);
+const chebyshevMs = milliseconds(() => {
+  chebyshev.evaluate(0.25);
+  chebyshev.derivative().evaluate(-0.25);
+});
+console.log(`Chebyshev Clenshaw evaluation + derivative: ${chebyshevMs.toFixed(2)} ms`);
+const rootsMs = milliseconds(() => {
+  polynomialRoots(polynomial, { method: "aberth" });
+});
+console.log(`Aberth all-roots solve: ${rootsMs.toFixed(2)} ms`);
+const scalarMs = milliseconds(() => {
+  brent((x) => Math.cos(x) - x, 0, 1);
+});
+console.log(`Brent scalar solve: ${scalarMs.toFixed(2)} ms`);
