@@ -445,41 +445,53 @@ and will be revisited if an application needs the performance.
 
 ---
 
-## Future release
+## Part 39 — numeric extension
 
 The extension beyond the Handbook's 38 parts is **Part 39 — `numeric`**, for
-matrix, spectral, polynomial, and numerical data structures. Its matrix
-container layer, decompositions, Krylov state, spectral plans, polynomial
-layer, root finders, sparse iterative solvers, adaptive quadrature, and ODE
-integrators are implemented in `ds-app/numeric` and documented in
+matrix, spectral, polynomial, and numerical data structures. All planned Part
+39 layers are implemented, validated, exported from both the root barrel and
+`ds-app/numeric`, and documented in
 [`src/numeric/README.md`](./src/numeric/README.md) and
 [`docs/api/39-numeric.md`](./docs/api/39-numeric.md):
 
-- Dense, banded, sparse (CSR/CSC), structured, and low-rank matrices.
-- LU, QR, Cholesky, SVD, symmetric eigendecomposition, Schur, generalized
-  eigenproblems (SPD `B`), and Krylov subspaces with Ritz pairs and GMRES
-  state.
-- FFT plans with arbitrary-length support (mixed radix and Bluestein), real
-  FFTs, fixed-kernel convolution/correlation with overlap-add and overlap-save,
-  DCT I–IV, window definitions with gain/energy statistics, STFT frames, and
-  periodogram/Welch power-spectral-density helpers.
-- `Polynomial` arithmetic, calculus, division, GCD, square-free decomposition,
-  and companion matrices; `ChebyshevSeries`; and `SubproductTree` for
-  multipoint evaluation and interpolation.
-- `SturmSequence` real-root counting/isolation and root finders: closed-form
-  quadratics, Aberth–Ehrlich, Durand–Kerner, balanced companion-matrix + Schur,
-  Bairstow, and scalar bisection, Brent, Ridders, secant, Newton, and Halley.
-- Sparse iterative solvers: preconditioned `ConjugateGradient`, restarted
-  `GMRES`, and `BiCGSTAB` with `JacobiPreconditioner` and explicit solve
-  reports.
-- Adaptive quadrature: reusable Gauss–Legendre and Gauss–Kronrod rules plus
-  heap-driven `AdaptiveQuadrature` refining the worst interval first.
-- ODE integrators: fixed-step RK4, adaptive Dormand–Prince 5(4), and
-  fixed-step implicit Euler with a Newton solver.
+- **Matrix containers:** `DenseVector`, `DenseMatrix`, zero-copy
+  `DenseMatrixView`, `BandedMatrix`, canonical CSR/CSC `SparseMatrix` and
+  `SparseMatrixBuilder`, dense/banded `SymmetricMatrix`, structured matrices
+  (`DiagonalMatrix`, `PermutationMatrix`, `ToeplitzMatrix`, `HankelMatrix`,
+  `CirculantMatrix`, `VandermondeMatrix`), `LowRankMatrix`, and `Complex`.
+- **Decompositions and Krylov state:** `LUFactorization`,
+  `CholeskyFactorization`, `QRFactorization`, `SVDFactorization`,
+  `SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen` (SPD `B`), and
+  `KrylovSubspace` with Arnoldi/Lanczos bases, projected matrices, Ritz pairs,
+  and GMRES state.
+- **FFT plans and spectral helpers:** `FFTPlan` with arbitrary-length support
+  (mixed radix and Bluestein), `RealFFTPlan`,
+  `ConvolutionPlan`/`convolve`/`correlate` with overlap-add and overlap-save,
+  `DCTPlan`/`dct`/`idct` I–IV, `Window` and the window functions with
+  gain/energy statistics, `ShortTimeFourierTransform`/`stft`, and
+  `PowerSpectralDensity` with periodogram, Welch, and frequency helpers.
+- **Polynomials, multipoint evaluation, and roots:** `Polynomial` arithmetic,
+  calculus, division, GCD, square-free decomposition, composition, and
+  companion matrices; `ChebyshevSeries`; `SubproductTree` for multipoint
+  evaluation and interpolation; and `SturmSequence` for certified real-root
+  counting and isolation.
+- **Root finders:** closed-form quadratics, `aberth`/`aberthEhrlich`,
+  `durandKerner`, balanced companion-matrix + Schur roots, `bairstow`,
+  `polynomialRoots`, `sturmRoots`/`sturmRealRoots`, and scalar `bisection`,
+  `brent`, `ridders`, `secant`, `newton`, and `halley`.
+- **Sparse iterative solvers:** preconditioned `ConjugateGradient`, restarted
+  `GMRES`, and `BiCGSTAB` with `JacobiPreconditioner`, callback/named
+  preconditioners, optional destinations, and explicit solve reports.
+- **Adaptive quadrature:** reusable `GaussLegendreRule` and
+  `GaussKronrodRule` (G7/K15) rules plus heap-driven `AdaptiveQuadrature`
+  refining the worst interval first with error/budget reporting.
+- **ODE integrators:** fixed-step `RK4Integrator`, adaptive
+  `DormandPrinceIntegrator` 5(4), and fixed-step `ImplicitEulerIntegrator`
+  with a dense Newton solver for scalar and vector problems.
 
-The [Part 39 proposal](./docs/proposals/39-numeric.md) records the data
-structures, accuracy contract, suggested uses alongside the existing modules,
-and delivery order.
+The [Part 39 proposal](./docs/proposals/39-numeric.md) records the design,
+accuracy contract, suggested uses alongside the existing modules, and delivery
+order.
 
 ---
 
