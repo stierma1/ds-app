@@ -359,6 +359,21 @@ export class GaussLegendreRule {
     return 2 * this.order - 1;
   }
 
+  /** Evaluates the rule and reports its embedded error estimate (zero for Gauss-Legendre). */
+  evaluate(
+    f: (x: number) => number,
+    low: number,
+    high: number,
+  ): QuadratureRuleEvaluation {
+    const fn = assertFunction(f);
+    const bounds = validateBounds("gaussLegendre", low, high);
+    if (bounds.low === bounds.high) {
+      return { value: 0, error: 0, evaluations: 0 };
+    }
+    const value = this.apply(fn, bounds.low, bounds.high);
+    return { value, error: 0, evaluations: this.order };
+  }
+
   get nodes(): Float64Array {
     return this._nodes.slice();
   }
@@ -475,6 +490,7 @@ export class GaussLegendreRule {
 /** Fixed 15-point Gauss-Kronrod rule with an embedded 7-point Gauss estimate. */
 export class GaussKronrodRule {
   readonly order = 15;
+  readonly n = 15;
   readonly gaussOrder = 7;
   readonly nodeCount = 15;
   private readonly _nodes: Float64Array;
@@ -513,6 +529,10 @@ export class GaussKronrodRule {
     this._gaussWeights = gaussWeights;
   }
 
+  get exactDegree(): number {
+    return 22;
+  }
+
   get nodes(): Float64Array {
     return this._nodes.slice();
   }
@@ -540,6 +560,11 @@ export class GaussKronrodRule {
       return { value: 0, error: 0, evaluations: 0 };
     }
     return evaluateKronrod(fn, bounds.low, bounds.high);
+  }
+
+  /** Integrates `f` over `[low, high]` with the stored Kronrod rule. */
+  apply(f: (x: number) => number, low: number, high: number): number {
+    return this.evaluate(f, low, high).value;
   }
 
   integrate(f: (x: number) => number, low: number, high: number): QuadratureResult {

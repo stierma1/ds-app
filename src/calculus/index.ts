@@ -58,9 +58,48 @@ export type { SpectralDerivativeOptions } from "./spectral.ts";
 export {
   CumulativeIntegral,
   SampledCurve,
+  SampledIntegration,
+  sampledIntegration,
 } from "./sampled.ts";
 export type {
   SampledCurveDerivativeOptions,
+  SampledIntegrationGrid,
   SampledIntegrationMethod,
   SampledIntegrationOptions,
 } from "./sampled.ts";
+
+export {
+  AdaptiveQuadrature,
+  CompositeQuadrature,
+  GaussKronrodRule,
+  GaussLegendreRule,
+  NewtonCotesRule,
+  RombergTable,
+  adaptiveGaussKronrod,
+  adaptiveQuadrature,
+  compositeQuadrature,
+  compositeSimpson,
+  compositeTrapezoid,
+  gaussKronrod,
+  gaussKronrodRule,
+  gaussLegendre,
+  gaussLegendreRule,
+  integrate,
+  isQuadratureRule,
+  newtonCotes,
+  newtonCotesRule,
+  quadrature,
+  quadratureRule,
+  romberg,
+  rombergTable,
+} from "./quadrature.ts";
+export type {
+  CompositeQuadratureOptions,
+  NewtonCotesRuleOptions,
+  QuadratureInterval,
+  QuadratureOptions,
+  QuadratureResult,
+  QuadratureRule,
+  QuadratureRuleEvaluation,
+  RombergTableOptions,
+} from "./quadrature.ts";

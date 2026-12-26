@@ -1,11 +1,11 @@
-# Part 40 — Calculus: differentiation
+# Part 40 — Calculus: differentiation and integration
 
 **Module:** `ds-app/calculus` · **Builds on:** `core` and `numeric`
 
-The differentiation layer of Part 40 turns numerical differentiation into
-reusable data structures. Every object validates its own invariants and
-supports deterministic JSON serialization except callbacks, which are never
-stored.
+The differentiation and integration layers of Part 40 turn numerical
+differentiation and integration into reusable data structures. Every object
+validates its own invariants and supports deterministic JSON serialization
+except callbacks, which are never stored.
 
 ## Scope implemented here
 
@@ -27,7 +27,18 @@ stored.
   interval scaling and explicit-node support.
 - **Sampled calculus:** `SampledCurve` differentiates sampled data through a
   plan and integrates with trapezoid/Simpson panels; `CumulativeIntegral`
-  stores prefix integrals for O(1) index-range queries and coordinate queries.
+  stores prefix integrals for O(1) index-range queries and coordinate queries;
+  `SampledIntegration` records the chosen sampled rule and grid assumptions.
+- **Quadrature rules:** `GaussLegendreRule`, `GaussKronrodRule`, and
+  `NewtonCotesRule` share the `QuadratureRule` contract (`order`, `n`,
+  `exactDegree`, `nodes`, `weights`, `apply`, `validate`, serialization). The
+  numeric Gauss–Legendre and Gauss–Kronrod rules and `AdaptiveQuadrature` are
+  re-exported unchanged from `numeric` rather than reimplemented.
+- **Composite and tabulated integration:** `CompositeQuadrature` applies one
+  rule over equal panels with per-panel reports; `RombergTable` builds repeated
+  trapezoid levels and a Richardson table with early stopping on diagonal
+  agreement; `AdaptiveQuadrature` remains the heap-driven worst-interval-first
+  plan for error-controlled black-box integration.
 
 ## API summary
 
@@ -133,6 +144,74 @@ cumulative.integral(1, 3);                  // coordinate bounds
 Simpson local rules, coordinate queries, index ranges, and `extended`/`push`
 for streaming histories.
 
+### Quadrature rules and composite integration
+
+```ts
+import {
+  GaussLegendreRule,
+  GaussKronrodRule,
+  NewtonCotesRule,
+  CompositeQuadrature,
+  RombergTable,
+  AdaptiveQuadrature,
+} from 'ds-app/calculus';
+
+const legendre = new GaussLegendreRule(8);
+legendre.apply(Math.sin, 0, Math.PI);      // number
+legendre.exactDegree;                      // 15
+legendre.validate();
+
+const kronrod = new GaussKronrodRule();
+kronrod.evaluate(Math.exp, 0, 1);          // { value, error, evaluations: 15 }
+kronrod.apply(Math.exp, 0, 1);
+
+const simpson = new NewtonCotesRule(3);    // closed nodes [-1, 0, 1]
+simpson.exactDegree;                       // 3
+const composite = new CompositeQuadrature({ rule: simpson, panels: 8 });
+composite.integrate(Math.sin, 0, Math.PI); // report with per-panel intervals
+
+const table = new RombergTable(Math.exp, 0, 1, { levels: 8 });
+table.value;                               // extrapolated diagonal
+table.table;                               // inspectable triangular table
+table.richardson;                          // shared RichardsonTable
+
+const adaptive = new AdaptiveQuadrature({ tolerance: 1e-12 });
+adaptive.integrate((x) => 1 / (1 + x * x), 0, 1);
+```
+
+`QuadratureRule` implementations store nodes and weights on the reference
+interval `[-1, 1]` and map them affinely onto `[low, high]`. `NewtonCotesRule`
+supports closed rules of order 1 through 10; higher orders are rejected because
+equispaced weights become ill-conditioned. `CompositeQuadrature` accepts a rule
+instance, a named rule (`gaussLegendre`, `gaussKronrod`, `newtonCotes`,
+`trapezoid`, `midpoint`, `simpson`, `simpson38`, `boole`), or options with
+`panels` (aliases `subdivisions`, `intervals`). `RombergTable` defaults to eight
+levels and stops early when a `tolerance`/`absoluteTolerance`/`relativeTolerance`
+criterion is supplied and consecutive diagonals agree; without a tolerance it
+computes the requested levels and reports convergence from the final diagonal
+difference. Helper functions include `newtonCotesRule`/`newtonCotes`,
+`compositeQuadrature`, `compositeTrapezoid`, `compositeSimpson`,
+`romberg`/`rombergTable`, `quadratureRule`, and `isQuadratureRule`.
+
+### Sampled integration
+
+```ts
+import { SampledCurve, SampledIntegration } from 'ds-app/calculus';
+
+const curve = new SampledCurve([0, 0.5, 1.5, 2], [0, 0.25, 2.25, 4]);
+const sampled = new SampledIntegration(curve, { method: 'simpson' });
+sampled.integral();                 // total
+sampled.integral(0.5, 1.5);         // coordinate range
+sampled.range(1, 3);                // O(1) prefix subtraction
+sampled.gridAssumptions;            // { ascending, uniform, spacing, method, panels }
+sampled.validate();
+```
+
+`SampledIntegration` works on any ascending sample grid (uniform or nonuniform),
+records the local rule and grid assumptions, and shares the prefix-integral
+storage/range-query behavior of `CumulativeIntegral`. `SampledCurve` also
+provides `sampledIntegration(options)` and `integration(options)` conveniences.
+
 ## Complexity
 
 | Operation | Cost |
@@ -149,14 +228,25 @@ for streaming histories.
 | `SampledCurve.derivative` | O(n · s) |
 | `SampledCurve.integral` | O(n) |
 | `CumulativeIntegral` build / index range query | O(n) / O(1) |
+| `QuadratureRule.apply` | O(rule nodes) |
+| `NewtonCotesRule` construction | O(n²) parity-symmetric Vandermonde solve |
+| `CompositeQuadrature.integrate` | O(panels · rule nodes) |
+| `RombergTable` up to `r` levels | O(r²) extrapolation storage; O(2^r) trapezoid evaluations |
+| `SampledIntegration` build / range query | O(n) / O(1) |
 
 ## Validation and serialization
 
 `Dual`, `TaylorSeries`, `FiniteDifferenceStencil`, `FiniteDifferencePlan`,
-`RichardsonTable`, `SpectralDerivative`, `SampledCurve`, and
-`CumulativeIntegral` expose `validate(): true | string` and deterministic
+`RichardsonTable`, `SpectralDerivative`, `SampledCurve`, `CumulativeIntegral`,
+`NewtonCotesRule`, `CompositeQuadrature`, `RombergTable`, and
+`SampledIntegration` expose `validate(): true | string` and deterministic
 `serialize()`/`deserialize(json)` round-trips. Stencil validation checks the
 moment conditions required by its derivative and accuracy orders; spectra
 validation checks row sums, exactness on `x`, and integration-weight sum;
 sampled validation checks ascending nodes, matching values, and prefix
-consistency with the local rule.
+consistency with the local rule; quadrature validation checks node/weight
+counts, symmetry/order, and exactness moments up to `exactDegree`; composite
+validation checks the wrapped rule and panel count; Romberg validation checks
+trapezoid levels, Richardson rows, and diagonal consistency. The existing
+numeric `GaussLegendreRule`, `GaussKronrodRule`, and `AdaptiveQuadrature` keep
+their existing serialization formats.

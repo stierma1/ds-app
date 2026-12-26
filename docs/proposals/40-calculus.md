@@ -1,6 +1,6 @@
 # Part 40 — Calculus: differentiation, integration, and ODE data structures
 
-**Status:** differentiation layer implemented in `ds-app/calculus`; integration and ODE layers proposed · **Proposed module:**
+**Status:** differentiation and integration layers implemented in `ds-app/calculus`; ODE layer proposed · **Proposed module:**
 `ds-app/calculus` · **Builds on:** `core` and `numeric`; intended to compose
 with `heaps`, `graphs`, `interval-trees`, `spatial`, and `kinetic` · **Reuses:**
 the quadrature rules and ODE kernels currently exposed from `ds-app/numeric`

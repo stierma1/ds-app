@@ -17,10 +17,11 @@ multipoint evaluation, Sturm sequences, root finders, sparse iterative solvers
 (preconditioned CG, restarted GMRES, BiCGSTAB), adaptive quadrature
 (Gauss–Legendre/Gauss–Kronrod rules and adaptive refinement), and ODE
 integrators (RK4, Dormand–Prince, implicit Euler) are implemented in
-`ds-app/numeric`. The Part 40 differentiation layer (`Dual`, `TaylorSeries`
-jets, finite-difference stencils/plans, Richardson tables, Chebyshev spectral
-differentiation, and sampled curves with cumulative integrals) is implemented
-in `ds-app/calculus`.
+`ds-app/numeric`. The Part 40 differentiation and integration layers (`Dual`,
+`TaylorSeries` jets, finite-difference stencils/plans, Richardson tables,
+Chebyshev spectral differentiation, sampled curves with cumulative integrals,
+unified quadrature rules, composite quadrature, Romberg tables, and sampled
+integration) are implemented in `ds-app/calculus`.
 
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
@@ -169,7 +170,7 @@ Every ordered tree passes one shared ordered-map conformance suite.
 | # | Module | Contents |
 |---|--------|----------|
 | 39 | `numeric` | Matrix containers sharing one `NumericMatrix` contract: `DenseMatrix`/`DenseMatrixView`/`DenseVector`, `BandedMatrix`, canonical CSR/CSC `SparseMatrix` and `SparseMatrixBuilder`, `SymmetricMatrix` (dense and banded), structured `DiagonalMatrix`, `PermutationMatrix`, `ToeplitzMatrix`, `HankelMatrix`, `CirculantMatrix`, `VandermondeMatrix`, and `LowRankMatrix`. Reusable decompositions: `LUFactorization`, `CholeskyFactorization`, `QRFactorization`, `SVDFactorization`, `SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen`, plus `KrylovSubspace` (Arnoldi/Lanczos, Ritz pairs, GMRES state) and the `Complex` value type. Polynomials and multipoint evaluation: `Polynomial`, `ChebyshevSeries`, and `SubproductTree`. Root finding: `SturmSequence`, closed-form quadratics, `aberth`, `durandKerner`, balanced companion-matrix + Schur roots, `bairstow`, `polynomialRoots`, and scalar `bisection`, `brent`, `ridders`, `secant`, `newton`, and `halley`. Sparse iterative solvers: `ConjugateGradient`, restarted `GMRES`, `BiCGSTAB`, `JacobiPreconditioner`, and solve reports. Quadrature: `GaussLegendreRule`, `GaussKronrodRule`, `AdaptiveQuadrature`. ODEs: `RK4Integrator`, `DormandPrinceIntegrator`, `ImplicitEulerIntegrator`. See [`src/numeric/README.md`](./src/numeric/README.md). |
-| 40 | `calculus` | Differentiation layer: `Dual`, truncated `TaylorSeries` jets, `FiniteDifferenceStencil`, `FiniteDifferencePlan`, `RichardsonTable`, `SpectralDerivative`, `SampledCurve`, and `CumulativeIntegral`. See [`src/calculus/README.md`](./src/calculus/README.md). |
+| 40 | `calculus` | Differentiation and integration layer: `Dual`, truncated `TaylorSeries` jets, `FiniteDifferenceStencil`, `FiniteDifferencePlan`, `RichardsonTable`, `SpectralDerivative`, `SampledCurve`, `CumulativeIntegral`, unified `QuadratureRule` implementations (`GaussLegendreRule`, `GaussKronrodRule`, `NewtonCotesRule`), `CompositeQuadrature`, `RombergTable`, `SampledIntegration`, and the existing heap-driven `AdaptiveQuadrature`. See [`src/calculus/README.md`](./src/calculus/README.md). |
 
 `core` (`ds-app/core`) holds the shared comparators, iterator helpers, error
 types, invariant helpers, and the seeded PRNG.
@@ -501,23 +502,23 @@ order.
 
 ## Future release
 
-The next extension beyond Part 39 is **Part 40 — `calculus`**, for
+The extension beyond Part 39 is **Part 40 — `calculus`**, for
 differentiation, integration, and ordinary differential equations. Its
-differentiation layer is implemented in `ds-app/calculus`; integration and ODE
-layers are not implemented yet. The proposal covers:
+differentiation and integration layers are implemented in `ds-app/calculus`;
+the ODE layer is not implemented yet. The proposal covers:
 
 - Differentiation (implemented): `Dual` and truncated `TaylorSeries` jets,
   finite-difference stencils and plans, Richardson tables, Chebyshev spectral
   differentiation, and sampled curves with cumulative integrals.
-- Integration: unified quadrature rules (Gauss–Legendre, Gauss–Kronrod,
-  Newton–Cotes), composite rules, Romberg tables, sampled integration, and the
-  existing heap-driven adaptive quadrature.
+- Integration (implemented): unified quadrature rules (Gauss–Legendre,
+  Gauss–Kronrod, Newton–Cotes), composite rules, Romberg tables, sampled
+  integration, and the existing heap-driven adaptive quadrature.
 - ODEs: reusable `ButcherTableau` data, Runge–Kutta methods (RK4,
   Dormand–Prince 5(4), Bogacki–Shampine, Cash–Karp, Fehlberg), implicit
   methods, `ODEProblem`/`ODESolution`, dense output, step-size controllers, and
   event detection.
-- Reuse: the proposal consolidates the quadrature rules and ODE integrators
-  currently in Part 39 `numeric` rather than maintaining two implementations.
+- Reuse: the quadrature rules and adaptive plan are re-exported from Part 39
+  `numeric` rather than forked, so both entry points share one implementation.
 
 The [Part 40 proposal](./docs/proposals/40-calculus.md) records the data
 structures, accuracy contract, suggested uses alongside the existing modules,

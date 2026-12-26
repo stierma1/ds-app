@@ -671,6 +671,18 @@ export class SampledCurve implements Iterable<number> {
     return this.cumulativeIntegral(options);
   }
 
+  sampledIntegration(
+    options?: SampledIntegrationOptions | SampledIntegrationMethod,
+  ): SampledIntegration {
+    return new SampledIntegration(this, options);
+  }
+
+  integration(
+    options?: SampledIntegrationOptions | SampledIntegrationMethod,
+  ): SampledIntegration {
+    return this.sampledIntegration(options);
+  }
+
   validate(): true | string {
     if (this._nodes.length !== this._values.length) {
       return "nodes and values must have the same length";
@@ -1112,3 +1124,419 @@ export class CumulativeIntegral {
     });
   }
 }
+
+export interface SampledIntegrationGrid {
+  readonly ascending: true;
+  readonly uniform: boolean;
+  readonly spacing: number | null;
+  readonly method: SampledIntegrationMethod;
+  readonly panels: number;
+}
+
+/**
+ * Sampled integration over a validated grid. The chosen local rule and the
+ * grid assumptions are recorded with the stored samples, and range queries use
+ * the same O(1) prefix subtraction as `CumulativeIntegral`.
+ */
+export class SampledIntegration {
+  private _nodes: Float64Array;
+  private _values: Float64Array;
+  private _cumulative: CumulativeIntegral;
+  private readonly _method: SampledIntegrationMethod;
+
+  constructor(
+    nodesOrCurve:
+      | SampledCurve
+      | ArrayLike<number>
+      | {
+          nodes: ArrayLike<number>;
+          values: ArrayLike<number>;
+        },
+    valuesOrOptions?:
+      | ArrayLike<number>
+      | SampledIntegrationOptions
+      | SampledIntegrationMethod,
+    options?: SampledIntegrationOptions | SampledIntegrationMethod,
+  ) {
+    let curve: SampledCurve;
+    let rawOptions: unknown;
+    if (nodesOrCurve instanceof SampledCurve) {
+      curve = nodesOrCurve;
+      rawOptions = valuesOrOptions;
+    } else if (
+      nodesOrCurve !== null &&
+      typeof nodesOrCurve === "object" &&
+      !isArrayLike(nodesOrCurve)
+    ) {
+      const object = nodesOrCurve as {
+        nodes?: ArrayLike<number>;
+        values?: ArrayLike<number>;
+        x?: ArrayLike<number>;
+        y?: ArrayLike<number>;
+      };
+      const objectNodes = object.nodes ?? object.x;
+      const objectValues = object.values ?? object.y;
+      if (objectNodes === undefined || objectValues === undefined) {
+        throw new TypeError("sampled integration object must provide nodes and values");
+      }
+      curve = new SampledCurve(objectNodes, objectValues);
+      rawOptions = valuesOrOptions;
+    } else if (isArrayLike(valuesOrOptions)) {
+      curve = new SampledCurve(nodesOrCurve, valuesOrOptions);
+      rawOptions = options;
+    } else if (valuesOrOptions === undefined) {
+      curve = new SampledCurve(nodesOrCurve);
+      rawOptions = options;
+    } else {
+      throw new TypeError("values must be an array-like of numbers");
+    }
+    this._method = resolveMethod(rawOptions);
+    this._nodes = curve.nodes;
+    this._values = curve.values;
+    this._cumulative = new CumulativeIntegral(this._nodes, this._values, {
+      method: this._method,
+    });
+  }
+
+  static fromCurve(
+    curve: SampledCurve,
+    options?: SampledIntegrationOptions | SampledIntegrationMethod,
+  ): SampledIntegration {
+    return new SampledIntegration(curve, options);
+  }
+
+  static fromArrays(
+    nodes: ArrayLike<number>,
+    values: ArrayLike<number>,
+    options?: SampledIntegrationOptions | SampledIntegrationMethod,
+  ): SampledIntegration {
+    return new SampledIntegration(nodes, values, options);
+  }
+
+  static create(
+    nodesOrCurve:
+      | SampledCurve
+      | ArrayLike<number>
+      | { nodes: ArrayLike<number>; values: ArrayLike<number> },
+    valuesOrOptions?:
+      | ArrayLike<number>
+      | SampledIntegrationOptions
+      | SampledIntegrationMethod,
+    options?: SampledIntegrationOptions | SampledIntegrationMethod,
+  ): SampledIntegration {
+    return new SampledIntegration(nodesOrCurve, valuesOrOptions, options);
+  }
+
+  static deserialize(json: unknown): SampledIntegration {
+    const record = parseSerialized(json, "SampledIntegration");
+    if (!Array.isArray(record.nodes)) {
+      throw new TypeError("nodes must be an array");
+    }
+    if (!Array.isArray(record.values)) {
+      throw new TypeError("values must be an array");
+    }
+    const method = resolveMethod(readString(record, "method"));
+    const instance = new SampledIntegration(
+      readFiniteArray(record.nodes, "nodes"),
+      readFiniteArray(record.values, "values"),
+      { method },
+    );
+    const validation = instance.validate();
+    if (validation !== true) {
+      throw new TypeError(`invalid serialized SampledIntegration: ${validation}`);
+    }
+    return instance;
+  }
+
+  get nodes(): Float64Array {
+    return this._nodes.slice();
+  }
+
+  get values(): Float64Array {
+    return this._values.slice();
+  }
+
+  get prefix(): Float64Array {
+    return this._cumulative.prefix;
+  }
+
+  get prefixIntegrals(): Float64Array {
+    return this._cumulative.prefix;
+  }
+
+  get cumulative(): Float64Array {
+    return this._cumulative.prefix;
+  }
+
+  get integrals(): Float64Array {
+    return this._cumulative.prefix;
+  }
+
+  get method(): SampledIntegrationMethod {
+    return this._method;
+  }
+
+  get rule(): SampledIntegrationMethod {
+    return this._method;
+  }
+
+  get size(): number {
+    return this._nodes.length;
+  }
+
+  get length(): number {
+    return this._nodes.length;
+  }
+
+  get n(): number {
+    return this._nodes.length;
+  }
+
+  get panels(): number {
+    return Math.max(0, this._nodes.length - 1);
+  }
+
+  get evaluations(): number {
+    return this._nodes.length;
+  }
+
+  get total(): number {
+    return this._cumulative.total;
+  }
+
+  get value(): number {
+    return this.total;
+  }
+
+  get integralValue(): number {
+    return this.total;
+  }
+
+  get assumptions(): SampledIntegrationGrid {
+    return this.gridAssumptions;
+  }
+
+  get gridAssumptions(): SampledIntegrationGrid {
+    const spacing = this.uniformSpacing();
+    return Object.freeze({
+      ascending: true as const,
+      uniform: spacing !== null,
+      spacing,
+      method: this._method,
+      panels: this.panels,
+    });
+  }
+
+  get grid(): SampledIntegrationGrid {
+    return this.gridAssumptions;
+  }
+
+  get uniform(): boolean {
+    return this.isUniform();
+  }
+
+  get spacing(): number | null {
+    return this.uniformSpacing();
+  }
+
+  get gridAssumption(): "uniform" | "nonuniform" {
+    return this.isUniform() ? "uniform" : "nonuniform";
+  }
+
+  get cumulativeIntegral(): CumulativeIntegral {
+    return this._cumulative;
+  }
+
+  isUniform(tolerance = 1e-9): boolean {
+    const checked = assertNonNegativeFinite(tolerance, "tolerance");
+    if (this._nodes.length < 2) {
+      return true;
+    }
+    const spacing =
+      ((this._nodes[this._nodes.length - 1] as number) -
+        (this._nodes[0] as number)) /
+      (this._nodes.length - 1);
+    for (let index = 1; index < this._nodes.length; index++) {
+      const difference =
+        (this._nodes[index] as number) -
+        (this._nodes[index - 1] as number);
+      if (
+        Math.abs(difference - spacing) >
+        checked * Math.max(1, Math.abs(spacing))
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  uniformSpacing(tolerance = 1e-9): number | null {
+    if (!this.isUniform(tolerance) || this._nodes.length < 2) {
+      return null;
+    }
+    return (
+      ((this._nodes[this._nodes.length - 1] as number) -
+        (this._nodes[0] as number)) /
+      (this._nodes.length - 1)
+    );
+  }
+
+  at(index: number): number | undefined {
+    return this._cumulative.at(index);
+  }
+
+  prefixAt(index: number): number {
+    return this._cumulative.prefixAt(index);
+  }
+
+  range(startIndex: number, endIndex: number): number {
+    return this._cumulative.range(startIndex, endIndex);
+  }
+
+  rangeIntegral(startIndex: number, endIndex: number): number {
+    return this._cumulative.range(startIndex, endIndex);
+  }
+
+  integralByIndex(startIndex: number, endIndex: number): number {
+    return this._cumulative.range(startIndex, endIndex);
+  }
+
+  prefixRange(startIndex: number, endIndex: number): number {
+    return this._cumulative.range(startIndex, endIndex);
+  }
+
+  rangeBetween(startIndex: number, endIndex: number): number {
+    return this._cumulative.range(startIndex, endIndex);
+  }
+
+  cumulativeAt(x: number): number {
+    return this._cumulative.cumulativeAt(x);
+  }
+
+  integralAt(x: number): number {
+    return this._cumulative.integralAt(x);
+  }
+
+  atCoordinate(x: number): number {
+    return this._cumulative.atCoordinate(x);
+  }
+
+  integral(): number;
+  integral(low: number, high: number): number;
+  integral(low?: number, high?: number): number {
+    return this._cumulative.integral(low as number, high as number);
+  }
+
+  integrate(): number;
+  integrate(low: number, high: number): number;
+  integrate(low?: number, high?: number): number {
+    return this.integral(low as number, high as number);
+  }
+
+  definiteIntegral(low?: number, high?: number): number {
+    return this.integral(low as number, high as number);
+  }
+
+  integralBetween(low: number, high: number): number {
+    return this.integral(low, high);
+  }
+
+  between(low: number, high: number): number {
+    return this.integral(low, high);
+  }
+
+  query(low: number, high: number): number {
+    return this.integral(low, high);
+  }
+
+  apply(low?: number, high?: number): number {
+    if (low === undefined && high === undefined) {
+      return this.total;
+    }
+    return this.integral(low as number, high as number);
+  }
+
+  extended(node: number, value: number): SampledIntegration {
+    const checkedNode = assertFiniteNumber(node, "node");
+    const checkedValue = assertFiniteNumber(value, "value");
+    const n = this._nodes.length;
+    if (n > 0 && checkedNode <= (this._nodes[n - 1] as number)) {
+      throw new RangeError("new node must exceed the last node");
+    }
+    const nodes = new Float64Array(n + 1);
+    nodes.set(this._nodes);
+    nodes[n] = checkedNode;
+    const values = new Float64Array(n + 1);
+    values.set(this._values);
+    values[n] = checkedValue;
+    return new SampledIntegration(nodes, values, { method: this._method });
+  }
+
+  extend(node: number, value: number): SampledIntegration {
+    return this.extended(node, value);
+  }
+
+  push(node: number, value: number): SampledIntegration {
+    const next = this.extended(node, value);
+    this._nodes = next._nodes;
+    this._values = next._values;
+    this._cumulative = next._cumulative;
+    return this;
+  }
+
+  add(node: number, value: number): SampledIntegration {
+    return this.push(node, value);
+  }
+
+  valueOf(): number {
+    return this.total;
+  }
+
+  validate(): true | string {
+    if (this._nodes.length !== this._values.length) {
+      return "nodes and values must have the same length";
+    }
+    for (let index = 0; index < this._nodes.length; index++) {
+      if (!Number.isFinite(this._nodes[index])) {
+        return `node ${index} must be finite`;
+      }
+      if (
+        index > 0 &&
+        (this._nodes[index] as number) <=
+          (this._nodes[index - 1] as number)
+      ) {
+        return "nodes must be strictly ascending";
+      }
+      if (!Number.isFinite(this._values[index])) {
+        return `value ${index} must be finite`;
+      }
+    }
+    if (this._method !== "trapezoid" && this._method !== "simpson") {
+      return "method must be 'trapezoid' or 'simpson'";
+    }
+    return this._cumulative.validate();
+  }
+
+  serialize(): string {
+    return serializeRecord("SampledIntegration", {
+      nodes: serializeNumbers(this._nodes),
+      values: serializeNumbers(this._values),
+      method: this._method,
+    });
+  }
+}
+
+export function sampledIntegration(
+  nodesOrCurve:
+    | SampledCurve
+    | ArrayLike<number>
+    | { nodes: ArrayLike<number>; values: ArrayLike<number> },
+  valuesOrOptions?:
+    | ArrayLike<number>
+    | SampledIntegrationOptions
+    | SampledIntegrationMethod,
+  options?: SampledIntegrationOptions | SampledIntegrationMethod,
+): SampledIntegration {
+  return new SampledIntegration(nodesOrCurve, valuesOrOptions, options);
+}
+
