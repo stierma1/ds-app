@@ -495,6 +495,31 @@ order.
 
 ---
 
+## Future release
+
+The next proposed extension beyond Part 39 is **Part 40 — `calculus`**, for
+differentiation, integration, and ordinary differential equations. It is not
+implemented or exported yet. The proposal covers:
+
+- Differentiation: `Dual` and truncated `TaylorSeries` jets,
+  finite-difference stencils and plans, Richardson tables, Chebyshev spectral
+  differentiation, and sampled curves with cumulative integrals.
+- Integration: unified quadrature rules (Gauss–Legendre, Gauss–Kronrod,
+  Newton–Cotes), composite rules, Romberg tables, sampled integration, and the
+  existing heap-driven adaptive quadrature.
+- ODEs: reusable `ButcherTableau` data, Runge–Kutta methods (RK4,
+  Dormand–Prince 5(4), Bogacki–Shampine, Cash–Karp, Fehlberg), implicit
+  methods, `ODEProblem`/`ODESolution`, dense output, step-size controllers, and
+  event detection.
+- Reuse: the proposal consolidates the quadrature rules and ODE integrators
+  currently in Part 39 `numeric` rather than maintaining two implementations.
+
+The [Part 40 proposal](./docs/proposals/40-calculus.md) records the data
+structures, accuracy contract, suggested uses alongside the existing modules,
+and delivery order.
+
+---
+
 ## Applications
 
 The applications compose the structures above. Each has a write-up in
