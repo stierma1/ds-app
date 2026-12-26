@@ -1,6 +1,6 @@
 # A11 — Image Data Structures
 
-**Module:** `ds-app/applications/image` · **Status:** planned ·
+**Module:** `ds-app/applications/image` · **Status:** implemented ·
 **Builds on:** Part 18 (quadtrees), Part 24 (union-find, bit sets), Part 1 (queues), Part 20 (Hilbert/Morton codes)
 
 ## Use case

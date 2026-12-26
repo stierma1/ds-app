@@ -7,7 +7,7 @@ documented complexity guarantees, and tests that pin behavior to the published
 algorithms. The book's application areas are included as well: A1 (IP router
 tables), A2 (multi-dimensional packet classification), A3 (dynamic web graph), A4 (VLSI
 layout), A5 (floorplan representation), A6 (computer graphics), A7 (GIS), A8 (collision
-detection), A9 (computational geometry), and A10 (text retrieval) are implemented. The Part 39 numeric
+detection), A9 (computational geometry), A10 (text retrieval), and A11 (image data structures) are implemented. The Part 39 numeric
 extension is implemented: its matrix container layer (dense, banded, sparse,
 structured, and low-rank matrices), dense and sparse decompositions (LU, QR, Cholesky, SVD,
 symmetric eigen, Schur, generalized eigen for SPD `B`), Krylov subspaces,
@@ -73,7 +73,7 @@ so loading several subpaths does not duplicate it and `instanceof` checks work
 across subpaths. TypeScript picks up the matching declarations from
 `dist/types/` automatically.
 
-The root barrel renames three exports that would otherwise collide:
+The root barrel renames four exports that would otherwise collide:
 `external-memory`'s element-oriented `MemoryBlockStore` is exported from the
 root as `ExternalMemoryBlockStore`, because `b-trees` already exports a
 byte-oriented `MemoryBlockStore`; `applications/graphics`'s `RayHit` is
@@ -81,7 +81,9 @@ exported from the root as `GraphicsRayHit`, because `r-trees` already exports
 a generic `RayHit`; `numeric`'s `SparseMatrix` is exported from the root as
 `NumericSparseMatrix`, because `lists` already exports the teaching-oriented
 sparse matrix. Import `SparseMatrix` from `ds-app/numeric` directly to get the
-CSR/CSC numeric matrix.
+CSR/CSC numeric matrix; `applications/image`'s raster `RegionQuadtree` is exported from the root as
+`ImageRegionQuadtree`, because Part 18 retired that legacy name (import `RegionQuadtree` from
+`ds-app/applications/image` directly).
 
 ---
 
@@ -504,8 +506,8 @@ order.
 ## Applications
 
 The applications compose the structures above. Each has a write-up in
-[`docs/applications/`](./docs/applications/README.md). A1-A10 are implemented;
-A11-A15 are planned; A16 is a proposal.
+[`docs/applications/`](./docs/applications/README.md). A1-A11 are implemented;
+A12-A15 are planned; A16 is a proposal.
 
 | # | Module | Scope |
 |---|--------|-------|
@@ -640,7 +642,7 @@ one with `npm run benchmark:<name>`:
 | Spatial and geometric | `spatial`, `pslg`, `interval`, `quadtrees`, `bsp`, `r-trees`, `r-plus-trees`, `r-star-trees`, `hilbert-r-trees`, `approximate` |
 | Advanced structures | `dynamic-trees`, `succinct`, `integer-keys`, `persistent`, `dynamic-graphs`, `cache-oblivious`, `kinetic`, `pq-trees`, `spatiotemporal`, `external-memory`, `string-search`, `distance-oracles`, `cuttings`, `online-dictionaries` |
 | Numeric | `numeric` |
-| Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan`, `graphics`, `gis`, `collision`, `computational-geometry`, `text-retrieval` |
+| Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan`, `graphics`, `gis`, `collision`, `computational-geometry`, `text-retrieval`, `image` |
 
 ### Contributing
 

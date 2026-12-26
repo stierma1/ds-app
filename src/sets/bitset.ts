@@ -171,6 +171,78 @@ export class BitSet extends ContainerBase<number> implements SetLike<number> {
   }
 
   /**
+   * O(W) word-parallel shift toward higher indices by `amount` bits, zero-filling the low end;
+   * bits shifted past `universe` are discarded, so the result always satisfies the universe
+   * invariant.
+   */
+  shiftLeft(amount: number): BitSet {
+    return this.shift(amount);
+  }
+
+  /** O(W) word-parallel shift toward lower indices by `amount` bits, zero-filling the high end. */
+  shiftRight(amount: number): BitSet {
+    return this.shift(-amount);
+  }
+
+  private shift(amount: number): BitSet {
+    if (!Number.isInteger(amount)) {
+      throw new TypeError("shift amount must be an integer");
+    }
+    const result = this.cloneEmpty();
+    if (amount === 0) {
+      result._words.set(this._words);
+      result._size = this._size;
+      return result;
+    }
+    const magnitude = Math.abs(amount);
+    if (magnitude >= this.universe) {
+      return result;
+    }
+    const wordShift = Math.floor(magnitude / WORD_BITS);
+    const bitShift = magnitude % WORD_BITS;
+    const words = this._words;
+    const out = result._words;
+    if (amount > 0) {
+      for (let index = out.length - 1; index >= wordShift; index--) {
+        const source = index - wordShift;
+        let value = words[source] as number;
+        if (bitShift !== 0) {
+          value = (value << bitShift) >>> 0;
+          if (source - 1 >= 0) {
+            value = (value | ((words[source - 1] as number) >>> (WORD_BITS - bitShift))) >>> 0;
+          }
+        }
+        out[index] = value >>> 0;
+      }
+    } else {
+      for (let index = 0; index + wordShift < out.length; index++) {
+        const source = index + wordShift;
+        let value = words[source] as number;
+        if (bitShift !== 0) {
+          value = value >>> bitShift;
+          if (source + 1 < words.length) {
+            value = (value | ((words[source + 1] as number) << (WORD_BITS - bitShift))) >>> 0;
+          }
+        }
+        out[index] = value >>> 0;
+      }
+    }
+    result.maskUniverse();
+    result.recount();
+    return result;
+  }
+
+  /** O(1): clears bits past the universe in the last word. */
+  private maskUniverse(): void {
+    const remainder = this.universe % WORD_BITS;
+    if (remainder !== 0 && this._words.length > 0) {
+      const allowed = (1 << remainder) - 1;
+      const last = this._words.length - 1;
+      this._words[last] = ((this._words[last] as number) & allowed) >>> 0;
+    }
+  }
+
+  /**
    * O(W) for a same-universe BitSet (stops at the first word with a bit missing from `other`);
    * otherwise O(m + W + n) via a JS Set, returning false after only O(m) when this set is larger.
    */

@@ -81,7 +81,8 @@ and `validate()` directly instead of implementing `Container`.
   whether membership changed.
 - Set algebra returns a new set; operands are unchanged.
 - `BitSet` uses an integer universe `[0, U)`; out-of-range values throw
-  `RangeError`.
+  `RangeError`. `shiftLeft(amount)` and `shiftRight(amount)` return shifted copies in
+  O(U / w) word operations, zero-filling and discarding bits outside the universe.
 - `IntervalSet` stores disjoint inclusive integer intervals `[lo, hi]` and merges
   adjacent or overlapping ranges on insertion. Endpoints must be integers.
 - `DisjointSet` is a separate interface: `union` returns `true` only when two
