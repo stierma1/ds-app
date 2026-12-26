@@ -213,6 +213,10 @@
       "types": "./dist/types/applications/computational-geometry/index.d.ts",
       "default": "./dist/applications/computational-geometry/index.js"
     },
+    "./applications/text-retrieval": {
+      "types": "./dist/types/applications/text-retrieval/index.d.ts",
+      "default": "./dist/applications/text-retrieval/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -271,7 +275,8 @@
     "benchmark:graphics": "node benchmarks/phase8-graphics.ts",
     "benchmark:gis": "node benchmarks/phase8-gis.ts",
     "benchmark:collision": "node benchmarks/phase8-collision.ts",
-    "benchmark:computational-geometry": "node benchmarks/phase8-computational-geometry.ts"
+    "benchmark:computational-geometry": "node benchmarks/phase8-computational-geometry.ts",
+    "benchmark:text-retrieval": "node benchmarks/phase8-text-retrieval.ts"
   },
   "engines": {
     "node": ">=22.18"

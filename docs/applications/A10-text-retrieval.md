@@ -1,6 +1,6 @@
 # A10 — Text Retrieval
 
-**Module:** `ds-app/applications/text-retrieval` · **Status:** planned ·
+**Module:** `ds-app/applications/text-retrieval` · **Status:** implemented ·
 **Builds on:** Part 26 (Elias-Fano), Part 22 (tries), Part 6 (heaps), Part 15 (metric trees), Part 8 (hashing), Part 35 (string search)
 
 ## Use case

@@ -3,12 +3,13 @@
 One document per application module (Phase 8 of the roadmap). Each write-up
 explains the use case, states the problem precisely, walks through how the
 problem is solved, lists the parts it composes, and names the data used to
-validate and benchmark it. A1-A9 are implemented under `src/applications/ip-router/`,
+validate and benchmark it. A1-A10 are implemented under `src/applications/ip-router/`,
 `src/applications/packet-classifier/`, `src/applications/web-graph/`,
 `src/applications/layout/`, `src/applications/floorplan/`,
 `src/applications/graphics/`, `src/applications/gis/`,
-`src/applications/collision/`, and `src/applications/computational-geometry/` with their API
-contracts in those modules' READMEs; the remaining documents are sketches.
+`src/applications/collision/`, `src/applications/computational-geometry/`, and
+`src/applications/text-retrieval/` with their API contracts in those modules' READMEs; the
+remaining documents are sketches.
 
 | # | Document | Module | Composes |
 |---|----------|--------|----------|
@@ -29,7 +30,7 @@ contracts in those modules' READMEs; the remaining documents are sketches.
 | A15 | [Caching and Simulation](./A15-caching-simulation.md) | `applications/caching-simulation` | 8, 1, 6, 12 |
 | A16 | [Crowd Pathfinding for NPCs](./A16-npc-crowd-pathfinding.md) | `applications/npc-crowd-pathfinding` | 3, 6, 8, 15, 16, 18, 20, 29, 31, 33, 36 |
 
-Applications A1 through A9 follow the Handbook's application chapters; A10
+Applications A1 through A10 follow the Handbook's application chapters; A11
 through A12 cover its remaining application chapters (web information
 retrieval, image data structures, data mining); A13 through A15 are common
 uses of the parts that the book does not treat as chapters. A16 is a
