@@ -33,6 +33,10 @@
       "types": "./dist/types/cache-oblivious/index.d.ts",
       "default": "./dist/cache-oblivious/index.js"
     },
+    "./calculus": {
+      "types": "./dist/types/calculus/index.d.ts",
+      "default": "./dist/calculus/index.js"
+    },
     "./core": {
       "types": "./dist/types/core/index.d.ts",
       "default": "./dist/core/index.js"

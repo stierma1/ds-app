@@ -3,6 +3,7 @@ export * from "./b-trees/index.ts";
 export * from "./balanced-trees/index.ts";
 export * from "./bsp/index.ts";
 export * from "./cache-oblivious/index.ts";
+export * from "./calculus/index.ts";
 export * from "./core/index.ts";
 export * from "./cuttings/index.ts";
 export * from "./depq/index.ts";
