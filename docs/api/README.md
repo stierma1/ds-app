@@ -50,7 +50,7 @@ static `deserialize(json): T`.
 | 37 | [Cuttings](./37-cuttings.md) | `Cutting`, `SimplexRangeSearch<T>` | `ds-app/cuttings` |
 | 38 | [Online Dictionary Structures](./38-online-dictionaries.md) | `StringDictionary<V>` | `ds-app/online-dictionaries` |
 | 39 | [Numeric](./39-numeric.md) | `NumericMatrix` | `ds-app/numeric` |
-| 40 | [Calculus](./40-calculus.md) | `Dual`, `TaylorSeries`, `FiniteDifferencePlan`, `RichardsonTable`, `SpectralDerivative`, `SampledCurve`, `CumulativeIntegral`, `QuadratureRule`, `CompositeQuadrature`, `RombergTable`, `SampledIntegration` | `ds-app/calculus` |
+| 40 | [Calculus](./40-calculus.md) | `Dual`, `TaylorSeries`, `FiniteDifferencePlan`, `RichardsonTable`, `SpectralDerivative`, `SampledCurve`, `CumulativeIntegral`, `QuadratureRule`, `CompositeQuadrature`, `RombergTable`, `SampledIntegration`, `ButcherTableau`, `RungeKuttaIntegrator`, `ImplicitRungeKutta`, `ODEProblem`, `ODESolution`, `DenseOutput`, `StepSizeController`, `EventDetector` | `ds-app/calculus` |
 
 Parts 1 through 24 follow the Handbook's first 24 structure chapters; Parts 25
 through 38 cover its remaining structure chapters. Part 39 is the numeric
@@ -62,12 +62,14 @@ polynomials, Chebyshev series, subproduct trees, Sturm sequences, root
 finders, sparse iterative solvers (preconditioned CG, restarted GMRES,
 BiCGSTAB), adaptive quadrature (Gauss–Legendre/Gauss–Kronrod rules and
 adaptive refinement), and ODE integrators (RK4, Dormand–Prince, implicit Euler)
-are implemented. Part 40's differentiation and integration layers are also implemented:
-`Dual` and `TaylorSeries` jets, finite-difference stencils and plans,
-Richardson tables, Chebyshev spectral differentiation, sampled curves with
-cumulative integrals, unified Gauss–Legendre/Gauss–Kronrod/Newton–Cotes rules,
-composite quadrature, Romberg tables, sampled integration, and the shared
-heap-driven adaptive quadrature. The design notes are the
+are implemented. Part 40's differentiation, integration, and ODE layers are also
+implemented: `Dual` and `TaylorSeries` jets, finite-difference stencils and
+plans, Richardson tables, Chebyshev spectral differentiation, sampled curves
+with cumulative integrals, unified Gauss–Legendre/Gauss–Kronrod/Newton–Cotes
+rules, composite quadrature, Romberg tables, sampled integration, the shared
+heap-driven adaptive quadrature, reusable `ButcherTableau` data, explicit and
+implicit Runge–Kutta integrators, `ODEProblem`/`ODESolution`, dense output,
+step-size controllers, and event detection. The design notes are the
 [Part 39 proposal](../proposals/39-numeric.md) and
 [Part 40 proposal](../proposals/40-calculus.md). Structures that are not in
 the book but that the library needs (deques, monotone priority queues, cover

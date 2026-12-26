@@ -1,9 +1,9 @@
-# Part 40 — Calculus: differentiation and integration
+# Part 40 — Calculus: differentiation, integration, and ODEs
 
 **Module:** `ds-app/calculus` · **Builds on:** `core` and `numeric`
 
-The differentiation and integration layers of Part 40 turn numerical
-differentiation and integration into reusable data structures. Every object
+The calculus layers of Part 40 turn numerical differentiation, integration,
+and ordinary differential equations into reusable data structures. Every object
 validates its own invariants and supports deterministic JSON serialization
 except callbacks, which are never stored.
 
@@ -39,6 +39,26 @@ except callbacks, which are never stored.
   trapezoid levels and a Richardson table with early stopping on diagonal
   agreement; `AdaptiveQuadrature` remains the heap-driven worst-interval-first
   plan for error-controlled black-box integration.
+- **ODEs and Runge–Kutta data:** `ButcherTableau` stores stage times, the
+  coefficient matrix, main/embedded weights, order metadata, and explicit or
+  implicit flags, validates row consistency and rooted-tree order conditions,
+  and round-trips through JSON. `RungeKuttaIntegrator` drives any explicit
+  tableau (forward Euler, Heun, midpoint, RK4, Bogacki–Shampine 3(2),
+  Dormand–Prince 5(4), Cash–Karp 5(4), Fehlberg 5(4)) with fixed steps or an
+  embedded error estimate; `ImplicitRungeKutta` solves implicit Euler,
+  implicit midpoint, and trapezoidal stages by Newton iteration with LU solves
+  and optional analytic/finite-difference Jacobians. `ODEProblem` separates
+  scalar/vector right-hand sides and parameters from the solver;
+  `ODESolution` carries accepted times/states, status, step counts, dense
+  output, event records, continuation, validation, and serialization.
+- **Dense output, controllers, and events:** `DenseOutput` stores per-step
+  normalized polynomials (Dormand–Prince quartic extension or cubic Hermite
+  endpoint interpolation), evaluates `at`/`derivativeAt` in O(log steps +
+  degree), and works for backward trajectories. `StepSizeController` exposes
+  elementary, PI, and PID step policies with safety/min/max bounds and
+  per-solve history. `EventDetector` filters scalar crossings by direction and
+  terminal/record policy; `ODEEventRecord` reports time, state, identity,
+  crossing direction, terminal flag, and residual.
 
 ## API summary
 
@@ -212,6 +232,95 @@ records the local rule and grid assumptions, and shares the prefix-integral
 storage/range-query behavior of `CumulativeIntegral`. `SampledCurve` also
 provides `sampledIntegration(options)` and `integration(options)` conveniences.
 
+### ODE problems, tableaux, and solutions
+
+```ts
+import {
+  ButcherTableau,
+  ODEProblem,
+  RungeKuttaIntegrator,
+  ImplicitRungeKutta,
+  EventDetector,
+  StepSizeController,
+  dormandPrinceTableau,
+  implicitEulerTableau,
+} from 'ds-app/calculus';
+
+const tableau = dormandPrinceTableau(); // name, order=5, stages=7, c/a/b/bHat
+tableau.validate();                     // true
+const restored = ButcherTableau.deserialize(tableau.serialize());
+
+const problem = new ODEProblem({
+  f: (t, y) => y,            // scalar y: number, or vector y: Float64Array
+  y0: 1,
+  t0: 0,
+  t1: 1,
+  parameters: 1,
+  jacobian: () => 1,         // optional analytic Jacobian
+});
+
+const solution = new RungeKuttaIntegrator(tableau, { tolerance: 1e-10 })
+  .solve(problem);
+solution.status;                // "converged"
+solution.y;                     // final state (number or Float64Array)
+solution.events;                // ODEEventRecord[]
+solution.at(0.5);               // Float64Array via dense output
+solution.derivativeAt(0.5);     // interpolated derivative
+solution.validate();            // true
+const json = solution.serialize();
+const copy = ODESolution.deserialize(json);
+const continued = solution.continue(2, { method: 'rk4', steps: 50 });
+
+const implicit = new ImplicitRungeKutta(implicitEulerTableau(), { steps: 100 })
+  .solve(problem);
+
+const controller = new StepSizeController({ mode: 'pi', safety: 0.9 });
+controller.factor(0.5, 5);      // pure step factor
+controller.nextStep(0.1, 0.5, 5, true); // records accept/reject history
+
+const event = new EventDetector({
+  event: (t, y) => y - 2,
+  name: 'reaches-two',
+  direction: 'positive',
+  terminal: true,
+});
+const stopped = solveODE(
+  new ODEProblem({ f: (t, y) => y, y0: 1, t0: 0, t1: 1 }),
+  { method: 'dormand-prince', tolerance: 1e-10, events: [event] },
+);
+stopped.terminationReason; // "event"
+stopped.events[0];         // { t, y, name, direction, terminal, residual, ... }
+```
+
+Tableau factories and aliases: `forwardEulerTableau`/`eulerTableau`, `heunTableau`,
+`midpointTableau`, `rk4Tableau`/`classicalRK4Tableau`,
+`bogackiShampineTableau`/`bs23Tableau`, `dormandPrinceTableau`/`dopri5Tableau`,
+`cashKarpTableau`, `fehlbergTableau`/`rkf45Tableau`, `implicitEulerTableau`,
+`implicitMidpointTableau`, `trapezoidalTableau`/`lobattoIIIATableau`, plus
+`ButcherTableau.fromName`/`tableauByName` and `BUTCHER_TABLEAUX`. Convenience
+solvers include `solveODE`/`integrateODE`, `rk4Solve`, `dormandPrinceSolve`,
+`bogackiShampineSolve`, `cashKarpSolve`, `fehlbergSolve`, `implicitEulerSolve`,
+`implicitMidpointSolve`, and `trapezoidalSolve`. `ODEProblem` also accepts the
+`(f, t0, y0, t1, options?)`, `(f, t0, y0, t1)` configuration object, and
+array-before-time forms. `RungeKuttaIntegrator` and `ImplicitRungeKutta`
+support `solve(problem, options?)` and numeric-style `integrate(f, t0, y0, t1,
+options?)` calls. Custom tableaux can be built from `{ c, a, b, bHat, order }`
+with missing `c` derived from the row sums of `a`.
+
+Numeric-style options include `step`/`h`/`stepSize`, `steps`/`n`,
+`initialStep`/`h0`, `relativeTolerance`/`rtol`, `absoluteTolerance`/`atol`,
+`tolerance`, `maxStep`, `minStep`, `maxSteps`/`maxIterations`,
+`maxRejectedSteps`, `safety`, `minScale`, `maxScale`, `controller`,
+`events`, `denseOutputMethod` (`auto`, `hermite`, `dormand-prince`),
+`eventTolerance`, `eventRootTolerance`, `initialEventPolicy`, `newtonTolerance`,
+`newtonMaxIterations`, `jacobian`, and `parameters`. Adaptive pairs default to
+adaptive stepping unless `steps` or `adaptive: false` selects fixed steps;
+`adaptive: true` without embedded weights throws `RangeError`. Fixed plans clip
+the final step to hit `t1`; budgets report `maxIterations`, unshrinkable steps
+report `stagnated`, and failed implicit Newton solves report `breakdown`.
+Terminal events report `status: "converged"` with `terminationReason: "event"`
+and truncate the trajectory at the located root.
+
 ## Complexity
 
 | Operation | Cost |
@@ -233,20 +342,35 @@ provides `sampledIntegration(options)` and `integration(options)` conveniences.
 | `CompositeQuadrature.integrate` | O(panels · rule nodes) |
 | `RombergTable` up to `r` levels | O(r²) extrapolation storage; O(2^r) trapezoid evaluations |
 | `SampledIntegration` build / range query | O(n) / O(1) |
+| `ButcherTableau` construction / `validate` | O(s²) row checks plus rooted-tree order conditions up to order 5 |
+| `RungeKuttaIntegrator` attempt | `s` field evaluations plus `O(s·n)` stage work; adaptive adds `O(n)` error norm |
+| `ImplicitRungeKutta` Newton step | stage evaluations plus `O(n)` finite-difference Jacobian work per stage when analytic Jacobian omitted, `O((s·n)³)` dense LU solve per Newton update |
+| `DenseOutput` query | `O(log steps + degree)` search and `O(n·degree)` polynomial evaluation |
+| `StepSizeController` update | `O(1)` |
+| `EventDetector` per accepted step | `O(events · n)` endpoint evaluations plus bracketed brent root location on dense output |
 
 ## Validation and serialization
 
 `Dual`, `TaylorSeries`, `FiniteDifferenceStencil`, `FiniteDifferencePlan`,
 `RichardsonTable`, `SpectralDerivative`, `SampledCurve`, `CumulativeIntegral`,
-`NewtonCotesRule`, `CompositeQuadrature`, `RombergTable`, and
-`SampledIntegration` expose `validate(): true | string` and deterministic
-`serialize()`/`deserialize(json)` round-trips. Stencil validation checks the
+`NewtonCotesRule`, `CompositeQuadrature`, `RombergTable`,
+`SampledIntegration`, `ButcherTableau`, `StepSizeController`, `DenseOutput`,
+`ODESolution`, `ODEEventRecord`, `RungeKuttaIntegrator`, and
+`ImplicitRungeKutta` expose `validate(): true | string` and deterministic
+`serialize()`/`deserialize(json)` round-trips. `ODEProblem` and `EventDetector`
+hold callbacks and throw `TypeError` from `serialize()`. Stencil validation checks the
 moment conditions required by its derivative and accuracy orders; spectra
 validation checks row sums, exactness on `x`, and integration-weight sum;
 sampled validation checks ascending nodes, matching values, and prefix
 consistency with the local rule; quadrature validation checks node/weight
 counts, symmetry/order, and exactness moments up to `exactDegree`; composite
 validation checks the wrapped rule and panel count; Romberg validation checks
-trapezoid levels, Richardson rows, and diagonal consistency. The existing
-numeric `GaussLegendreRule`, `GaussKronrodRule`, and `AdaptiveQuadrature` keep
-their existing serialization formats.
+trapezoid levels, Richardson rows, and diagonal consistency. `ButcherTableau`
+validation checks matrix/weight shapes, `c_i = Σ_j a_ij` row consistency,
+explicit/implicit flags, embedded weight lengths, and rooted-tree order
+conditions up to order 5; `DenseOutput` validation checks monotone times,
+coefficient shapes, and endpoint continuity; `ODESolution` validation checks
+monotone accepted times, state dimensions, step counts, event times and
+residuals, and dense-output agreement with stored states. The existing numeric
+`GaussLegendreRule`, `GaussKronrodRule`, and `AdaptiveQuadrature` keep their
+existing serialization formats.

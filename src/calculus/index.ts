@@ -103,3 +103,118 @@ export type {
   QuadratureRuleEvaluation,
   RombergTableOptions,
 } from "./quadrature.ts";
+
+export {
+  BUTCHER_TABLEAUX,
+  ButcherTableau,
+  bogackiShampine32Tableau,
+  bogackiShampineTableau,
+  butcherTableau,
+  bs23Tableau,
+  cashKarpTableau,
+  classicalRK4Tableau,
+  dopri5Tableau,
+  dormandPrince54Tableau,
+  dormandPrinceTableau,
+  eulerTableau,
+  fehlbergTableau,
+  forwardEulerTableau,
+  heunTableau,
+  implicitEulerTableau,
+  implicitMidpointTableau,
+  implicitTrapezoidalTableau,
+  lobattoIIIATableau,
+  midpointTableau,
+  namedTableau,
+  resolveTableau,
+  rk4Tableau,
+  rkf45Tableau,
+  tableauByName,
+  tableauFor,
+  trapezoidalTableau,
+} from "./tableau.ts";
+export type { ButcherTableauOptions, ResolvedTableauFields } from "./tableau.ts";
+
+export {
+  DenseOutput,
+  DORMAND_PRINCE_DENSE_P,
+  dormandPrinceCoefficients,
+  hermiteCoefficients,
+  truncatePolynomial,
+} from "./dense-output.ts";
+export type { DenseOutputOptions } from "./dense-output.ts";
+
+export {
+  EventDetector,
+  ODEEventRecord,
+  classifyEventCrossing,
+  normalizeEventDetector,
+  normalizeEvents,
+} from "./events.ts";
+export type {
+  ODEEvent,
+  ODEEventCrossingDirection,
+  ODEEventDirection,
+  ODEEventDirectionInput,
+  ODEEventFunction,
+  ODEEventOptions,
+  ODEEventRecordInit,
+} from "./events.ts";
+
+export {
+  StepSizeController,
+  stepSizeController,
+} from "./step-size.ts";
+export type {
+  StepSizeControllerMode,
+  StepSizeControllerModeInput,
+  StepSizeControllerOptions,
+  StepSizeControllerUpdate,
+} from "./step-size.ts";
+
+export {
+  GenericRungeKuttaIntegrator,
+  ImplicitRungeKutta,
+  ImplicitRungeKuttaIntegrator,
+  ODEProblem,
+  ODESolution,
+  RungeKuttaIntegrator,
+  bogackiShampineSolve,
+  bs23Solve,
+  cashKarpSolve,
+  classicalRK4Solve,
+  dormandPrinceSolve,
+  dopri5Solve,
+  fehlbergSolve,
+  implicitEulerSolve,
+  implicitMidpointSolve,
+  implicitRKSolve,
+  integrateODE,
+  ode,
+  rk4Solve,
+  rungeKutta,
+  solveBogackiShampine,
+  solveCashKarp,
+  solveDormandPrince,
+  solveFehlberg,
+  solveIVP,
+  solveImplicitEuler,
+  solveImplicitMidpoint,
+  solveImplicitRK,
+  solveODE,
+  solveRK4,
+  solveTrapezoidal,
+  solveWithTableau,
+  trapezoidalSolve,
+} from "./ode.ts";
+export type {
+  ODEDenseOutputMethod,
+  ODEFunction,
+  ODEInitialValue,
+  ODEJacobianFunction,
+  ODEJacobianValue,
+  ODEProblemConfig,
+  ODESolverOptions,
+  ODEState,
+  ODETerminationReason,
+} from "./ode.ts";

@@ -1,8 +1,8 @@
-# Part 40 — Calculus: differentiation and integration
+# Part 40 — Calculus: differentiation, integration, and ODEs
 
 **Module:** `ds-app/calculus` · **Source:** `src/calculus/` · **Status:**
-differentiation and integration layers implemented; ODE layer proposed in
-[`docs/proposals/40-calculus.md`](../proposals/40-calculus.md)
+differentiation, integration, and ODE layers implemented (see
+[`docs/proposals/40-calculus.md`](../proposals/40-calculus.md) for the design)
 
 ## Scope
 
@@ -15,7 +15,10 @@ Implemented:
 - sampled calculus: `SampledCurve`, `CumulativeIntegral`;
 - integration: unified `QuadratureRule` implementations (`GaussLegendreRule`,
   `GaussKronrodRule`, `NewtonCotesRule`), `CompositeQuadrature`, `RombergTable`,
-  `SampledIntegration`, and the existing heap-driven `AdaptiveQuadrature`.
+  `SampledIntegration`, and the existing heap-driven `AdaptiveQuadrature`;
+- ODEs: reusable `ButcherTableau` data and named explicit/implicit tableaux,
+  `RungeKuttaIntegrator`, `ImplicitRungeKutta`, `ODEProblem`, `ODESolution`,
+  `DenseOutput`, `StepSizeController`, `EventDetector`, and `ODEEventRecord`.
 
 ## Common API
 
@@ -180,3 +183,67 @@ Validation and errors:
   without meeting the test reports `status: 'maxIterations'`.
 - `SampledIntegration` validation checks ascending nodes, finite matching
   values, the local rule name, and prefix consistency with `CumulativeIntegral`.
+
+
+## ODE problems and Runge–Kutta methods
+
+`ButcherTableau` stores `c`, matrix `a`, weights `b`, optional embedded weights
+`bHat`, `order`/`embeddedOrder`, `explicit`/`implicit`, and optional dense-output
+metadata. Array getters return copies. Validation checks matrix shapes, row
+consistency `c_i = Σ_j a_ij`, explicit/implicit flags, embedded lengths, and
+Butcher rooted-tree order conditions up to order 5. Built-in tableaux:
+forward Euler, Heun, midpoint, classical RK4, Bogacki–Shampine 3(2),
+Dormand–Prince 5(4), Cash–Karp 5(4), Fehlberg 5(4), implicit Euler, implicit
+midpoint, and trapezoidal/Lobatto IIIA. Tableaux round-trip through JSON.
+
+`ODEProblem` accepts a scalar field `(t, y: number, parameters?) => number` or
+vector field `(t, y: Float64Array, parameters?) => ArrayLike<number>`, interval
+`[t0, t1]`, initial state, optional `jacobian`, and parameters. Forms include
+`new ODEProblem(f, t0, y0, t1, options?)`, `new ODEProblem(f, config)`, a config
+object with `f`/`rhs`, and vector-before-time `(f, y0, t0, t1, options?)`.
+`evaluate`, `derivative`, and `jacobianAt` validate finiteness and dimension;
+`serialize()` throws because callbacks are not serializable.
+
+| Type / helper | Contract | Cost |
+|---------------|----------|------|
+| `ButcherTableau` | `stages`/`s`, `order`, `explicit`, `implicit`, `embedded`, `c`/`a`/`b`/`bHat`/`errorCoefficients` copies, `validate`, `serialize`/`deserialize`, static factory names | O(s²) validation/step matrix |
+| `RungeKuttaIntegrator(tableauOrOptions?, options?)`, `solve`, `integrate`, `run` | Generic explicit RK; optional embedded error estimate; fixed `step`/`steps` or adaptive tolerances/controller; `validate`/serialization; aliases `RK4`, `Dormand–Prince`, etc. are tableaux | s field evaluations per attempt; O(s·n) stage work |
+| `ImplicitRungeKutta` / `ImplicitRungeKuttaIntegrator` | Implicit tableau plus Newton stage solve with analytic Jacobian or finite-difference fallback and LU solves; reports `newtonIterations` and `breakdown` on failure | Newton iterations × (stage evals + dense `(s·n)³` solve) |
+| `ODEProblem` | Scalar/vector state, interval, optional Jacobian/parameters; `evaluate`, `jacobianAt`, `validate`; callback serialization throws | O(1) storage, O(n) evaluation |
+| `ODESolution` | `times`, `states`, `t`/`y`, `status`, `steps`/`acceptedSteps`/`rejectedSteps`, `evaluations`, `events`, `denseOutput`, `at(t, out?)`, `derivativeAt(t, out?)`, `continue`, `terminate` reason metadata, `validate`/serialization | O(steps·n) storage; random access O(log steps + degree) |
+| `StepSizeController` | `factor`/`scale`/`propose`, `nextStep`/`suggestStep`, `update`, `record`, `reset`, `previousError`, accept/reject history; `elementary`, `pi`, and `pid` modes; safety/min/max scale and optional step bounds | O(1) per attempt |
+| `DenseOutput` | Per-step normalized polynomial coefficients; `at`, `derivativeAt`, `locate`/`segmentAt`, `times`/`states`/`degree`/`kind`, `validate`/serialization; `fromHermite`; works forward/backward | O(log steps + degree·n) query |
+| `EventDetector`, `ODEEventRecord` | Direction filter (`any`/`positive`/`negative`), `terminal`, `record`, `active`; record fields `t`/`time`/`y`/`state`/`name`/`id`/`index`/`direction`/`policy`/`terminal`/`residual`/`g`; detector callbacks are not serializable | per accepted step events + root iterations |
+
+Convenience entry points: `solveODE`/`integrateODE`, `solveWithTableau`,
+`rk4Solve`, `dormandPrinceSolve`, `bogackiShampineSolve`, `cashKarpSolve`,
+`fehlbergSolve`, `implicitEulerSolve`, `implicitMidpointSolve`, and
+`trapezoidalSolve`. Options include fixed/adaptive step selection, tolerances,
+`controller`, `events`, `denseOutputMethod` (`auto`, `hermite`,
+`dormand-prince`), event tolerances, `initialEventPolicy`
+(`ignore`/`record`/`terminal`), Newton controls, `jacobian`, and `parameters`.
+
+Edge cases:
+
+- Backward integration (`t1 < t0`) reverses time order; dense lookups, events,
+  and Hermite interpolation are direction-aware. `t0 === t1` returns the initial
+  state with zero steps and `terminationReason: "zeroSpan"`.
+- Adaptive error uses the Part 39 weighted RMS norm
+  `error_i / (atol + rtol · max(|y_i|, |y_{i+1,i}|))`; rejected attempts do not
+  create solution points. Exhausting `maxSteps`/`maxRejectedSteps` reports
+  `maxIterations`, an unshrinkable step reports `stagnated`, and failed Newton
+  solves report `breakdown`.
+- Dormand–Prince uses its published quartic continuous extension; other
+  methods use cubic Hermite interpolation from endpoint states and slopes.
+  Dense output validates endpoint continuity and rejects queries outside the
+  trajectory range (with a tiny endpoint-rounding allowance).
+- Events are detected on sign changes of `g` across accepted steps, filtered by
+  direction, located on the dense interpolant with brent, ordered along the
+  solution, and reported with residual `|g(t, y)|`. Tangent zeros without a sign
+  change are not invented. Terminal events truncate the trajectory at the
+  located time and set `terminationReason: "event"`; `record: false` suppresses
+  the record but not termination. Initial-time events follow
+  `initialEventPolicy` and are not reported twice.
+- Non-finite field results or states, mismatched vector dimensions, and invalid
+  callbacks/options throw `TypeError`/`RangeError`. Integrators reset controller
+  state per solve, so reuse is deterministic.
