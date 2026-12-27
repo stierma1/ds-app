@@ -237,7 +237,11 @@
       "types": "./dist/types/applications/caching-simulation/index.d.ts",
       "default": "./dist/applications/caching-simulation/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./applications/npc-crowd-pathfinding": {
+      "types": "./dist/types/applications/npc-crowd-pathfinding/index.d.ts",
+      "default": "./dist/applications/npc-crowd-pathfinding/index.js"
+    }
   },
   "files": [
     "dist"
@@ -301,7 +305,8 @@
     "benchmark:data-mining": "node benchmarks/phase8-data-mining.ts",
     "benchmark:compression": "node benchmarks/phase8-compression.ts",
     "benchmark:route-planning": "node benchmarks/phase8-route-planning.ts",
-    "benchmark:caching-simulation": "node benchmarks/phase8-caching-simulation.ts"
+    "benchmark:caching-simulation": "node benchmarks/phase8-caching-simulation.ts",
+    "benchmark:npc-crowd-pathfinding": "node benchmarks/phase8-npc-crowd-pathfinding.ts"
   },
   "engines": {
     "node": ">=22.18"

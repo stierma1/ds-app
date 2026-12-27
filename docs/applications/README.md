@@ -3,16 +3,16 @@
 One document per application module (Phase 8 of the roadmap). Each write-up
 explains the use case, states the problem precisely, walks through how the
 problem is solved, lists the parts it composes, and names the data used to
-validate and benchmark it. A1-A15 are implemented under `src/applications/ip-router/`,
+validate and benchmark it. A1-A16 are implemented under `src/applications/ip-router/`,
 `src/applications/packet-classifier/`, `src/applications/web-graph/`,
 `src/applications/layout/`, `src/applications/floorplan/`,
 `src/applications/graphics/`, `src/applications/gis/`,
 `src/applications/collision/`, `src/applications/computational-geometry/`,
 `src/applications/text-retrieval/`, `src/applications/image/`,
 `src/applications/data-mining/`, `src/applications/compression/`,
-`src/applications/route-planning/`, and `src/applications/caching-simulation/`
-with their API contracts in those modules' READMEs; the remaining document is
-a sketch.
+`src/applications/route-planning/`, `src/applications/caching-simulation/`, and
+`src/applications/npc-crowd-pathfinding/` with their API contracts in those
+modules' READMEs.
 
 | # | Document | Module | Composes |
 |---|----------|--------|----------|
@@ -34,9 +34,9 @@ a sketch.
 | A16 | [Crowd Pathfinding for NPCs](./A16-npc-crowd-pathfinding.md) | `applications/npc-crowd-pathfinding` | 3, 6, 8, 15, 16, 18, 20, 29, 31, 33, 36 |
 
 Applications A1 through A11 follow the Handbook's application chapters; A12
-covers its remaining application chapter (data mining); A13, A14, and A15 are
-implemented, with A15 covering a common use of the parts that the book does not
-treat as a chapter. A16 is a proposal for crowd navigation on a static map.
+covers its remaining application chapter (data mining); A13, A14, A15, and A16
+are implemented, with A15 and A16 covering uses of the parts that the book does
+not treat as a chapter. A16 implements crowd navigation on a static map.
 
 Every application module may define domain-specific structures, but each
 must implement the common contract (`Container` where applicable,

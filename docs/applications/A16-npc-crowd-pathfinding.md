@@ -1,6 +1,6 @@
 # A16 — Crowd Pathfinding for NPCs on a Known Static Map
 
-**Status:** proposal, not implemented · **Builds on:** Part 3 (graphs), Part 6 (heaps and timer queues), Part 8 (hash tables), Part 15 (spatial indexes), Part 16 (PSLG), Part 18 (quadtrees), Part 20 (bounding-volume indexes), Part 29 (dynamic graphs), Part 31 (kinetic scheduling, optional), Part 33 (moving-object indexes), Part 36 (distance landmarks)
+**Status:** implemented in `src/applications/npc-crowd-pathfinding/` · **Builds on:** Part 3 (graphs), Part 6 (heaps and timer queues), Part 8 (hash tables), Part 15 (spatial indexes), Part 16 (PSLG), Part 18 (quadtrees), Part 20 (bounding-volume indexes), Part 29 (dynamic graphs), Part 31 (kinetic scheduling, optional), Part 33 (moving-object indexes), Part 36 (distance landmarks)
 
 ## Recommendation
 

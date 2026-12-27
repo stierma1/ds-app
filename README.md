@@ -8,7 +8,7 @@ algorithms. The book's application areas are included as well: A1 (IP router
 tables), A2 (multi-dimensional packet classification), A3 (dynamic web graph), A4 (VLSI
 layout), A5 (floorplan representation), A6 (computer graphics), A7 (GIS), A8 (collision
 detection), A9 (computational geometry), A10 (text retrieval), A11 (image data structures),
-A12 (data mining), A13 (compression), A14 (route planning), and A15 (caching and simulation) are implemented. The Part 39 numeric
+A12 (data mining), A13 (compression), A14 (route planning), A15 (caching and simulation), and A16 (NPC crowd pathfinding) are implemented. The Part 39 numeric
 extension is implemented: its matrix container layer (dense, banded, sparse,
 structured, and low-rank matrices), dense and sparse decompositions (LU, QR, Cholesky, SVD,
 symmetric eigen, Schur, generalized eigen for SPD `B`), Krylov subspaces,
@@ -507,8 +507,7 @@ order.
 ## Applications
 
 The applications compose the structures above. Each has a write-up in
-[`docs/applications/`](./docs/applications/README.md). A1-A15 are implemented;
-A16 is a proposal.
+[`docs/applications/`](./docs/applications/README.md). A1-A16 are implemented.
 
 | # | Module | Scope |
 |---|--------|-------|
@@ -529,8 +528,8 @@ A16 is a proposal.
 | A15 | `applications/caching-simulation` | LRU, LFU, ARC, and CLOCK caches; discrete-event simulation over calendar queues and timing wheels. |
 | A16 | `applications/npc-crowd-pathfinding` | Crowd navigation on a static map: PSLG navmesh and portal graph, A*/flow-field routing, clearance-aware corridors, ORCA/RVO local avoidance, spatial and spatiotemporal indexes, selective replanning. |
 
-Each application will ship a runnable example and a benchmark on realistic
-data, and will build only on the public APIs of the structure modules.
+Each application ships a runnable example and a benchmark on realistic data, and
+builds only on the public APIs of the structure modules.
 
 ---
 
@@ -643,7 +642,7 @@ one with `npm run benchmark:<name>`:
 | Spatial and geometric | `spatial`, `pslg`, `interval`, `quadtrees`, `bsp`, `r-trees`, `r-plus-trees`, `r-star-trees`, `hilbert-r-trees`, `approximate` |
 | Advanced structures | `dynamic-trees`, `succinct`, `integer-keys`, `persistent`, `dynamic-graphs`, `cache-oblivious`, `kinetic`, `pq-trees`, `spatiotemporal`, `external-memory`, `string-search`, `distance-oracles`, `cuttings`, `online-dictionaries` |
 | Numeric | `numeric` |
-| Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan`, `graphics`, `gis`, `collision`, `computational-geometry`, `text-retrieval`, `image`, `data-mining`, `compression`, `route-planning`, `caching-simulation` |
+| Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan`, `graphics`, `gis`, `collision`, `computational-geometry`, `text-retrieval`, `image`, `data-mining`, `compression`, `route-planning`, `caching-simulation`, `npc-crowd-pathfinding` |
 
 ### Contributing
 
