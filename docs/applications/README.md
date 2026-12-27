@@ -3,15 +3,16 @@
 One document per application module (Phase 8 of the roadmap). Each write-up
 explains the use case, states the problem precisely, walks through how the
 problem is solved, lists the parts it composes, and names the data used to
-validate and benchmark it. A1-A16 are implemented under `src/applications/ip-router/`,
+validate and benchmark it. A1-A17 are implemented under `src/applications/ip-router/`,
 `src/applications/packet-classifier/`, `src/applications/web-graph/`,
 `src/applications/layout/`, `src/applications/floorplan/`,
 `src/applications/graphics/`, `src/applications/gis/`,
 `src/applications/collision/`, `src/applications/computational-geometry/`,
 `src/applications/text-retrieval/`, `src/applications/image/`,
 `src/applications/data-mining/`, `src/applications/compression/`,
-`src/applications/route-planning/`, `src/applications/caching-simulation/`, and
-`src/applications/npc-crowd-pathfinding/` with their API contracts in those
+`src/applications/route-planning/`, `src/applications/caching-simulation/`,
+`src/applications/npc-crowd-pathfinding/`, and
+`src/applications/black-scholes-merton/` with their API contracts in those
 modules' READMEs.
 
 | # | Document | Module | Composes |
@@ -32,11 +33,14 @@ modules' READMEs.
 | A14 | [Route Planning](./A14-route-planning.md) | `applications/route-planning` | 3, 6, 36, 20 |
 | A15 | [Caching and Simulation](./A15-caching-simulation.md) | `applications/caching-simulation` | 8, 1, 6, 12 |
 | A16 | [Crowd Pathfinding for NPCs](./A16-npc-crowd-pathfinding.md) | `applications/npc-crowd-pathfinding` | 3, 6, 8, 15, 16, 18, 20, 29, 31, 33, 36 |
+| A17 | [Black-Scholes-Merton Pricing and Greeks](./A17-black-scholes-merton.md) | `applications/black-scholes-merton` | 8, 39, 40 |
 
 Applications A1 through A11 follow the Handbook's application chapters; A12
-covers its remaining application chapter (data mining); A13, A14, A15, and A16
-are implemented, with A15 and A16 covering uses of the parts that the book does
-not treat as a chapter. A16 implements crowd navigation on a static map.
+covers its remaining application chapter (data mining); A13, A14, A15, A16, and
+A17 are implemented, with A15, A16, and A17 covering uses of the parts that the
+book does not treat as a chapter. A16 implements crowd navigation on a static
+map, and A17 uses the automatic-differentiation and numeric structures to price
+options and compute their Greeks.
 
 Every application module may define domain-specific structures, but each
 must implement the common contract (`Container` where applicable,

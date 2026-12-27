@@ -981,3 +981,37 @@ export type {
   SpaceTimePlanResult,
   WallSegment,
 } from "./applications/npc-crowd-pathfinding/index.ts";
+
+export {
+  BlackScholesMerton,
+  BlackScholesMertonSolver,
+  BlackScholesSolver,
+  OptionPricingSolver,
+  blackScholes,
+  blackScholesImpliedVolatility,
+  blackScholesMerton,
+  blackScholesMertonGreeks,
+  blackScholesMertonPrice,
+  bsm,
+  bsmGreeks,
+  bsmPrice,
+  impliedVol,
+  impliedVolatility,
+  impliedVolatilityBlackScholes,
+  normalizeBlackScholesInput,
+  putCallParity,
+  standardNormalCdf,
+  standardNormalPdf,
+} from "./applications/black-scholes-merton/index.ts";
+export type {
+  BlackScholesInput,
+  BlackScholesSolverEntry,
+  BlackScholesSolverOptions,
+  ImpliedVolatilityInput,
+  ImpliedVolatilityOptions,
+  ImpliedVolatilityResult,
+  NormalizedBlackScholesInput,
+  OptionGreeks,
+  OptionType,
+  PortfolioGreeks,
+} from "./applications/black-scholes-merton/index.ts";

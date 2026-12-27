@@ -8,7 +8,7 @@ algorithms. The book's application areas are included as well: A1 (IP router
 tables), A2 (multi-dimensional packet classification), A3 (dynamic web graph), A4 (VLSI
 layout), A5 (floorplan representation), A6 (computer graphics), A7 (GIS), A8 (collision
 detection), A9 (computational geometry), A10 (text retrieval), A11 (image data structures),
-A12 (data mining), A13 (compression), A14 (route planning), A15 (caching and simulation), and A16 (NPC crowd pathfinding) are implemented. The Part 39 numeric
+A12 (data mining), A13 (compression), A14 (route planning), A15 (caching and simulation), A16 (NPC crowd pathfinding), and A17 (Black-Scholes-Merton option pricing and Greeks) are implemented. The Part 39 numeric
 extension is implemented: its matrix container layer (dense, banded, sparse,
 structured, and low-rank matrices), dense and sparse decompositions (LU, QR, Cholesky, SVD,
 symmetric eigen, Schur, generalized eigen for SPD `B`), Krylov subspaces,
@@ -507,7 +507,7 @@ order.
 ## Applications
 
 The applications compose the structures above. Each has a write-up in
-[`docs/applications/`](./docs/applications/README.md). A1-A16 are implemented.
+[`docs/applications/`](./docs/applications/README.md). A1-A17 are implemented.
 
 | # | Module | Scope |
 |---|--------|-------|
@@ -527,6 +527,7 @@ The applications compose the structures above. Each has a write-up in
 | A14 | `applications/route-planning` | A* and bidirectional Dijkstra over an indexed heap, ALT with landmarks, contraction hierarchies, turn restrictions, snapping, isochrones, and OSM XML import. |
 | A15 | `applications/caching-simulation` | LRU, LFU, ARC, and CLOCK caches; discrete-event simulation over calendar queues and timing wheels. |
 | A16 | `applications/npc-crowd-pathfinding` | Crowd navigation on a static map: PSLG navmesh and portal graph, A*/flow-field routing, clearance-aware corridors, ORCA/RVO local avoidance, spatial and spatiotemporal indexes, selective replanning. |
+| A17 | `applications/black-scholes-merton` | European call/put pricing with continuous dividends; Delta, Gamma, Theta, Vega, Rho, Vanna, and Volga from `Dual`/`TaylorSeries` automatic differentiation over a Chebyshev normal CDF; Brent implied volatility; position book in a `HashMap`. |
 
 Each application ships a runnable example and a benchmark on realistic data, and
 builds only on the public APIs of the structure modules.
@@ -539,7 +540,7 @@ builds only on the public APIs of the structure modules.
 
 | Goal | What it means in practice |
 |------|---------------------------|
-| **Completeness** | All 38 structure parts and 15 application areas are implemented and exported. |
+| **Completeness** | All 38 structure parts and 17 application areas are implemented and exported. |
 | **Honest complexity** | Each operation documents its asymptotic cost and meets it under a benchmark, including amortized and randomized bounds. |
 | **Correctness first** | Unit tests, property-based tests against naive reference models, invariant checks, and fuzzing. |
 | **Idiomatic JavaScript** | ES modules, iterables, `Map`/`Set`-like ergonomics, comparator injection, no hidden globals. |
@@ -642,7 +643,7 @@ one with `npm run benchmark:<name>`:
 | Spatial and geometric | `spatial`, `pslg`, `interval`, `quadtrees`, `bsp`, `r-trees`, `r-plus-trees`, `r-star-trees`, `hilbert-r-trees`, `approximate` |
 | Advanced structures | `dynamic-trees`, `succinct`, `integer-keys`, `persistent`, `dynamic-graphs`, `cache-oblivious`, `kinetic`, `pq-trees`, `spatiotemporal`, `external-memory`, `string-search`, `distance-oracles`, `cuttings`, `online-dictionaries` |
 | Numeric | `numeric` |
-| Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan`, `graphics`, `gis`, `collision`, `computational-geometry`, `text-retrieval`, `image`, `data-mining`, `compression`, `route-planning`, `caching-simulation`, `npc-crowd-pathfinding` |
+| Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan`, `graphics`, `gis`, `collision`, `computational-geometry`, `text-retrieval`, `image`, `data-mining`, `compression`, `route-planning`, `caching-simulation`, `npc-crowd-pathfinding`, `black-scholes-merton` |
 
 ### Contributing
 

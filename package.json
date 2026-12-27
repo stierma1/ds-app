@@ -241,6 +241,10 @@
     "./applications/npc-crowd-pathfinding": {
       "types": "./dist/types/applications/npc-crowd-pathfinding/index.d.ts",
       "default": "./dist/applications/npc-crowd-pathfinding/index.js"
+    },
+    "./applications/black-scholes-merton": {
+      "types": "./dist/types/applications/black-scholes-merton/index.d.ts",
+      "default": "./dist/applications/black-scholes-merton/index.js"
     }
   },
   "files": [
@@ -306,7 +310,8 @@
     "benchmark:compression": "node benchmarks/phase8-compression.ts",
     "benchmark:route-planning": "node benchmarks/phase8-route-planning.ts",
     "benchmark:caching-simulation": "node benchmarks/phase8-caching-simulation.ts",
-    "benchmark:npc-crowd-pathfinding": "node benchmarks/phase8-npc-crowd-pathfinding.ts"
+    "benchmark:npc-crowd-pathfinding": "node benchmarks/phase8-npc-crowd-pathfinding.ts",
+    "benchmark:black-scholes-merton": "node benchmarks/phase8-black-scholes-merton.ts"
   },
   "engines": {
     "node": ">=22.18"
