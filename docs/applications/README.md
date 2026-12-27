@@ -3,13 +3,14 @@
 One document per application module (Phase 8 of the roadmap). Each write-up
 explains the use case, states the problem precisely, walks through how the
 problem is solved, lists the parts it composes, and names the data used to
-validate and benchmark it. A1-A11 are implemented under `src/applications/ip-router/`,
+validate and benchmark it. A1-A12 are implemented under `src/applications/ip-router/`,
 `src/applications/packet-classifier/`, `src/applications/web-graph/`,
 `src/applications/layout/`, `src/applications/floorplan/`,
 `src/applications/graphics/`, `src/applications/gis/`,
 `src/applications/collision/`, `src/applications/computational-geometry/`,
-`src/applications/text-retrieval/`, and `src/applications/image/` with their API
-contracts in those modules' READMEs; the remaining documents are sketches.
+`src/applications/text-retrieval/`, `src/applications/image/`, and
+`src/applications/data-mining/` with their API contracts in those modules'
+READMEs; the remaining documents are sketches.
 
 | # | Document | Module | Composes |
 |---|----------|--------|----------|

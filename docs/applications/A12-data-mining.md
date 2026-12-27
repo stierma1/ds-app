@@ -1,6 +1,6 @@
 # A12 — Data Mining
 
-**Module:** `ds-app/applications/data-mining` · **Status:** planned ·
+**Module:** `ds-app/applications/data-mining` · **Status:** implemented ·
 **Builds on:** Part 22 (tries), Part 8 (hashing), Part 15 (kd-trees), Part 20 (R-trees), Part 6 (heaps), Part 24 (union-find)
 
 ## Use case
@@ -37,8 +37,8 @@ pairs.
    from the links, a conditional FP-tree is built, and the recursion
    continues. It avoids candidate generation entirely and reads the data
    twice.
-3. **k-means with a kd-tree.** Points are stored in a Part 15 kd-tree with
-   per-node centroid sums and counts. In each iteration the tree is traversed
+3. **k-means with a kd-tree.** Points are stored in a balanced kd-tree in the
+   Part 15 style with per-node bounding boxes, coordinate sums, and counts. In each iteration the tree is traversed
    with the set of candidate centers; a center is pruned from a subtree when
    every point of the subtree's box is closer to some other candidate, and
    when one candidate remains the whole subtree is assigned in O(1). This
@@ -66,13 +66,13 @@ pairs.
 
 | Part | Structure | Role |
 |------|-----------|------|
-| 22 | `StandardTrie` | FP-tree, hash tree |
+| 22 | `StandardTrie` | FP-tree path index |
 | 1 | `SinglyLinkedList` | FP-tree header links |
-| 15 | `KdTree` | k-means filtering, DBSCAN neighborhoods |
+| 15 | `KdTree` | DBSCAN neighbourhoods; k-means filtering layout |
 | 20 | `RTree` | DBSCAN over extended objects |
 | 24 | `UnionFind` | DBSCAN cluster assembly |
 | 6 | `BinaryHeap` | Agglomerative merge queue |
-| 8 | `HashMap` | LSH bands, item counts |
+| 8 | `HashMap` | LSH bands, item counts, Apriori candidate index |
 
 ## Complexity summary
 
@@ -101,5 +101,6 @@ const db = dbscan(points, { eps: 0.3, minPts: 10 });       // { labels, clusters
   k-means with filtering matches Lloyd's algorithm exactly for the same
   seeds; DBSCAN matches a naive implementation; LSH recall is measured
   against exact all-pairs on a sample.
-- Benchmarks use retail transaction data sets, UCI clustering sets, and
-  synthetic high-dimensional vectors, reporting time against naive baselines.
+- Benchmarks use synthetic planted-itemset transactions, clustered point sets,
+  and high-dimensional prototype vectors, reporting time against naive Lloyd,
+  pair-scan, and all-pairs baselines.

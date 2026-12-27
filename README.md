@@ -7,7 +7,8 @@ documented complexity guarantees, and tests that pin behavior to the published
 algorithms. The book's application areas are included as well: A1 (IP router
 tables), A2 (multi-dimensional packet classification), A3 (dynamic web graph), A4 (VLSI
 layout), A5 (floorplan representation), A6 (computer graphics), A7 (GIS), A8 (collision
-detection), A9 (computational geometry), A10 (text retrieval), and A11 (image data structures) are implemented. The Part 39 numeric
+detection), A9 (computational geometry), A10 (text retrieval), A11 (image data structures), and
+A12 (data mining) are implemented. The Part 39 numeric
 extension is implemented: its matrix container layer (dense, banded, sparse,
 structured, and low-rank matrices), dense and sparse decompositions (LU, QR, Cholesky, SVD,
 symmetric eigen, Schur, generalized eigen for SPD `B`), Krylov subspaces,
@@ -506,8 +507,8 @@ order.
 ## Applications
 
 The applications compose the structures above. Each has a write-up in
-[`docs/applications/`](./docs/applications/README.md). A1-A11 are implemented;
-A12-A15 are planned; A16 is a proposal.
+[`docs/applications/`](./docs/applications/README.md). A1-A12 are implemented;
+A13-A15 are planned; A16 is a proposal.
 
 | # | Module | Scope |
 |---|--------|-------|
@@ -642,7 +643,7 @@ one with `npm run benchmark:<name>`:
 | Spatial and geometric | `spatial`, `pslg`, `interval`, `quadtrees`, `bsp`, `r-trees`, `r-plus-trees`, `r-star-trees`, `hilbert-r-trees`, `approximate` |
 | Advanced structures | `dynamic-trees`, `succinct`, `integer-keys`, `persistent`, `dynamic-graphs`, `cache-oblivious`, `kinetic`, `pq-trees`, `spatiotemporal`, `external-memory`, `string-search`, `distance-oracles`, `cuttings`, `online-dictionaries` |
 | Numeric | `numeric` |
-| Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan`, `graphics`, `gis`, `collision`, `computational-geometry`, `text-retrieval`, `image` |
+| Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan`, `graphics`, `gis`, `collision`, `computational-geometry`, `text-retrieval`, `image`, `data-mining` |
 
 ### Contributing
 
