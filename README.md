@@ -7,8 +7,8 @@ documented complexity guarantees, and tests that pin behavior to the published
 algorithms. The book's application areas are included as well: A1 (IP router
 tables), A2 (multi-dimensional packet classification), A3 (dynamic web graph), A4 (VLSI
 layout), A5 (floorplan representation), A6 (computer graphics), A7 (GIS), A8 (collision
-detection), A9 (computational geometry), A10 (text retrieval), A11 (image data structures), and
-A12 (data mining) are implemented. The Part 39 numeric
+detection), A9 (computational geometry), A10 (text retrieval), A11 (image data structures),
+A12 (data mining), and A13 (compression) are implemented. The Part 39 numeric
 extension is implemented: its matrix container layer (dense, banded, sparse,
 structured, and low-rank matrices), dense and sparse decompositions (LU, QR, Cholesky, SVD,
 symmetric eigen, Schur, generalized eigen for SPD `B`), Krylov subspaces,
@@ -507,8 +507,8 @@ order.
 ## Applications
 
 The applications compose the structures above. Each has a write-up in
-[`docs/applications/`](./docs/applications/README.md). A1-A12 are implemented;
-A13-A15 are planned; A16 is a proposal.
+[`docs/applications/`](./docs/applications/README.md). A1-A13 are implemented;
+A14-A15 are planned; A16 is a proposal.
 
 | # | Module | Scope |
 |---|--------|-------|
@@ -524,7 +524,7 @@ A13-A15 are planned; A16 is a proposal.
 | A10 | `applications/text-retrieval` | Inverted index with Elias-Fano posting lists, positional phrase queries, BM25 with top-k heaps, autocomplete over tries, spelling correction with a metric tree, near-duplicate detection with shingling and minhash. |
 | A11 | `applications/image` | Region-quadtree images, run-length encoding, connected-component labeling with union-find, distance transforms, flood fill, Morton-order tiling, bitset morphology. |
 | A12 | `applications/data-mining` | FP-growth, Apriori with a hash tree, k-means and DBSCAN accelerated by spatial indexes, hierarchical clustering, locality-sensitive hashing. |
-| A13 | `applications/compression` | Burrows-Wheeler, move-to-front, run-length, Huffman and adaptive Huffman as a bzip2-style pipeline; LZ77 over a suffix structure, LZ78/LZW over a trie. |
+| A13 | `applications/compression` | Burrows-Wheeler, move-to-front, run-length, Huffman and adaptive Huffman as a bzip2-style pipeline; raw RFC 1951 deflate; LZ77 over hash chains or a suffix structure, LZ78/LZW over a trie; stateful `CompressionSolver`. |
 | A14 | `applications/route-planning` | A* and bidirectional Dijkstra over an indexed heap, ALT with landmarks, contraction hierarchies, turn restrictions, on an OpenStreetMap extract. |
 | A15 | `applications/caching-simulation` | LRU, LFU, ARC, and CLOCK caches; discrete-event simulation over calendar queues and timing wheels. |
 | A16 | `applications/npc-crowd-pathfinding` | Crowd navigation on a static map: PSLG navmesh and portal graph, A*/flow-field routing, clearance-aware corridors, ORCA/RVO local avoidance, spatial and spatiotemporal indexes, selective replanning. |
@@ -643,7 +643,7 @@ one with `npm run benchmark:<name>`:
 | Spatial and geometric | `spatial`, `pslg`, `interval`, `quadtrees`, `bsp`, `r-trees`, `r-plus-trees`, `r-star-trees`, `hilbert-r-trees`, `approximate` |
 | Advanced structures | `dynamic-trees`, `succinct`, `integer-keys`, `persistent`, `dynamic-graphs`, `cache-oblivious`, `kinetic`, `pq-trees`, `spatiotemporal`, `external-memory`, `string-search`, `distance-oracles`, `cuttings`, `online-dictionaries` |
 | Numeric | `numeric` |
-| Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan`, `graphics`, `gis`, `collision`, `computational-geometry`, `text-retrieval`, `image`, `data-mining` |
+| Applications | `ip-router`, `packet-classifier`, `web-graph`, `layout`, `floorplan`, `graphics`, `gis`, `collision`, `computational-geometry`, `text-retrieval`, `image`, `data-mining`, `compression` |
 
 ### Contributing
 

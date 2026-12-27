@@ -779,3 +779,4 @@ export type {
   LshSearchOptions,
   LshVectorInput,
 } from "./applications/data-mining/index.ts";
+export * from "./applications/compression/index.ts";

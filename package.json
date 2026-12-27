@@ -225,6 +225,10 @@
       "types": "./dist/types/applications/data-mining/index.d.ts",
       "default": "./dist/applications/data-mining/index.js"
     },
+    "./applications/compression": {
+      "types": "./dist/types/applications/compression/index.d.ts",
+      "default": "./dist/applications/compression/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -286,7 +290,8 @@
     "benchmark:computational-geometry": "node benchmarks/phase8-computational-geometry.ts",
     "benchmark:text-retrieval": "node benchmarks/phase8-text-retrieval.ts",
     "benchmark:image": "node benchmarks/phase8-image.ts",
-    "benchmark:data-mining": "node benchmarks/phase8-data-mining.ts"
+    "benchmark:data-mining": "node benchmarks/phase8-data-mining.ts",
+    "benchmark:compression": "node benchmarks/phase8-compression.ts"
   },
   "engines": {
     "node": ">=22.18"

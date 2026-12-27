@@ -3,14 +3,15 @@
 One document per application module (Phase 8 of the roadmap). Each write-up
 explains the use case, states the problem precisely, walks through how the
 problem is solved, lists the parts it composes, and names the data used to
-validate and benchmark it. A1-A12 are implemented under `src/applications/ip-router/`,
+validate and benchmark it. A1-A13 are implemented under `src/applications/ip-router/`,
 `src/applications/packet-classifier/`, `src/applications/web-graph/`,
 `src/applications/layout/`, `src/applications/floorplan/`,
 `src/applications/graphics/`, `src/applications/gis/`,
 `src/applications/collision/`, `src/applications/computational-geometry/`,
-`src/applications/text-retrieval/`, `src/applications/image/`, and
-`src/applications/data-mining/` with their API contracts in those modules'
-READMEs; the remaining documents are sketches.
+`src/applications/text-retrieval/`, `src/applications/image/`,
+`src/applications/data-mining/`, and `src/applications/compression/` with
+their API contracts in those modules' READMEs; the remaining documents are
+sketches.
 
 | # | Document | Module | Composes |
 |---|----------|--------|----------|
@@ -32,7 +33,7 @@ READMEs; the remaining documents are sketches.
 | A16 | [Crowd Pathfinding for NPCs](./A16-npc-crowd-pathfinding.md) | `applications/npc-crowd-pathfinding` | 3, 6, 8, 15, 16, 18, 20, 29, 31, 33, 36 |
 
 Applications A1 through A11 follow the Handbook's application chapters; A12
-covers its remaining application chapter (data mining); A13 through A15 are common
+covers its remaining application chapter (data mining); A13 is implemented and A14 through A15 are common
 uses of the parts that the book does not treat as chapters. A16 is a
 proposal for crowd navigation on a static map.
 

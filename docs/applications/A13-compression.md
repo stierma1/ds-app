@@ -1,6 +1,6 @@
 # A13 — Compression
 
-**Module:** `ds-app/applications/compression` · **Status:** planned ·
+**Module:** `ds-app/applications/compression` · **Status:** implemented ·
 **Builds on:** Part 23 (suffix arrays, BWT), Part 1 (lists), Part 13 (Huffman), Part 22 (tries), Part 8 (hashing)
 
 ## Use case
@@ -23,23 +23,24 @@ the decoder must be fast and must not need the structures the encoder used.
 
 1. **Burrows-Wheeler transform.** The block is split into chunks; each chunk
    is sorted by its cyclic rotations using a Part 23 suffix array (SA-IS,
-   linear time), and the last column of the sorted rotations is emitted along
-   with the index of the original rotation. The BWT groups together
-   characters that precede the same context, so the output has long runs of
-   few distinct symbols. Decoding needs only the last column: counting
-   symbols yields the first column, the LF-mapping links each position to
-   its predecessor, and following it from the primary index recovers the
-   text in `O(n)`.
-2. **Move-to-front.** A Part 1 list of the 256 symbols; each input symbol is
-   replaced by its current position and moved to the front. Recently seen
-   symbols become small numbers, turning the BWT's local repetition into a
-   skewed distribution of small values.
-3. **Run-length encoding** of the zero runs the move-to-front step produces.
-4. **Huffman coding.** A Part 13 static Huffman code built from the block's
-   symbol frequencies, with the code lengths transmitted in the header; the
-   length-limited variant keeps codes within 20 bits for table-driven
-   decoding. The adaptive code is the alternative for streaming without a
-   header.
+   linear time) over the doubled block, and the last column of the sorted
+   rotations is emitted along with the index of the original rotation. The
+   BWT groups together characters that precede the same context, so the output
+   has long runs of few distinct symbols. Decoding needs only the last column:
+   counting symbols yields the first column, the LF-mapping links each
+   position to its predecessor, and following it from the primary index
+   recovers the text in `O(n)`.
+2. **Move-to-front.** A Part 1 `ArrayList` of the 256 symbols; each input
+   symbol is replaced by its current position and moved to the front.
+   Recently seen symbols become small numbers, turning the BWT's local
+   repetition into a skewed distribution of small values.
+3. **Run-length encoding** of value/count pairs; runs longer than 255 split
+   into repeated pairs so zero-heavy MTF output shrinks before entropy coding.
+4. **Huffman coding.** A Part 13 length-limited Huffman code built from the
+   block's symbol frequencies, with the code lengths transmitted in the
+   header and codes capped at 20 bits by default for table-driven decoding.
+   The Part 13 adaptive code is the alternative for streaming without a
+   header. Both stages ship as standalone byte-oriented codecs.
 
 ### Dictionary pipelines (LZ family)
 
@@ -61,40 +62,62 @@ the decoder must be fast and must not need the structures the encoder used.
 
 | Part | Structure | Role |
 |------|-----------|------|
-| 23 | `SuffixArray` (SA-IS), `bwt`, `lcpArray` | Block sorting, longest-match search |
-| 1 | `ArrayList` / `DoublyLinkedList` | Move-to-front list |
-| 13 | `HuffmanCode`, `LengthLimitedHuffman`, `AdaptiveHuffmanCode` | Entropy coding |
+| 23 | `SuffixArray` (SA-IS), `suffixArray`, `lcpArray` | Block sorting, longest-match search |
+| 1 | `ArrayList` | Move-to-front list |
+| 13 | `LengthLimitedHuffman`, `AdaptiveHuffmanCode` | Entropy coding |
 | 22 | `StandardTrie` | LZ78/LZW dictionary |
-| 8 | `HashMap` with chains | LZ77 match finder |
+| 8 | `SeparateChaining` | LZ77 hash-chain match finder |
 
 ## Complexity summary
 
 | Stage | Encode | Decode |
 |-------|--------|--------|
-| BWT | O(n) via SA-IS | O(n) via LF-mapping |
+| BWT | O(n) via SA-IS on doubled block | O(n) via LF-mapping |
 | Move-to-front | O(n · σ) worst, near O(n) in practice | same |
 | Huffman | O(σ log σ) build, O(n · ℓ) coding | O(n · ℓ), O(n) with lookup tables |
+| Adaptive Huffman | O(n · σ log σ) model updates | O(n · σ log σ) |
 | LZ77 (hash chains) | O(n · chain bound) | O(n) |
-| LZ77 (suffix array) | O(n) | O(n) |
+| LZ77 (suffix array) | O(n) build plus bounded LCP scans | O(n) |
 | LZ78 / LZW | O(n) trie walks | O(n) |
+| Deflate (level 1–9) | O(n · chain bound + tokens + σ log σ) | O(output) |
+| bzip block pipeline | O(n · σ + Huffman) per block | same |
 
 ## Example
 
 ```js
-import { bzip, deflate, lzw } from 'ds-app/applications/compression';
+import {
+  CompressionSolver,
+  bzip,
+  deflate,
+  lzw,
+} from 'ds-app/applications/compression';
 
 const data = new TextEncoder().encode(text);
 const a = bzip.compress(data, { blockSize: 900_000 });
 bzip.decompress(a);                                   // equals data
 const b = deflate.compress(data, { level: 6 });
+deflate.decompress(b);                                // equals data (raw RFC 1951)
 const c = lzw.compress(data);
+lzw.decompress(c);                                    // equals data
 [a.length, b.length, c.length].map((n) => n / data.length); // compression ratios
+
+// Stateful solver with named streams and cached results:
+const solver = new CompressionSolver({ codec: 'deflate' });
+solver.add('text', data);
+solver.stats('text', { codec: 'bzip' });               // ratio and byte counts
+solver.roundTrip('text', { codec: 'lzw' });            // true
+solver.validate();                                     // true
 ```
 
 ## Validation and benchmark data
 
-- Every pipeline round-trips random, empty, single-byte, periodic, and
-  binary inputs; BWT inversion is checked independently; deflate output is
-  verified against a reference inflater.
-- Benchmarks run the Canterbury and Silesia corpora and report compression
-  ratio and encode/decode throughput for each pipeline and level.
+- `tests/unit/compression.test.ts` round-trips random, empty, single-byte,
+  periodic, structured, and binary inputs through every pipeline and stage;
+  BWT matches a naive cyclic-rotation reference and inverts; deflate is
+  verified against Node's `zlib.inflateRawSync` and `zlib.deflateRawSync` at
+  every level; LZW crosses dictionary-width boundaries; the solver checks
+  caching invalidation, validation, and serialization.
+- `npm run benchmark:compression` reports compression ratio, encode/decode
+  throughput, and validity for text and structured-binary synthetic data.
+  The repository has no bundled Canterbury/Silesia corpus, so pass sizes or
+  swap in those corpora locally for corpus measurements.
