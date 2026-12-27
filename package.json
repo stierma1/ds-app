@@ -233,6 +233,10 @@
       "types": "./dist/types/applications/route-planning/index.d.ts",
       "default": "./dist/applications/route-planning/index.js"
     },
+    "./applications/caching-simulation": {
+      "types": "./dist/types/applications/caching-simulation/index.d.ts",
+      "default": "./dist/applications/caching-simulation/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -296,7 +300,8 @@
     "benchmark:image": "node benchmarks/phase8-image.ts",
     "benchmark:data-mining": "node benchmarks/phase8-data-mining.ts",
     "benchmark:compression": "node benchmarks/phase8-compression.ts",
-    "benchmark:route-planning": "node benchmarks/phase8-route-planning.ts"
+    "benchmark:route-planning": "node benchmarks/phase8-route-planning.ts",
+    "benchmark:caching-simulation": "node benchmarks/phase8-caching-simulation.ts"
   },
   "engines": {
     "node": ">=22.18"

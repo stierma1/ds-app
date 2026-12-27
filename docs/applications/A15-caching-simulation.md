@@ -1,6 +1,6 @@
 # A15 — Caching and Discrete-Event Simulation
 
-**Module:** `ds-app/applications/caching-simulation` · **Status:** planned ·
+**Module:** `ds-app/applications/caching-simulation` · **Status:** implemented ·
 **Builds on:** Part 8 (hash tables), Part 1 (lists), Part 6 (timer queues), Part 12 (seeded PRNG)
 
 ## Use case
@@ -102,12 +102,17 @@ sim.stats('queueLength').mean;                 // compare with ρ / (1 − ρ)
 
 ## Validation and benchmark data
 
-- Caches are checked against a reference implementation on synthetic and
-  recorded traces; hit rates for ARC and LRU reproduce published curves on
-  the standard ARC traces.
-- Event lists deliver events in time order against a heap reference; the
-  M/M/1 and M/M/c models reproduce analytic queue lengths within confidence
-  intervals.
-- Benchmarks report requests per second per cache policy and events per
-  second per event list under smooth, bursty, and cancellation-heavy
-  schedules.
+- The implementation is exercised by `tests/unit/caching-simulation.test.ts`:
+  LRU, LFU, and ARC are differential-tested against naive reference models
+  (`Map` recency, frequency-plus-recency, and the four-list ARC algorithm);
+  CLOCK covers ring reuse and deletion; caches round-trip through JSON;
+  `CalendarQueue`, `TimingWheel`, and `HeapTimerQueue` replay the same
+  schedule/cancel/advance log against a reference; simulation covers
+  cancellation, generator processes, statistics, all event lists, and the
+  M/M/1 and M/M/c simulations agree with the analytic `L`, `Lq`, `Wq`, `W`,
+  and utilization values; the stateful solver covers caching invalidation and
+  serialization.
+- `npm run benchmark:caching-simulation` reports requests per second and hit
+  rate per cache policy and events per second per event list under smooth,
+  bursty, and cancellation-heavy schedules, plus M/M/1 simulated versus
+  analytic queue length and utilization.
