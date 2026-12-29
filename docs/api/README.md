@@ -51,6 +51,8 @@ static `deserialize(json): T`.
 | 38 | [Online Dictionary Structures](./38-online-dictionaries.md) | `StringDictionary<V>` | `ds-app/online-dictionaries` |
 | 39 | [Numeric](./39-numeric.md) | `NumericMatrix` | `ds-app/numeric` |
 | 40 | [Calculus](./40-calculus.md) | `Dual`, `TaylorSeries`, `FiniteDifferencePlan`, `RichardsonTable`, `SpectralDerivative`, `SampledCurve`, `CumulativeIntegral`, `QuadratureRule`, `CompositeQuadrature`, `RombergTable`, `SampledIntegration`, `ButcherTableau`, `RungeKuttaIntegrator`, `ImplicitRungeKutta`, `ODEProblem`, `ODESolution`, `DenseOutput`, `StepSizeController`, `EventDetector` | `ds-app/calculus` |
+| 41 | [Vision](./41-vision.md) (proposed) | `Raster`, `ScaleSpacePyramid`, `DescriptorIndex<T>`, `CostVolume`, `GridMaxFlow`, `GridMRF`, `SE3` | `ds-app/vision` (planned) |
+| 42 | [Reconstruction](./42-reconstruction.md) (proposed) | `PointCloud`, `VoxelBlockHash`, `TSDFVolume`, `TriangleMesh`, `HalfEdgeMesh`, `icp`, `MinimalSolver<M>` (`fivePointEssential`) | `ds-app/reconstruction` (planned) |
 
 Parts 1 through 24 follow the Handbook's first 24 structure chapters; Parts 25
 through 38 cover its remaining structure chapters. Part 39 is the numeric
@@ -71,12 +73,21 @@ heap-driven adaptive quadrature, reusable `ButcherTableau` data, explicit and
 implicit Runge–Kutta integrators, `ODEProblem`/`ODESolution`, dense output,
 step-size controllers, and event detection. The design notes are the
 [Part 39 proposal](../proposals/39-numeric.md) and
-[Part 40 proposal](../proposals/40-calculus.md). Structures that are not in
+[Part 40 proposal](../proposals/40-calculus.md). Part 41 (vision) is proposed
+and not yet implemented: its contract specifies typed rasters, window-query
+structures, Gaussian scale space, keypoint and descriptor storage, approximate
+nearest-neighbour descriptor indexes, stereo cost volumes, grid max-flow and
+MRF structures, and SO(3)/SE(3) types; the design is the
+[Part 41 proposal](../proposals/41-vision.md). Part 42 (reconstruction) is also
+proposed: point clouds, dense and hashed voxel grids, TSDF fusion, indexed and
+half-edge meshes with marching cubes, ICP registration, and minimal pose
+solvers including the five-point essential solver; see the
+[Part 42 proposal](../proposals/42-reconstruction.md). Structures that are not in
 the book but that the library needs (deques, monotone priority queues, cover
 trees, the trapezoidal map, Fenwick trees and RMQ, Bloom-filter variants) are
 folded into the part they extend rather than given parts of their own.
 
-Application contracts for A1-A15 are added when Phase 8 begins; they compose the
+Application contracts for A1-A18 are added when Phase 8 begins; they compose the
 part contracts above rather than introducing new container semantics. The
 application write-ups (use case, approach, composed parts) live in
 [`docs/applications/`](../applications/README.md).

@@ -23,7 +23,12 @@ stencils/plans, Richardson tables, Chebyshev spectral differentiation, sampled
 curves with cumulative integrals, unified quadrature rules, composite
 quadrature, Romberg tables, sampled integration, and tableau-driven ODE
 integration with dense output, step-size controllers, and event detection) are
-implemented in `ds-app/calculus`.
+implemented in `ds-app/calculus`. A Part 41 vision extension (typed rasters,
+scale space, descriptor indexes, stereo cost volumes, grid graph cuts, and
+SO(3)/SE(3)), a Part 42 reconstruction extension (point clouds, TSDF voxel
+hashing, meshes with marching cubes, ICP, and the five-point essential solver),
+and their first application, A18 (stereo vision and feature matching), are
+proposed and documented but not yet implemented.
 
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
@@ -169,12 +174,14 @@ Every ordered tree passes one shared ordered-map conformance suite.
 | 37 | `cuttings` | `buildCutting` ((1/r)-cuttings), `HierarchicalCutting` for point location in arrangements, `PartitionTree` and `CuttingPartitionTree` for simplex range searching. |
 | 38 | `online-dictionaries` | `LcpTree` and `StringBTree`: LCP-augmented dictionaries for variable-length string keys. |
 
-### Numeric extension
+### Numeric and vision extensions
 
 | # | Module | Contents |
 |---|--------|----------|
 | 39 | `numeric` | Matrix containers sharing one `NumericMatrix` contract: `DenseMatrix`/`DenseMatrixView`/`DenseVector`, `BandedMatrix`, canonical CSR/CSC `SparseMatrix` and `SparseMatrixBuilder`, `SymmetricMatrix` (dense and banded), structured `DiagonalMatrix`, `PermutationMatrix`, `ToeplitzMatrix`, `HankelMatrix`, `CirculantMatrix`, `VandermondeMatrix`, and `LowRankMatrix`. Reusable decompositions: `LUFactorization`, `CholeskyFactorization`, `QRFactorization`, `SVDFactorization`, `SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen`, plus `KrylovSubspace` (Arnoldi/Lanczos, Ritz pairs, GMRES state) and the `Complex` value type. Polynomials and multipoint evaluation: `Polynomial`, `ChebyshevSeries`, and `SubproductTree`. Root finding: `SturmSequence`, closed-form quadratics, `aberth`, `durandKerner`, balanced companion-matrix + Schur roots, `bairstow`, `polynomialRoots`, and scalar `bisection`, `brent`, `ridders`, `secant`, `newton`, and `halley`. Sparse iterative solvers: `ConjugateGradient`, restarted `GMRES`, `BiCGSTAB`, `JacobiPreconditioner`, and solve reports. Quadrature: `GaussLegendreRule`, `GaussKronrodRule`, `AdaptiveQuadrature`. ODEs: `RK4Integrator`, `DormandPrinceIntegrator`, `ImplicitEulerIntegrator`. See [`src/numeric/README.md`](./src/numeric/README.md). |
 | 40 | `calculus` | Differentiation, integration, and ODE layer: `Dual`, truncated `TaylorSeries` jets, `FiniteDifferenceStencil`, `FiniteDifferencePlan`, `RichardsonTable`, `SpectralDerivative`, `SampledCurve`, `CumulativeIntegral`, unified `QuadratureRule` implementations (`GaussLegendreRule`, `GaussKronrodRule`, `NewtonCotesRule`), `CompositeQuadrature`, `RombergTable`, `SampledIntegration`, heap-driven `AdaptiveQuadrature`, reusable `ButcherTableau` data with named explicit/implicit tableaux, `RungeKuttaIntegrator`, `ImplicitRungeKutta`, `ODEProblem`, `ODESolution`, `DenseOutput`, `StepSizeController`, and `EventDetector`/`ODEEventRecord`. See [`src/calculus/README.md`](./src/calculus/README.md). |
+| 41 | `vision` (proposed) | Planned vision layer: `Raster`, `SeparableKernel`, `SummedAreaTable`, `ScaleSpacePyramid`, `KeypointSet`, `DescriptorMatrix`, `BinaryDescriptorSet`, the `DescriptorIndex<T>` family (`LinearDescriptorIndex`, `RandomizedKdForest`, `HNSWIndex`, `IVFPQIndex`, `MultiIndexHash`), `VocabularyTree`, `CostVolume`, `GridMaxFlow`, `GridMRF`, `HoughAccumulator`, `SO3`, `SE3`, `BlockSparseMatrix`, and `SchurComplementSolver`; plus `FenwickTree2D`/`SparseTable2D` (Part 17), `FFTPlan2D` (Part 39), and `MonotonicWindow` (Part 1). Not yet implemented; see [`docs/api/41-vision.md`](./docs/api/41-vision.md). |
+| 42 | `reconstruction` (proposed) | Planned 3-D layer: `PinholeCamera`, `PointCloud` (downsampling, PCA normals with MST orientation, outlier removal), `DenseVoxelGrid`, `VoxelBlockHash`, `traverseVoxels`, `TSDFVolume` (integrate, raycast, extract), `TriangleMesh`, `HalfEdgeMesh`, `marchingCubes`, `smoothMesh`, `RegistrationTarget`/`icp`/`projectiveIcp`/`alignPoints`, the `MinimalSolver<M>` contract with `fivePointEssential` and `sevenPointFundamental`, `decomposeEssential`, `selectPoseByCheirality`, `triangulate`, and PLY I/O. Not yet implemented; see [`docs/api/42-reconstruction.md`](./docs/api/42-reconstruction.md). |
 
 `core` (`ds-app/core`) holds the shared comparators, iterator helpers, error
 types, invariant helpers, and the seeded PRNG.
@@ -504,10 +511,62 @@ order.
 
 ---
 
+## Parts 41 and 42 — vision and reconstruction extensions (proposed)
+
+**Part 41 — `vision`** is a proposed extension for computer-vision data
+structures. It is specified in [`docs/api/41-vision.md`](./docs/api/41-vision.md)
+and motivated in the [Part 41 proposal](./docs/proposals/41-vision.md), but is
+not yet implemented:
+
+- **Rasters and filtering:** `Raster` (typed, strided, multi-channel, with
+  zero-copy views, border modes, and interpolated sampling) and
+  `SeparableKernel` (Gaussian, derivative, box, Sobel, and Scharr kernels).
+- **Window queries:** `SummedAreaTable` for O(1) box sums, means, and variances;
+  `FenwickTree2D` and `SparseTable2D` (folded into Part 17); `MonotonicWindow`
+  and window-size-independent `slidingExtremum2D` (folded into Part 1); and
+  `FFTPlan2D` with convolution, correlation, and phase correlation (folded into
+  Part 39).
+- **Scale space and features:** `ScaleSpacePyramid` with a difference-of-Gaussians
+  stack; columnar `KeypointSet` with top-K, grid, and adaptive suppression;
+  `DescriptorMatrix` and packed `BinaryDescriptorSet`.
+- **Descriptor indexes:** one `DescriptorIndex<T>` contract with exact
+  `LinearDescriptorIndex`, `RandomizedKdForest`, `HNSWIndex`, `IVFPQIndex`, and
+  exact-Hamming `MultiIndexHash`; `VocabularyTree` for tf-idf image retrieval.
+- **Stereo and grid optimization:** `CostVolume` with SGM aggregation,
+  Boykov–Kolmogorov `GridMaxFlow` with incremental re-solve, `GridMRF` with
+  min-sum belief propagation and α-expansion, and `HoughAccumulator`.
+- **Geometry and optimization:** immutable `SO3`/`SE3` with exp/log maps, and
+  `BlockSparseMatrix` with a `SchurComplementSolver` for bundle adjustment.
+
+**Part 42 — `reconstruction`** extends Part 41 to 3-D geometry. It is specified
+in [`docs/api/42-reconstruction.md`](./docs/api/42-reconstruction.md) and
+motivated in the [Part 42 proposal](./docs/proposals/42-reconstruction.md), and
+is not yet implemented:
+
+- **Cameras and point clouds:** `PinholeCamera`; columnar `PointCloud` with
+  depth-raster construction, voxel downsampling, PCA normal estimation, MST
+  normal orientation, and statistical/radius outlier removal.
+- **Voxel volumes:** `DenseVoxelGrid`, sparse `VoxelBlockHash` (voxel hashing
+  in `8³` blocks with eviction), Amanatides–Woo `traverseVoxels`, and
+  `TSDFVolume` with weighted depth/colour integration, space carving,
+  raycasting, and point/mesh extraction.
+- **Meshes:** `TriangleMesh` (welding, components, watertightness, A6
+  interop), manifold `HalfEdgeMesh` with flip/split/collapse under the link
+  condition, crack-free `marchingCubes`, and uniform/cotangent `smoothMesh`.
+- **Registration:** `RegistrationTarget` with a reusable k-d tree,
+  point-to-point and point-to-plane `icp` with robust kernels and trimming,
+  frame-to-model `projectiveIcp`, and Umeyama `alignPoints`.
+- **Minimal pose solvers:** the `MinimalSolver<M>` contract,
+  `fivePointEssential` (Nistér, via Sturm sequences or an action matrix),
+  `sevenPointFundamental`, `decomposeEssential`, `selectPoseByCheirality`, and
+  `triangulate`.
+
+---
+
 ## Applications
 
 The applications compose the structures above. Each has a write-up in
-[`docs/applications/`](./docs/applications/README.md). A1-A17 are implemented.
+[`docs/applications/`](./docs/applications/README.md). A1-A17 are implemented; A18 is proposed.
 
 | # | Module | Scope |
 |---|--------|-------|
@@ -528,6 +587,7 @@ The applications compose the structures above. Each has a write-up in
 | A15 | `applications/caching-simulation` | LRU, LFU, ARC, and CLOCK caches; discrete-event simulation over calendar queues and timing wheels. |
 | A16 | `applications/npc-crowd-pathfinding` | Crowd navigation on a static map: PSLG navmesh and portal graph, A*/flow-field routing, clearance-aware corridors, ORCA/RVO local avoidance, spatial and spatiotemporal indexes, selective replanning. |
 | A17 | `applications/black-scholes-merton` | European call/put pricing with continuous dividends; Delta, Gamma, Theta, Vega, Rho, Vanna, and Volga from `Dual`/`TaylorSeries` automatic differentiation over a Chebyshev normal CDF; Brent implied volatility; position book in a `HashMap`. |
+| A18 | `applications/stereo-vision` (proposed) | DoG keypoints with SIFT-style and binary descriptors; HNSW/kd-forest/multi-index-hash matching with ratio and cross checks; PROSAC/LO-RANSAC homography, fundamental, and five-point essential estimation; two-view bundle adjustment; rectification; census/ZNCC costs with SGM, graph-cut, or BP disparity; left/right checks, speckle filtering, depth and point clouds; optional multi-pair TSDF fusion into a mesh. Not yet implemented; see [`docs/applications/A18-stereo-feature-matching.md`](./docs/applications/A18-stereo-feature-matching.md). |
 
 Each application ships a runnable example and a benchmark on realistic data, and
 builds only on the public APIs of the structure modules.

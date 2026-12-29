@@ -10,6 +10,11 @@ prefix and range-minimum helpers (Fenwick tree and sparse table RMQ) that other
 parts reuse. These structures answer stabbing, overlap,
 window, three-sided, prefix, and range-minimum queries.
 
+**Proposed (Part 41):** the 2-D forms `FenwickTree2D` and `SparseTable2D` are
+planned for this module and specified in
+[Part 41](./41-vision.md#extensions-to-existing-parts). They are not yet
+implemented.
+
 ## Common API
 
 ```ts

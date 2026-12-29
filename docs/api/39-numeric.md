@@ -42,6 +42,10 @@ The Part 39 numeric data-structure layer:
 The module-level guide is [`src/numeric/README.md`](../../src/numeric/README.md).
 The original design note is [`docs/proposals/39-numeric.md`](../proposals/39-numeric.md).
 
+**Proposed (Part 41):** `FFTPlan2D` is planned for this module and specified in
+[Part 41](./41-vision.md#fftplan2d--ds-appnumeric-part-39). It is not yet
+implemented.
+
 ## Common API
 
 ```ts
