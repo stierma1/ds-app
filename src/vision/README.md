@@ -1,7 +1,7 @@
 # `ds-app/vision`
 
 Part 41 vision data structures. The raster, filtering, window-query, scale
-space, and feature layer is implemented:
+space, feature, and descriptor layer is implemented:
 
 - `Raster` — a typed, strided, multi-channel 2-D pixel buffer. A raster is a
   typed array plus an offset, row stride, pixel stride, and channel stride. The
@@ -21,6 +21,15 @@ space, and feature layer is implemented:
 - `DescriptorMatrix` and `BinaryDescriptorSet` — row-major `Float32` descriptors
   with L2/L1/RootSIFT normalization and distances, and packed 32-bit-word
   binary descriptors with Hamming distance.
+- `describeKeypoints` — assigns orientations to unoriented keypoints and
+  computes SIFT or RootSIFT 128-D float descriptors or BRIEF/ORB binary
+  descriptors on the matching `ScaleSpacePyramid` levels.
+- `LinearDescriptorIndex`, `RandomizedKdForest`, `HNSWIndex`, `IVFPQIndex`, and
+  `MultiIndexHash` — the `DescriptorIndex<T>` family with insertion ids,
+  tombstones, exact/approximate k-NN and radius search, budgets, statistics,
+  validation, and JSON serialization.
+- `VocabularyTree` — a hierarchical k-means (or k-majority) codebook with a
+  tf-idf inverted file for image retrieval and query scoring.
 
 ## Raster
 
@@ -138,10 +147,86 @@ ties broken by lower index. `DescriptorMatrix` rejects non-finite components and
 `BinaryDescriptorSet` uses LSB-first bit packing within each unsigned 32-bit
 word.
 
+## describeKeypoints
+
+```ts
+import { describeKeypoints, KeypointSet, Raster } from 'ds-app/vision';
+
+const keypoints = new KeypointSet();
+keypoints.push({
+  x: 64, y: 48, scale: 1.6, orientation: Number.NaN,
+  response: 9, octave: 0, layer: 1,
+});
+
+const sift = describeKeypoints(image, keypoints, { kind: 'sift' });
+sift.keypoints;   // oriented copies, matching descriptor rows
+sift.descriptors; // DescriptorMatrix with 128 columns
+
+const brief = describeKeypoints(image, keypoints, {
+  kind: 'brief', seed: 7, bits: 256,
+});
+brief.descriptors; // BinaryDescriptorSet with eight words per row
+
+const orb = describeKeypoints(image, keypoints, { kind: 'orb' });
+orb.descriptors;   // oriented rBRIEF, 256 bits (eight words) per row
+```
+
+`describeKeypoints` uses the supplied `pyramid` or builds one from `image`
+(with `pyramidOptions` when given). Each keypoint is mapped into its
+`(octave, layer)` level and described at `scale / octaveScale(octave)` level
+pixels. Finite orientations are kept; a NaN orientation is replaced by the
+effective orientations from a smoothed 36-bin gradient histogram, and every
+peak at least 80% of the maximum produces an oriented copy. SIFT descriptors
+use a `4 × 4` grid of 8-bin orientation histograms (configurable with
+`gridSize`, `bins`, and `magnification`), L2 normalization, clipping at `clip`
+(default `0.2`), and renormalization; `rootsift` then applies L1 normalization
+and square root. BRIEF uses `bits` seeded Gaussian point pairs over a
+`patchSize` level-pixel patch rotated by the keypoint orientation, with bit
+order matching `BinaryDescriptorSet`. ORB uses the same oriented patch with a
+fixed 256-pair rBRIEF pattern (`seed` is ignored; `bits` may change the count
+in multiples of 32). Returned keypoints and descriptor rows are aligned in
+index order.
+
+## Descriptor indexes
+
+```ts
+import {
+  DescriptorMatrix, LinearDescriptorIndex, RandomizedKdForest,
+  HNSWIndex, IVFPQIndex, MultiIndexHash, VocabularyTree,
+} from 'ds-app/vision';
+
+const linear = new LinearDescriptorIndex<number>({ dimensions: 128, metric: 'l2' });
+linear.build(descriptors);                       // value defaults to row index
+linear.knn(query, { k: 2, maxDistance: 1.5 });   // exact, sorted by (distance, index)
+linear.radius(query, 0.8);
+
+const ann = new HNSWIndex<number>({ dimensions: 128, metric: 'l2', seed: 7 });
+ann.build(descriptors, values);
+ann.knn(query, { k: 10, budget: 128 });          // budget overrides efSearch
+ann.exact;                                        // false
+HNSWIndex.deserialize(ann.serialize());
+
+const binary = new MultiIndexHash<number>({ bits: 256, substrings: 16 });
+binary.build(binaryDescriptors);
+binary.knn(binaryQuery, { k: 5 });                // always exact Hamming
+
+const tree = new VocabularyTree<string>({ branching: 8, depth: 4, metric: 'l2' });
+tree.train(trainingDescriptors);
+tree.addImage('frame-0', frameDescriptors);
+tree.query(queryDescriptors, 5);
+```
+
+All indexes use dense monotonic insertion ids (`delete(id)` tombstones and never
+reuses them), skip deleted ids, serialize with the core `{ type, version: 1 }`
+envelope, and validate their internal invariants. `RandomizedKdForest` becomes
+exact with `checks: Infinity` (or `budget: Infinity`), `IVFPQIndex` needs
+`train(sample)` before `build`/queries and is exact with `nprobe = nlist` and
+`rerank: Infinity`, and `HNSWIndex` is approximate (large `efSearch`/budget is
+tested exact on conformance sets).
+
 ## Planned Part 41 structures
 
-`DescriptorIndex<T>` implementations, `VocabularyTree`, `CostVolume`,
-`GridMaxFlow`, `GridMRF`, `HoughAccumulator`, `SO3`, `SE3`,
+`CostVolume`, `GridMaxFlow`, `GridMRF`, `HoughAccumulator`, `SO3`, `SE3`,
 `BlockSparseMatrix`, and `SchurComplementSolver` remain proposed in
 [`docs/api/41-vision.md`](../../docs/api/41-vision.md). The folded extensions
 `FenwickTree2D`, `SparseTable2D`, `MonotonicWindow` /

@@ -323,6 +323,13 @@ export {
   KeypointSet,
   DescriptorMatrix,
   BinaryDescriptorSet,
+  describeKeypoints,
+  LinearDescriptorIndex,
+  RandomizedKdForest,
+  HNSWIndex,
+  IVFPQIndex,
+  MultiIndexHash,
+  VocabularyTree,
 } from "./vision/index.ts";
 export type {
   BorderMode,
@@ -336,6 +343,20 @@ export type {
   SummedAreaTableOptions,
   ScaleSpaceOptions,
   Keypoint,
+  DescribeOptions,
+  DescribeResult,
+  DescriptorKind,
+  DescriptorIndex,
+  DescriptorIndexStats,
+  DescriptorMatch,
+  DescriptorMetric,
+  DescriptorSearchOptions,
+  HNSWIndexOptions,
+  IVFPQIndexOptions,
+  LinearDescriptorIndexOptions,
+  MultiIndexHashOptions,
+  RandomizedKdForestOptions,
+  VocabularyTreeOptions,
 } from "./vision/index.ts";
 export * from "./applications/ip-router/index.ts";
 export * from "./applications/packet-classifier/index.ts";

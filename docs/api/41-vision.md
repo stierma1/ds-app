@@ -2,9 +2,10 @@
 
 **Module:** `ds-app/vision` · **Source:** `src/vision/` · **Status:** partially
 implemented: `Raster`, `SeparableKernel`, `SummedAreaTable`,
-`ScaleSpacePyramid`, `KeypointSet`, `DescriptorMatrix`, and
-`BinaryDescriptorSet` are implemented, along with the folded extensions below;
-the remaining structures are proposed (see
+`ScaleSpacePyramid`, `KeypointSet`, `DescriptorMatrix`, `BinaryDescriptorSet`,
+`describeKeypoints`, `LinearDescriptorIndex`, `RandomizedKdForest`, `HNSWIndex`,
+`IVFPQIndex`, `MultiIndexHash`, and `VocabularyTree` are implemented, along with
+the folded extensions below; the remaining structures are proposed (see
 [`docs/proposals/41-vision.md`](../proposals/41-vision.md) for the design and
 delivery order)
 
@@ -15,7 +16,9 @@ delivery order)
   `SparseTable2D`, `MonotonicWindow`, and `slidingExtremum2D`;
 - spectral: the extension `FFTPlan2D`;
 - scale space: `ScaleSpacePyramid`;
-- features: `KeypointSet`, `DescriptorMatrix`, `BinaryDescriptorSet`;
+- features: `KeypointSet`, `DescriptorMatrix`, `BinaryDescriptorSet`, and
+  `describeKeypoints` (orientation assignment plus SIFT/RootSIFT, BRIEF, and
+  ORB descriptor extraction);
 - descriptor indexes: the `DescriptorIndex<T>` contract with
   `LinearDescriptorIndex`, `RandomizedKdForest`, `HNSWIndex`, `IVFPQIndex`, and
   `MultiIndexHash`; plus `VocabularyTree`;
@@ -24,11 +27,12 @@ delivery order)
 - geometry and optimization: `SO3`, `SE3`, `BlockSparseMatrix`,
   `SchurComplementSolver`.
 
-Pipelines (DoG detection, SIFT-style descriptors, census transforms, RANSAC,
-rectification, SGM, bundle adjustment) are specified by
-[A18](../applications/A18-stereo-feature-matching.md), not here. Point clouds,
-voxel volumes, meshes, ICP, triangulation, and the minimal pose solvers are in
-[Part 42](./42-reconstruction.md).
+Pipelines (DoG detection, census transforms, RANSAC, rectification, SGM, and
+bundle adjustment) are specified by
+[A18](../applications/A18-stereo-feature-matching.md), not here. Part 41 owns
+the descriptor-extraction building block (`describeKeypoints`) that A18 reuses.
+Point clouds, voxel volumes, meshes, ICP, triangulation, and the minimal pose
+solvers are in [Part 42](./42-reconstruction.md).
 
 Symbols used in complexity tables:
 
@@ -532,6 +536,77 @@ export class BinaryDescriptorSet extends ContainerBase<Uint32Array> {
   `size`; descriptor sets serialize `dimensions` or `bits` plus row-major
   values (binary as unsigned 32-bit words).
 
+### Descriptor extraction
+
+```ts
+export type DescriptorKind = 'sift' | 'rootsift' | 'brief' | 'orb';
+
+export interface DescribeOptions {
+  kind?: DescriptorKind;        // default 'sift'
+  seed?: number;                // default 0; BRIEF point pairs (ORB uses a fixed pattern)
+  gridSize?: number;            // default 4
+  bins?: number;                // default 8
+  magnification?: number;       // default 3; cell width in keypoint σ
+  clip?: number;                // default 0.2
+  patchSize?: number;           // default 31; odd, in level pixels
+  bits?: number;                // default 256; multiple of 32
+  border?: BorderMode;          // default 'reflect101'
+  pyramid?: ScaleSpacePyramid;  // reuse an existing pyramid
+  pyramidOptions?: ScaleSpaceOptions; // used when pyramid is omitted
+  assignOrientation?: boolean;  // default true
+}
+
+export interface DescribeResult {
+  keypoints: KeypointSet;                          // oriented copies, aligned with rows
+  descriptors: DescriptorMatrix | BinaryDescriptorSet;
+}
+
+export function describeKeypoints(
+  image: Raster,
+  keypoints: KeypointSet,
+  options?: DescribeOptions,
+): DescribeResult;
+```
+
+- **Levels and coordinates.** `describeKeypoints` uses `options.pyramid`, or
+  builds one from `image` with `pyramidOptions` (default pyramid options when
+  omitted). Each keypoint must have a positive `scale` and valid `octave` and
+  `layer`; it is mapped by `pyramid.fromImage(octave, x, y)` and its window
+  scale in level pixels is `scale / pyramid.octaveScale(octave)`.
+- **Orientation assignment.** Finite keypoint orientations are kept as is.
+  When `orientation` is NaN and `assignOrientation` is true, a 36-bin gradient
+  orientation histogram is accumulated over a window of `σ = 1.5·scale` in
+  level pixels, Gaussian-weighted, and smoothed; every local maximum at least
+  80% of the maximum produces an oriented copy of the keypoint with parabolic
+  angle refinement. Peak ties are ordered by strength then bin. If the window
+  has no gradient energy the orientation is `0`. With `assignOrientation:
+  false`, NaN becomes `0`. The returned `keypoints` are aligned one-to-one
+  with descriptor rows.
+- **SIFT and RootSIFT.** The descriptor is a `gridSize × gridSize × bins`
+  histogram (128 values by default) of gradients on the level, sampled on the
+  rotated, scale-normalized window with cell width `magnification·scale` and
+  trilinear interpolation in space and orientation. The spatial Gaussian
+  weight has `σ` equal to half the window width. The histogram is L2
+  normalized, clipped at `clip`, and L2 normalized again; `rootsift` then
+  applies L1 normalization followed by square root (identical to
+  `DescriptorMatrix.normalize('root')`). Zero-gradient windows yield zero rows.
+- **BRIEF.** `bits` point pairs are drawn deterministically from a seeded
+  Gaussian over a `patchSize`-pixel level patch (seeded by `seed`, default 0),
+  rotated by the keypoint orientation. Each bit is `1` when the first bilinear
+  sample is smaller than the second and is packed LSB-first into words matching
+  `BinaryDescriptorSet`.
+- **ORB.** Oriented BRIEF (rBRIEF) on the same Gaussian-smoothed level and
+  `patchSize` level patch, with a fixed 256-pair deterministic pattern
+  (`bits` defaults to 256 and may be any positive multiple of 32; `seed` is
+  ignored so the ORB pattern is stable). The pattern is rotated by the
+  keypoint orientation and packed identically to BRIEF. ORB and BRIEF rows are
+  `BinaryDescriptorSet` values; on constant patches they are zero.
+- **Cost.** Building a missing pyramid costs O(N). Gradients cost O(N) per used
+  level and are cached for the call. Orientation costs O(w_o²) per keypoint,
+  where `w_o` is the window radius; SIFT descriptor extraction costs O(w_d²)
+  per output row; BRIEF and ORB cost O(bits) per output row. Output memory is
+  O(n·d).
+
 ## Descriptor indexes
 
 ```ts
@@ -1010,7 +1085,7 @@ populated. Values must satisfy the same domain checks as their constructors.
 ```js
 import {
   Raster, ScaleSpacePyramid, SummedAreaTable, KeypointSet,
-  DescriptorMatrix, HNSWIndex, CostVolume, SE3,
+  describeKeypoints, HNSWIndex, CostVolume, SE3,
 } from 'ds-app/vision';
 
 const image = Raster.from(640, 480, grayPixels, { type: 'uint8' });
@@ -1022,8 +1097,9 @@ const pyramid = new ScaleSpacePyramid(image, { scalesPerOctave: 3 });
 pyramid.sigma(1, 2);                       // absolute σ of octave 1, level 2
 pyramid.dog(1, 2).get(40, 30);
 
-const descriptors = new DescriptorMatrix(128);
-// ... push SIFT-style descriptors computed by A18 ...
+const keypoints = new KeypointSet();
+// ... insert detected keypoints ...
+const { descriptors } = describeKeypoints(image, keypoints, { kind: 'sift' });
 const index = new HNSWIndex({ dimensions: 128, metric: 'l2', seed: 7 });
 index.build(descriptors);
 const [best, second] = index.knn(queryDescriptor, { k: 2 });
@@ -1057,6 +1133,13 @@ pose.inverse().compose(pose).equals(SE3.identity());   // true
   identity is checked exactly, and coordinate maps round-trip.
 - Every keypoint suppression method is compared with a naive O(n²) reference,
   and so is `hamming` with a bit-by-bit count.
+- `describeKeypoints` SIFT/RootSIFT rows are unit norm and match
+  `normalize('root')`; orientation assignment recovers ramp and rotated
+  gradients; SIFT, BRIEF, and ORB descriptors are invariant under a 180° image
+  and keypoint-orientation rotation; BRIEF is deterministic for a fixed seed
+  and differs across seeds; ORB uses its fixed pattern regardless of `seed`;
+  constant images produce zero descriptors; and returned keypoints align with
+  descriptor rows.
 - Every approximate `DescriptorIndex`:
   - returns results identical to `LinearDescriptorIndex` at its exact
     setting;
@@ -1090,9 +1173,10 @@ pose.inverse().compose(pose).equals(SE3.identity());   // true
 
 ## Testing and benchmarks
 
-- Planned unit test files are `tests/unit/vision.test.ts`, with the extension
-  structures in `tests/unit/interval-trees.test.ts`,
-  `tests/unit/numeric.test.ts`, and `tests/unit/lists.test.ts`.
+- Unit test files are `tests/unit/vision.test.ts`, with descriptor-index tests
+  in `tests/unit/vision-indexes.test.ts` and the extension structures in
+  `tests/unit/interval-trees.test.ts`, `tests/unit/numeric.test.ts`, and
+  `tests/unit/lists.test.ts`.
 - `npm run benchmark:vision` (planned) reports:
   - box-filter and Gaussian throughput at 640 × 480 and 1920 × 1080;
   - pyramid build time;

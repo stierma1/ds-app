@@ -42,7 +42,7 @@ optionally camera intrinsics `K_L` and `K_R`:
 
 1. Detect up to `n` scale- and rotation-invariant keypoints per image, and
    compute a 128-D float descriptor (SIFT-style) or a 256-bit binary descriptor
-   (BRIEF-style) for each.
+   (BRIEF/ORB-style) for each.
 2. Match descriptors between the images using the ratio test and an optional
    mutual (cross) check, with an approximate index that can be tuned for recall
    and speed.
@@ -103,8 +103,11 @@ keypoints evenly across the image before `topK` (Part 6 `BinaryHeap`) trims to
 
 ### 2. Orientation and description
 
-Gradients of each Gaussian level are computed once with Part 41
-`SeparableKernel` derivative filters and cached per level.
+Part 41's `describeKeypoints` implements this stage: orientation assignment
+followed by SIFT/RootSIFT float descriptors or BRIEF/ORB binary descriptors,
+aligned with the returned oriented `KeypointSet`. A18 composes it with detection
+and re-exports its `DescribeOptions`/`describeKeypoints`. Gradients of each
+Gaussian level are computed once and cached per level.
 
 - **Orientation.** Each keypoint gets one or more orientations from a 36-bin
   gradient-orientation histogram. The window is Gaussian-weighted with
@@ -115,10 +118,11 @@ Gradients of each Gaussian level are computed once with Part 41
   histograms is taken in the rotated, scale-normalized window, with trilinear
   interpolation. That gives 128 values, which are normalized to L2, clamped at
   0.2, and renormalized. RootSIFT is an option.
-- **BRIEF-style binary descriptor.** 256 seeded point-pair intensity
-  comparisons are made on a Gaussian-smoothed level, rotated by the keypoint
-  orientation. The comparisons are written straight into a Part 41
-  `BinaryDescriptorSet`, eight words per descriptor.
+- **BRIEF/ORB binary descriptors.** 256 point-pair intensity comparisons are
+  made on a Gaussian-smoothed level, rotated by the keypoint orientation.
+  BRIEF draws seeded pairs; ORB uses a fixed 256-pair rBRIEF pattern. The
+  comparisons are written straight into a Part 41 `BinaryDescriptorSet`, eight
+  words per descriptor.
 
 ### 3. Matching
 
@@ -337,7 +341,7 @@ export interface DetectOptions {
   pyramid?: ScaleSpaceOptions;
 }
 
-export interface DescribeOptions { kind?: 'sift' | 'rootsift' | 'brief'; seed?: number }
+// DescribeOptions and describeKeypoints are provided by Part 41 and re-exported here.
 
 export interface MatchOptions {
   index?: 'hnsw' | 'kd-forest' | 'ivfpq' | 'linear' | 'mih';  // default 'hnsw' (float) / 'mih' (binary)
@@ -372,8 +376,7 @@ export interface StereoOptions {
 }
 
 export function detectKeypoints(image: Raster, options?: DetectOptions): KeypointSet;
-export function describeKeypoints(image: Raster, keypoints: KeypointSet, options?: DescribeOptions):
-  { keypoints: KeypointSet; descriptors: DescriptorMatrix | BinaryDescriptorSet };
+// describeKeypoints(image, keypoints, options?: DescribeOptions) is Part 41's API.
 export function matchDescriptors(a: DescriptorMatrix | BinaryDescriptorSet,
                                  b: DescriptorMatrix | BinaryDescriptorSet,
                                  options?: MatchOptions): MatchSet;

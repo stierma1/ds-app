@@ -1135,6 +1135,7 @@ import {
   DescriptorMatrix,
   KeypointSet,
   ScaleSpacePyramid,
+  describeKeypoints,
 } from "../../src/vision/index.ts";
 import type { Keypoint } from "../../src/vision/index.ts";
 
@@ -1647,4 +1648,538 @@ test("BinaryDescriptorSet packs bits, computes Hamming distance, and serializes"
 
   (set as unknown as { _words: number })._words = 4;
   assert.notEqual(set.validate(), true);
+});
+
+function makePatternImage(width: number, height: number): Raster {
+  const blobs = [
+    [width * 0.3, height * 0.25, 0.22, 1.1],
+    [width * 0.7, height * 0.4, 0.16, -0.9],
+    [width * 0.45, height * 0.75, 0.19, 0.8],
+    [width * 0.18, height * 0.62, 0.12, 0.6],
+  ] as const;
+  const data = new Array<number>(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let value = 100;
+      for (const [cx, cy, sigma, amplitude] of blobs) {
+        const dx = (x - cx) / (sigma * width);
+        const dy = (y - cy) / (sigma * height);
+        value += amplitude * 60 * Math.exp(-(dx * dx + dy * dy) / 2);
+      }
+      data[y * width + x] = value;
+    }
+  }
+  return Raster.from(width, height, data, { type: "float32" });
+}
+
+test("describeKeypoints computes SIFT and RootSIFT descriptors", () => {
+  const image = makePyramidImage(40, 40, 11);
+  const keypoints = new KeypointSet();
+  keypoints.push(
+    keypointAt(20, 20, 8, {
+      scale: 1.6,
+      orientation: 0.3,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+  keypoints.push(
+    keypointAt(22, 18, 7, {
+      scale: 2,
+      orientation: -0.7,
+      octave: 0,
+      layer: 2,
+    }),
+  );
+
+  const result = describeKeypoints(image, keypoints);
+  assert.equal(result.keypoints.size, 2);
+  assert.equal(result.keypoints.validate(), true);
+  assert.ok(
+    Math.abs(result.keypoints.get(0).orientation - 0.3) < 1e-6,
+  );
+  assert.ok(
+    Math.abs(result.keypoints.get(1).orientation + 0.7) < 1e-6,
+  );
+  assert.ok(result.descriptors instanceof DescriptorMatrix);
+  const descriptors = result.descriptors as DescriptorMatrix;
+  assert.equal(descriptors.dimensions, 128);
+  assert.equal(descriptors.size, 2);
+  assert.equal(descriptors.validate(), true);
+  for (let row = 0; row < descriptors.size; row++) {
+    const values = descriptors.row(row);
+    let sumSquares = 0;
+    for (const value of values) sumSquares += value * value;
+    assert.ok(Math.abs(Math.sqrt(sumSquares) - 1) < 1e-5);
+  }
+
+  const rootResult = describeKeypoints(image, keypoints, {
+    kind: "rootsift",
+  });
+  const root = rootResult.descriptors as DescriptorMatrix;
+  const expected = DescriptorMatrix.deserialize(descriptors.serialize());
+  expected.normalize("root");
+  for (let row = 0; row < root.size; row++) {
+    for (let index = 0; index < root.dimensions; index++) {
+      assert.ok(
+        Math.abs(root.row(row)[index]! - expected.row(row)[index]!) < 1e-5,
+      );
+    }
+  }
+
+  const custom = describeKeypoints(image, keypoints, {
+    gridSize: 2,
+    bins: 6,
+    magnification: 2,
+  });
+  const customDescriptors = custom.descriptors as DescriptorMatrix;
+  assert.equal(customDescriptors.dimensions, 24);
+  assert.equal(customDescriptors.size, 2);
+
+  const repeated = describeKeypoints(image, keypoints);
+  assert.deepEqual(
+    Array.from((repeated.descriptors as DescriptorMatrix).toArray()[0]!),
+    Array.from(descriptors.row(0)),
+  );
+
+  const pyramid = new ScaleSpacePyramid(image, {
+    octaves: 1,
+    scalesPerOctave: 3,
+  });
+  const fromPyramid = describeKeypoints(image, keypoints, { pyramid });
+  assert.deepEqual(
+    Array.from((fromPyramid.descriptors as DescriptorMatrix).toArray()[0]!),
+    Array.from(descriptors.row(0)),
+  );
+
+  const empty = describeKeypoints(image, new KeypointSet());
+  assert.equal(empty.keypoints.size, 0);
+  assert.equal((empty.descriptors as DescriptorMatrix).size, 0);
+  assert.equal((empty.descriptors as DescriptorMatrix).dimensions, 128);
+
+  const constant = Raster.zeros(16, 16, { type: "float32" }).fill(5);
+  const constantKeypoints = new KeypointSet();
+  constantKeypoints.push(
+    keypointAt(7, 7, 3, {
+      scale: 1.6,
+      orientation: Number.NaN,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+  const constantResult = describeKeypoints(constant, constantKeypoints);
+  assert.equal(constantResult.keypoints.get(0).orientation, 0);
+  assert.deepEqual(
+    Array.from((constantResult.descriptors as DescriptorMatrix).row(0)),
+    new Array(128).fill(0),
+  );
+});
+
+test("describeKeypoints assigns orientation from a gradient histogram", () => {
+  const size = 32;
+  const horizontal = Raster.from(
+    size,
+    size,
+    Array.from({ length: size * size }, (_, index) => (index % size) * 2),
+    { type: "float32" },
+  );
+  const vertical = Raster.from(
+    size,
+    size,
+    Array.from(
+      { length: size * size },
+      (_, index) => Math.floor(index / size) * 2,
+    ),
+    { type: "float32" },
+  );
+  const keypoints = new KeypointSet();
+  keypoints.push(
+    keypointAt(16, 16, 5, {
+      scale: 1.6,
+      orientation: Number.NaN,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+
+  const horizontalResult = describeKeypoints(horizontal, keypoints);
+  assert.equal(horizontalResult.keypoints.size, 1);
+  const horizontalAngle = horizontalResult.keypoints.get(0).orientation;
+  assert.ok(Number.isFinite(horizontalAngle));
+  assert.ok(Math.abs(horizontalAngle) < 0.2);
+
+  const verticalResult = describeKeypoints(vertical, keypoints);
+  const verticalAngle = verticalResult.keypoints.get(0).orientation;
+  assert.ok(Number.isFinite(verticalAngle));
+  assert.ok(Math.abs(Math.abs(verticalAngle) - Math.PI / 2) < 0.2);
+});
+
+test("describeKeypoints SIFT descriptors are rotation invariant", () => {
+  const size = 65;
+  const image = makePatternImage(size, size);
+  const rotatedData = new Array<number>(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      rotatedData[y * size + x] =
+        image.get(size - 1 - x, size - 1 - y);
+    }
+  }
+  const rotated = Raster.from(size, size, rotatedData, { type: "float32" });
+  const original = new KeypointSet();
+  original.push(
+    keypointAt(32, 32, 6, {
+      scale: 2,
+      orientation: 0.5,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+  const turned = new KeypointSet();
+  turned.push(
+    keypointAt(32, 32, 6, {
+      scale: 2,
+      orientation: 0.5 + Math.PI >= Math.PI
+        ? 0.5 - Math.PI
+        : 0.5 + Math.PI,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+  const first = describeKeypoints(image, original)
+    .descriptors as DescriptorMatrix;
+  const second = describeKeypoints(rotated, turned)
+    .descriptors as DescriptorMatrix;
+  let maxDifference = 0;
+  for (let index = 0; index < first.dimensions; index++) {
+    maxDifference = Math.max(
+      maxDifference,
+      Math.abs(first.row(0)[index]! - second.row(0)[index]!),
+    );
+  }
+  assert.ok(maxDifference < 1e-4, `max difference ${maxDifference}`);
+});
+
+test("describeKeypoints computes deterministic BRIEF descriptors", () => {
+  const image = makePyramidImage(48, 48, 99);
+  const keypoints = new KeypointSet();
+  keypoints.push(
+    keypointAt(24, 24, 6, {
+      scale: 1.6,
+      orientation: 0,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+
+  const result = describeKeypoints(image, keypoints, {
+    kind: "brief",
+    seed: 7,
+  });
+  assert.equal(result.keypoints.size, 1);
+  assert.ok(Number.isFinite(result.keypoints.get(0).orientation));
+  assert.ok(result.descriptors instanceof BinaryDescriptorSet);
+  const descriptors = result.descriptors as BinaryDescriptorSet;
+  assert.equal(descriptors.bits, 256);
+  assert.equal(descriptors.wordsPerDescriptor, 8);
+  assert.equal(descriptors.size, 1);
+  assert.equal(descriptors.validate(), true);
+  assert.equal(descriptors.hamming(0, descriptors, 0), 0);
+
+  const repeated = describeKeypoints(image, keypoints, {
+    kind: "brief",
+    seed: 7,
+  });
+  assert.deepEqual(
+    (repeated.descriptors as BinaryDescriptorSet).toArray(),
+    descriptors.toArray(),
+  );
+
+  const reseeded = describeKeypoints(image, keypoints, {
+    kind: "brief",
+    seed: 8,
+  });
+  assert.notDeepEqual(
+    (reseeded.descriptors as BinaryDescriptorSet).toArray(),
+    descriptors.toArray(),
+  );
+
+  const custom = describeKeypoints(image, keypoints, {
+    kind: "brief",
+    seed: 7,
+    bits: 64,
+    patchSize: 15,
+  });
+  const customDescriptors = custom.descriptors as BinaryDescriptorSet;
+  assert.equal(customDescriptors.bits, 64);
+  assert.equal(customDescriptors.wordsPerDescriptor, 2);
+
+  const constant = Raster.zeros(16, 16, { type: "float32" }).fill(4);
+  const constantKeypoints = new KeypointSet();
+  constantKeypoints.push(
+    keypointAt(7, 7, 1, {
+      scale: 1.6,
+      orientation: 0,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+  const zero = describeKeypoints(constant, constantKeypoints, {
+    kind: "brief",
+    seed: 3,
+  });
+  assert.equal((zero.descriptors as BinaryDescriptorSet).hamming(
+    0,
+    new Uint32Array(8),
+  ), 0);
+});
+
+test("describeKeypoints BRIEF descriptors are rotation invariant", () => {
+  const size = 65;
+  const image = makePatternImage(size, size);
+  const rotatedData = new Array<number>(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      rotatedData[y * size + x] = image.get(size - 1 - x, size - 1 - y);
+    }
+  }
+  const rotated = Raster.from(size, size, rotatedData, { type: "float32" });
+  const original = new KeypointSet();
+  original.push(
+    keypointAt(32, 32, 6, {
+      scale: 2,
+      orientation: 0.5,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+  const turned = new KeypointSet();
+  turned.push(
+    keypointAt(32, 32, 6, {
+      scale: 2,
+      orientation: 0.5 - Math.PI,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+  const first = describeKeypoints(image, original, {
+    kind: "brief",
+    seed: 5,
+  }).descriptors as BinaryDescriptorSet;
+  const second = describeKeypoints(rotated, turned, {
+    kind: "brief",
+    seed: 5,
+  }).descriptors as BinaryDescriptorSet;
+  assert.equal(first.hamming(0, second, 0), 0);
+});
+
+test("describeKeypoints rejects invalid inputs and options", () => {
+  const image = makePyramidImage(24, 24, 5);
+  const keypoints = new KeypointSet();
+  keypoints.push(
+    keypointAt(12, 12, 4, {
+      scale: 1.6,
+      orientation: 0,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+  assert.throws(() => describeKeypoints(null as never, keypoints), TypeError);
+  assert.throws(() => describeKeypoints(image, null as never), TypeError);
+  assert.throws(() => describeKeypoints(image, keypoints, null as never), TypeError);
+  assert.throws(
+    () => describeKeypoints(image, keypoints, { kind: "bad" as never }),
+    TypeError,
+  );
+  assert.throws(
+    () => describeKeypoints(image, keypoints, { gridSize: 0 }),
+    RangeError,
+  );
+  assert.throws(
+    () => describeKeypoints(image, keypoints, { bins: 1.5 }),
+    TypeError,
+  );
+  assert.throws(
+    () => describeKeypoints(image, keypoints, { magnification: 0 }),
+    RangeError,
+  );
+  assert.throws(
+    () => describeKeypoints(image, keypoints, { clip: 0 }),
+    RangeError,
+  );
+  assert.throws(
+    () => describeKeypoints(image, keypoints, { patchSize: 30 }),
+    RangeError,
+  );
+  assert.throws(
+    () => describeKeypoints(image, keypoints, { bits: 31 }),
+    RangeError,
+  );
+  assert.throws(
+    () => describeKeypoints(image, keypoints, { seed: 1.5 }),
+    TypeError,
+  );
+  assert.throws(
+    () => describeKeypoints(image, keypoints, { border: "bad" as never }),
+    TypeError,
+  );
+  assert.throws(
+    () => describeKeypoints(image, keypoints, { pyramid: {} as never }),
+    TypeError,
+  );
+  assert.throws(
+    () =>
+      describeKeypoints(image, keypoints, {
+        assignOrientation: "yes" as never,
+      }),
+    TypeError,
+  );
+
+  const badLevel = new KeypointSet();
+  badLevel.push(
+    keypointAt(12, 12, 4, {
+      scale: 1.6,
+      orientation: 0,
+      octave: 5,
+      layer: 0,
+    }),
+  );
+  assert.throws(() => describeKeypoints(image, badLevel), RangeError);
+
+  const badScale = new KeypointSet();
+  badScale.push(
+    keypointAt(12, 12, 4, {
+      scale: 0,
+      orientation: 0,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+  assert.throws(() => describeKeypoints(image, badScale), RangeError);
+
+  const silent = describeKeypoints(
+    image,
+    (() => {
+      const set = new KeypointSet();
+      set.push(
+        keypointAt(12, 12, 4, {
+          scale: 1.6,
+          orientation: Number.NaN,
+          octave: 0,
+          layer: 1,
+        }),
+      );
+      return set;
+    })(),
+    { assignOrientation: false },
+  );
+  assert.equal(silent.keypoints.get(0).orientation, 0);
+});
+
+test("describeKeypoints computes ORB rBRIEF descriptors", () => {
+  const image = makePyramidImage(48, 48, 99);
+  const keypoints = new KeypointSet();
+  keypoints.push(
+    keypointAt(24, 24, 6, {
+      scale: 1.6,
+      orientation: 0.4,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+  const result = describeKeypoints(image, keypoints, { kind: "orb" });
+  assert.equal(result.keypoints.size, 1);
+  assert.ok(
+    Math.abs(result.keypoints.get(0).orientation - 0.4) < 1e-6,
+  );
+  assert.ok(result.descriptors instanceof BinaryDescriptorSet);
+  const orb = result.descriptors as BinaryDescriptorSet;
+  assert.equal(orb.bits, 256);
+  assert.equal(orb.wordsPerDescriptor, 8);
+  assert.equal(orb.validate(), true);
+  assert.equal(orb.hamming(0, orb, 0), 0);
+
+  const repeated = describeKeypoints(image, keypoints, {
+    kind: "orb",
+    seed: 123,
+  });
+  assert.deepEqual(
+    (repeated.descriptors as BinaryDescriptorSet).toArray(),
+    orb.toArray(),
+  );
+
+  const brief = describeKeypoints(image, keypoints, {
+    kind: "brief",
+    seed: 0,
+  });
+  assert.notDeepEqual(
+    (brief.descriptors as BinaryDescriptorSet).toArray(),
+    orb.toArray(),
+  );
+
+  const custom = describeKeypoints(image, keypoints, {
+    kind: "orb",
+    bits: 64,
+    patchSize: 15,
+  });
+  const customOrb = custom.descriptors as BinaryDescriptorSet;
+  assert.equal(customOrb.bits, 64);
+  assert.equal(customOrb.wordsPerDescriptor, 2);
+
+  const constant = Raster.zeros(16, 16, { type: "float32" }).fill(4);
+  const constantKeypoints = new KeypointSet();
+  constantKeypoints.push(
+    keypointAt(7, 7, 1, {
+      scale: 1.6,
+      orientation: 0,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+  const zero = describeKeypoints(constant, constantKeypoints, {
+    kind: "orb",
+  });
+  assert.equal(
+    (zero.descriptors as BinaryDescriptorSet).hamming(
+      0,
+      new Uint32Array(8),
+    ),
+    0,
+  );
+});
+
+test("describeKeypoints ORB descriptors are rotation invariant", () => {
+  const size = 65;
+  const image = makePatternImage(size, size);
+  const rotatedData = new Array<number>(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      rotatedData[y * size + x] = image.get(size - 1 - x, size - 1 - y);
+    }
+  }
+  const rotated = Raster.from(size, size, rotatedData, { type: "float32" });
+  const original = new KeypointSet();
+  original.push(
+    keypointAt(32, 32, 6, {
+      scale: 2,
+      orientation: 0.5,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+  const turned = new KeypointSet();
+  turned.push(
+    keypointAt(32, 32, 6, {
+      scale: 2,
+      orientation: 0.5 - Math.PI,
+      octave: 0,
+      layer: 1,
+    }),
+  );
+  const first = describeKeypoints(image, original, {
+    kind: "orb",
+  }).descriptors as BinaryDescriptorSet;
+  const second = describeKeypoints(rotated, turned, {
+    kind: "orb",
+  }).descriptors as BinaryDescriptorSet;
+  assert.equal(first.hamming(0, second, 0), 0);
 });

@@ -17,6 +17,31 @@ export {
   BinaryDescriptorSet,
 } from "./features.ts";
 export type { Keypoint } from "./features.ts";
+export { describeKeypoints } from "./descriptors.ts";
+export type {
+  DescribeOptions,
+  DescribeResult,
+  DescriptorKind,
+} from "./descriptors.ts";
+export { LinearDescriptorIndex } from "./linear-descriptor-index.ts";
+export { RandomizedKdForest } from "./randomized-kd-forest.ts";
+export { HNSWIndex } from "./hnsw-index.ts";
+export { IVFPQIndex } from "./ivfpq-index.ts";
+export { MultiIndexHash } from "./multi-index-hash.ts";
+export { VocabularyTree } from "./vocabulary-tree.ts";
+export type {
+  DescriptorIndex,
+  DescriptorIndexStats,
+  DescriptorMatch,
+  DescriptorMetric,
+  DescriptorSearchOptions,
+  HNSWIndexOptions,
+  IVFPQIndexOptions,
+  LinearDescriptorIndexOptions,
+  MultiIndexHashOptions,
+  RandomizedKdForestOptions,
+  VocabularyTreeOptions,
+} from "./descriptor-index-types.ts";
 export type {
   BorderMode,
   BorderOptions,

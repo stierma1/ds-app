@@ -49,7 +49,9 @@ images being processed.
 - **Features.** `KeypointSet` (structure-of-arrays keypoint storage with top-K
   and spatial suppression), `DescriptorMatrix` (fixed-dimension float
   descriptors), and `BinaryDescriptorSet` (packed bit descriptors with Hamming
-  distance).
+  distance). `describeKeypoints` assigns orientations and computes SIFT or
+  RootSIFT 128-D float descriptors and BRIEF/ORB binary descriptors from
+  those containers.
 - **Descriptor indexes.** One `DescriptorIndex<T>` contract with
   `LinearDescriptorIndex` (the exact baseline), `RandomizedKdForest`
   (FLANN-style, best-bin-first search), `HNSWIndex` (hierarchical navigable
@@ -76,9 +78,10 @@ images being processed.
 **Out of scope for this part**
 
 - Pipelines and algorithms that use only one application. DoG extremum
-  detection and refinement, SIFT-style descriptor computation, census
-  transforms, RANSAC, rectification, SGM, triangulation, and two-view bundle
-  adjustment live in [A18](../applications/A18-stereo-feature-matching.md).
+  detection and refinement, census transforms, RANSAC, rectification, SGM,
+  triangulation, and two-view bundle adjustment live in
+  [A18](../applications/A18-stereo-feature-matching.md). Descriptor extraction
+  from keypoints is a reusable Part 41 building block and lives here.
 - Image codecs (PNG/JPEG decoding), colour management, and camera drivers.
   Callers supply pixel arrays.
 - Dense 3-D reconstruction structures (TSDF voxel hashing, point clouds with
@@ -191,7 +194,10 @@ a descriptor row be a `subarray` view. Operations shared by detectors:
 - adaptive non-maximal suppression (ANMS) through a Part 15 `KdTree`.
 
 Binary descriptors pack 256 bits into eight 32-bit words, and Hamming distance
-reuses Part 24's popcount.
+reuses Part 24's popcount. `describeKeypoints` turns keypoints into oriented
+copies and rows of either container: a rotated, scale-normalized 4 × 4 × 8 SIFT
+histogram (optionally RootSIFT) or BRIEF/ORB intensity comparisons. Detection
+refinement and the rest of the matching pipeline stay in A18.
 
 ### Descriptor indexes
 
@@ -309,14 +315,16 @@ such as SLAM pose graphs with landmarks.
 
 1. `Raster`, `SeparableKernel`, `SummedAreaTable`, `MonotonicWindow` /
    `slidingExtremum2D`. Everything else depends on these.
-2. `ScaleSpacePyramid`, `KeypointSet`, `DescriptorMatrix`, `BinaryDescriptorSet`.
+2. `ScaleSpacePyramid`, `KeypointSet`, `DescriptorMatrix`, `BinaryDescriptorSet`,
+   and `describeKeypoints` (orientation assignment, SIFT/RootSIFT, BRIEF, and
+   ORB).
 3. `LinearDescriptorIndex`, `RandomizedKdForest`, `MultiIndexHash`, then
-   `HNSWIndex`. A18's matching stage can ship after step 3.
+   `HNSWIndex` (implemented). A18's matching stage can ship after step 3.
 4. `CostVolume`, `SO3`/`SE3`. A18's SGM stereo can ship after step 4.
 5. `FenwickTree2D`, `SparseTable2D`, `FFTPlan2D`, `HoughAccumulator`.
-6. `GridMaxFlow`, `GridMRF`, `IVFPQIndex`, `VocabularyTree`,
-   `BlockSparseMatrix`/`SchurComplementSolver`. These give A18's optional
-   graph-cut/BP comparison and bundle adjustment.
+6. `GridMaxFlow`, `GridMRF`, `IVFPQIndex`, `VocabularyTree` (the latter two
+   implemented), `BlockSparseMatrix`/`SchurComplementSolver`. These give A18's
+   optional graph-cut/BP comparison and bundle adjustment.
 
 ## Testing plan
 
