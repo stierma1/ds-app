@@ -1,11 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  FenwickTree2D,
+  MonotonicWindow,
   Raster,
   SeparableKernel,
+  SparseTable2D,
+  SummedAreaTable,
+  slidingExtremum1D,
   slidingExtremum2D,
 } from "../../src/vision/index.ts";
 import type { BorderMode, RasterOptions } from "../../src/vision/index.ts";
+import { UnsupportedError } from "../../src/core/index.ts";
 
 function seeded(seed: number): () => number {
   let state = seed >>> 0;
@@ -159,7 +165,7 @@ test("Raster construction, layout, views, and channel views", () => {
         width: 2,
         height: 2,
         type: "uint8",
-        data: new ArrayLikeFake(),
+        data: new ArrayLikeFake() as unknown as ArrayLike<number>,
         copy: false,
       }),
     TypeError,
@@ -574,4 +580,552 @@ test("Raster integrates with the folded Part 41 extensions", () => {
   assert.ok(extremum instanceof Raster);
   assert.equal(extremum.width, 4);
   assert.equal(extremum.get(3, 2), 11);
+});
+
+function bruteBoxStats(
+  raster: Raster,
+  channel: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): { sum: number; count: number; sumSquares: number } {
+  const cx0 = Math.max(0, x0);
+  const cy0 = Math.max(0, y0);
+  const cx1 = Math.min(raster.width - 1, x1);
+  const cy1 = Math.min(raster.height - 1, y1);
+  let sum = 0;
+  let sumSquares = 0;
+  let count = 0;
+  for (let y = cy0; y <= cy1; y++) {
+    for (let x = cx0; x <= cx1; x++) {
+      const value = raster.get(x, y, channel);
+      sum += value;
+      sumSquares += value * value;
+      count++;
+    }
+  }
+  return { sum, count, sumSquares };
+}
+
+test("SummedAreaTable queries match brute force for random and degenerate shapes", () => {
+  const shapes: Array<[number, number, number]> = [
+    [1, 1, 1],
+    [1, 5, 1],
+    [5, 1, 1],
+    [4, 3, 2],
+    [7, 6, 1],
+  ];
+  const random = seeded(99);
+  for (const [width, height, channels] of shapes) {
+    const raster = makeRaster(width, height, channels, width * 31 + height * 7, "float64");
+    for (let channel = 0; channel < channels; channel++) {
+      const sat = new SummedAreaTable(raster, { channel, squared: true });
+      assert.equal(sat.width, width);
+      assert.equal(sat.height, height);
+      assert.equal(sat.hasSquared, true);
+      assert.equal(sat.validate(), true);
+      for (let trial = 0; trial < 30; trial++) {
+        const x0 = Math.floor(random() * (width + 4)) - 2;
+        const y0 = Math.floor(random() * (height + 4)) - 2;
+        const x1 = x0 + Math.floor(random() * (width + 3)) - 1;
+        const y1 = y0 + Math.floor(random() * (height + 3)) - 1;
+        const expected = bruteBoxStats(raster, channel, x0, y0, x1, y1);
+        assert.ok(Math.abs(sat.sum(x0, y0, x1, y1) - expected.sum) < 1e-9);
+        assert.ok(
+          Math.abs(sat.sumSquares(x0, y0, x1, y1) - expected.sumSquares) < 1e-9,
+        );
+        if (expected.count === 0) {
+          assert.throws(() => sat.mean(x0, y0, x1, y1), RangeError);
+          assert.throws(() => sat.variance(x0, y0, x1, y1), RangeError);
+        } else {
+          const mean = expected.sum / expected.count;
+          const variance = Math.max(
+            0,
+            expected.sumSquares / expected.count - mean * mean,
+          );
+          assert.ok(Math.abs(sat.mean(x0, y0, x1, y1) - mean) < 1e-9);
+          assert.ok(
+            Math.abs(sat.variance(x0, y0, x1, y1) - variance) < 1e-9,
+          );
+        }
+      }
+    }
+  }
+  const raster = makeRaster(4, 3, 1, 1234, "float64");
+  const plain = new SummedAreaTable(raster);
+  assert.equal(plain.hasSquared, false);
+  assert.throws(() => plain.sumSquares(0, 0, 1, 1), UnsupportedError);
+  assert.throws(() => plain.variance(0, 0, 1, 1), UnsupportedError);
+  assert.equal(plain.sum(-10, -10, -1, -1), 0);
+  assert.equal(plain.sum(0, 0, -1, 0), 0);
+  assert.equal(plain.sum(-5, -5, 100, 100), plain.sum(0, 0, 3, 2));
+  assert.throws(() => plain.sum(0.5, 0, 1, 1), TypeError);
+  assert.throws(() => plain.sum(0, 0, NaN, 1), TypeError);
+  assert.throws(() => plain.mean(10, 10, 20, 20), RangeError);
+  assert.throws(() => new SummedAreaTable(raster, { channel: 1 }), RangeError);
+  assert.throws(
+    () => new SummedAreaTable(raster, { squared: 1 as never }),
+    TypeError,
+  );
+  assert.throws(() => new SummedAreaTable(raster, { channel: 0.5 }), TypeError);
+
+  const corrupted = new SummedAreaTable(raster, { squared: true });
+  (corrupted as unknown as { _integral: Float64Array })._integral[3] += 1;
+  assert.notEqual(corrupted.validate(), true);
+  const corruptedSquares = new SummedAreaTable(raster, { squared: true });
+  (corruptedSquares as unknown as { _squaredIntegral: Float64Array })._squaredIntegral[3] += 1;
+  assert.notEqual(corruptedSquares.validate(), true);
+
+  const parsed = JSON.parse(corruptedSquares.serialize());
+  assert.equal(parsed.type, "SummedAreaTable");
+  assert.equal(parsed.version, 1);
+  assert.equal(parsed.squared, true);
+  const restored = SummedAreaTable.deserialize(parsed);
+  assert.equal(restored.validate(), true);
+  assert.equal(restored.sum(1, 1, 2, 2), corruptedSquares.sum(1, 1, 2, 2));
+  assert.equal(restored.variance(0, 0, 3, 2), 0 + corruptedSquares.variance(0, 0, 3, 2));
+  assert.throws(
+    () =>
+      SummedAreaTable.deserialize({
+        type: "SummedAreaTable",
+        version: 1,
+        width: 2,
+        height: 2,
+        squared: false,
+        values: [1],
+      }),
+    TypeError,
+  );
+  assert.throws(
+    () =>
+      SummedAreaTable.deserialize({
+        type: "SummedAreaTable",
+        version: 1,
+        width: 1,
+        height: 1,
+        values: [1],
+      }),
+    TypeError,
+  );
+  assert.throws(
+    () => SummedAreaTable.deserialize({ type: "Other", version: 1 }),
+    TypeError,
+  );
+});
+
+test("SummedAreaTable.boxFilter matches direct bordered box means", () => {
+  const source = makeRaster(5, 4, 2, 4321, "float64");
+  const modes: BorderMode[] = ["constant", "clamp", "reflect", "reflect101", "wrap"];
+  const radii: Array<[number, number | undefined]> = [
+    [0, undefined],
+    [1, undefined],
+    [2, undefined],
+    [1, 2],
+    [4, 5],
+  ];
+  for (const mode of modes) {
+    for (const borderValue of mode === "constant" ? [0, 2.5] : [0]) {
+      const sat = new SummedAreaTable(source, { channel: 1 });
+      for (const [radiusX, radiusYOption] of radii) {
+        const radiusY = radiusYOption === undefined ? radiusX : radiusYOption;
+        const filtered = sat.boxFilter(radiusX, radiusYOption, {
+          border: mode,
+          borderValue,
+        });
+        assert.ok(filtered instanceof Raster);
+        assert.equal(filtered.width, source.width);
+        assert.equal(filtered.height, source.height);
+        assert.equal(filtered.channels, 1);
+        const area = (2 * radiusX + 1) * (2 * radiusY + 1);
+        for (let y = 0; y < source.height; y++) {
+          for (let x = 0; x < source.width; x++) {
+            let total = 0;
+            for (let dy = -radiusY; dy <= radiusY; dy++) {
+              for (let dx = -radiusX; dx <= radiusX; dx++) {
+                total += referenceAt(
+                  source,
+                  x + dx,
+                  y + dy,
+                  1,
+                  mode,
+                  borderValue,
+                );
+              }
+            }
+            const expected = total / area;
+            const actual = filtered.get(x, y, 0);
+            assert.ok(
+              Math.abs(actual - expected) < 1e-4,
+              `mode=${mode} border=${borderValue} r=${radiusX},${radiusY} (${x},${y}): ${actual} vs ${expected}`,
+            );
+          }
+        }
+      }
+    }
+  }
+  const sat = new SummedAreaTable(source);
+  const defaultRadius = sat.boxFilter(1);
+  const explicitRadius = sat.boxFilter(1, 1);
+  for (let y = 0; y < source.height; y++) {
+    for (let x = 0; x < source.width; x++) {
+      assert.equal(defaultRadius.get(x, y), explicitRadius.get(x, y));
+    }
+  }
+  assert.throws(() => sat.boxFilter(-1), RangeError);
+  assert.throws(() => sat.boxFilter(1.5), TypeError);
+  assert.throws(() => sat.boxFilter(1, -1), RangeError);
+  assert.throws(() => sat.boxFilter(1, 1, { border: "bad" as never }), TypeError);
+  assert.throws(() => sat.boxFilter(1, 1, { borderValue: NaN }), TypeError);
+});
+
+test("SummedAreaTable constructor copies source values", () => {
+  const backing = new Float64Array([1, 2, 3, 4]);
+  const raster = new Raster({
+    width: 2,
+    height: 2,
+    type: "float64",
+    data: backing,
+    copy: false,
+  });
+  const sat = new SummedAreaTable(raster);
+  backing[0] = 100;
+  assert.equal(sat.sum(0, 0, 1, 1), 10);
+  assert.equal(sat.validate(), true);
+});
+
+test("FenwickTree2D matches brute force updates and queries", () => {
+  const random = seeded(777);
+  const width = 5;
+  const height = 4;
+  const values = new Float64Array(width * height);
+  for (let index = 0; index < values.length; index++) {
+    values[index] = Math.round((random() * 20 - 10) * 4) / 4;
+  }
+  const raster = Raster.from(width, height, values, { type: "float64" });
+  const tree = FenwickTree2D.from(raster);
+  assert.equal(tree.width, width);
+  assert.equal(tree.height, height);
+  assert.equal(tree.validate(), true);
+  const model = Array.from(values);
+  const expectedPrefix = (x: number, y: number): number => {
+    let total = 0;
+    for (let cy = 0; cy <= y; cy++) {
+      for (let cx = 0; cx <= x; cx++) {
+        total += model[cy * width + cx]!;
+      }
+    }
+    return total;
+  };
+  const expectedRange = (x0: number, y0: number, x1: number, y1: number): number => {
+    let total = 0;
+    for (let cy = y0; cy <= y1; cy++) {
+      for (let cx = x0; cx <= x1; cx++) {
+        total += model[cy * width + cx]!;
+      }
+    }
+    return total;
+  };
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      assert.ok(Math.abs(tree.prefix(x, y) - expectedPrefix(x, y)) < 1e-9);
+      assert.ok(Math.abs(tree.get(x, y) - model[y * width + x]!) < 1e-9);
+    }
+  }
+  for (let trial = 0; trial < 30; trial++) {
+    const x0 = Math.floor(random() * width);
+    const y0 = Math.floor(random() * height);
+    const x1 = x0 + Math.floor(random() * (width - x0));
+    const y1 = y0 + Math.floor(random() * (height - y0));
+    assert.ok(
+      Math.abs(tree.rangeSum(x0, y0, x1, y1) - expectedRange(x0, y0, x1, y1)) < 1e-9,
+    );
+  }
+  for (let step = 0; step < 15; step++) {
+    const x = Math.floor(random() * width);
+    const y = Math.floor(random() * height);
+    const delta = Math.round((random() * 10 - 5) * 4) / 4;
+    tree.update(x, y, delta);
+    model[y * width + x] = model[y * width + x]! + delta;
+  }
+  for (let step = 0; step < 5; step++) {
+    const x = Math.floor(random() * width);
+    const y = Math.floor(random() * height);
+    const value = Math.round((random() * 20 - 10) * 4) / 4;
+    tree.set(x, y, value);
+    model[y * width + x] = value;
+  }
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      assert.ok(Math.abs(tree.get(x, y) - model[y * width + x]!) < 1e-9);
+    }
+  }
+  assert.equal(tree.validate(), true);
+  const restored = FenwickTree2D.deserialize<number>(tree.serialize());
+  assert.equal(restored.validate(), true);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      assert.ok(Math.abs(restored.get(x, y) - tree.get(x, y)) < 1e-9);
+    }
+  }
+  const plain = new FenwickTree2D<number>({
+    width: 2,
+    height: 2,
+    add: (a, b) => a + b,
+  });
+  assert.throws(() => plain.rangeSum(0, 0, 1, 1), UnsupportedError);
+  assert.throws(() => plain.get(0, 0), UnsupportedError);
+  assert.throws(() => plain.set(0, 0, 1), UnsupportedError);
+  assert.throws(() => tree.update(0, 0, NaN), TypeError);
+  assert.throws(() => tree.update(width, 0, 1), RangeError);
+  assert.throws(() => tree.prefix(-2, 0), RangeError);
+  const corrupted = FenwickTree2D.from(raster);
+  (corrupted as unknown as { _tree: number[] })._tree[5] =
+    (corrupted as unknown as { _tree: number[] })._tree[5]! + 1;
+  assert.notEqual(corrupted.validate(), true);
+});
+
+test("SparseTable2D min/max queries and arg queries match brute force", () => {
+  for (const operation of ["min", "max"] as const) {
+    for (const [width, height] of [
+      [1, 1],
+      [1, 6],
+      [6, 1],
+      [5, 4],
+    ] as const) {
+      const raster = makeRaster(width, height, 1, width * 101 + height * 17, "float64");
+      const table = new SparseTable2D(raster, { operation });
+      assert.equal(table.operation, operation);
+      assert.equal(table.validate(), true);
+      for (let y0 = 0; y0 < height; y0++) {
+        for (let y1 = y0; y1 < height; y1++) {
+          for (let x0 = 0; x0 < width; x0++) {
+            for (let x1 = x0; x1 < width; x1++) {
+              let bestValue = raster.get(x0, y0);
+              let bestX = x0;
+              let bestY = y0;
+              for (let y = y0; y <= y1; y++) {
+                for (let x = x0; x <= x1; x++) {
+                  const value = raster.get(x, y);
+                  const better =
+                    operation === "min" ? value < bestValue : value > bestValue;
+                  if (better) {
+                    bestValue = value;
+                    bestX = x;
+                    bestY = y;
+                  }
+                }
+              }
+              assert.equal(table.query(x0, y0, x1, y1), bestValue);
+              const arg = table.argQuery(x0, y0, x1, y1);
+              assert.equal(arg[1] * width + arg[0], bestY * width + bestX);
+            }
+          }
+        }
+      }
+      const restored = SparseTable2D.deserialize(table.serialize());
+      assert.equal(restored.operation, operation);
+      assert.equal(restored.validate(), true);
+      assert.equal(restored.query(0, 0, width - 1, height - 1), table.query(0, 0, width - 1, height - 1));
+      assert.throws(() => table.query(-1, 0, 0, 0), RangeError);
+      assert.throws(() => table.query(0, 0, width, 0), RangeError);
+      assert.throws(() => table.query(0.5, 0, 0, 0), TypeError);
+      const corrupted = new SparseTable2D(raster, { operation });
+      const levels = (corrupted as unknown as { _levels: Array<{ values: Float64Array }> })._levels;
+      levels[0]!.values[0] = (levels[0]!.values[0] ?? 0) + 12345;
+      assert.notEqual(corrupted.validate(), true);
+    }
+  }
+  assert.throws(
+    () => new SparseTable2D(makeRaster(2, 2, 1, 1), { operation: "bad" as never }),
+    TypeError,
+  );
+});
+
+test("MonotonicWindow matches a naive window including ties", () => {
+  const random = seeded(2024);
+  for (const operation of ["min", "max"] as const) {
+    for (const capacity of [1, 3, 7]) {
+      const window = new MonotonicWindow<number>({ capacity, operation });
+      const stream: number[] = [];
+      assert.equal(window.capacity, capacity);
+      assert.equal(window.length, 0);
+      assert.equal(window.extremum(), undefined);
+      assert.equal(window.argExtremum(), undefined);
+      for (let step = 0; step < 40; step++) {
+        const value = Math.floor(random() * 5);
+        stream.push(value);
+        const pushed = window.push(value);
+        const activeStart = Math.max(0, stream.length - capacity);
+        let extreme = stream[activeStart]!;
+        for (let index = activeStart + 1; index < stream.length; index++) {
+          const candidate = stream[index]!;
+          if (operation === "min" ? candidate <= extreme : candidate >= extreme) {
+            extreme = candidate;
+          }
+        }
+        let arg = activeStart;
+        for (let index = activeStart; index < stream.length; index++) {
+          if (stream[index] === extreme) {
+            arg = index;
+          }
+        }
+        assert.equal(pushed, extreme);
+        assert.equal(window.extremum(), extreme);
+        assert.equal(window.argExtremum(), arg);
+        assert.equal(window.length, Math.min(stream.length, capacity));
+        assert.equal(window.validate(), true);
+      }
+      const restored = MonotonicWindow.deserialize<number>(window.serialize());
+      assert.equal(restored.validate(), true);
+      assert.equal(restored.extremum(), window.extremum());
+      assert.equal(restored.argExtremum(), window.argExtremum());
+      assert.equal(restored.length, window.length);
+      window.clear();
+      assert.equal(window.length, 0);
+      assert.equal(window.extremum(), undefined);
+      assert.equal(window.push(5), 5);
+      assert.equal(window.argExtremum(), 0);
+      assert.equal(window.validate(), true);
+    }
+  }
+  assert.throws(() => new MonotonicWindow({ capacity: 0 }), RangeError);
+  assert.throws(() => new MonotonicWindow({ capacity: 1.5 }), TypeError);
+  assert.throws(
+    () => new MonotonicWindow({ capacity: 2, operation: "bad" as never }),
+    TypeError,
+  );
+  assert.throws(
+    () => MonotonicWindow.deserialize({ type: "MonotonicWindow", version: 1, capacity: 2, operation: "min", nextIndex: 0, entries: [[0]] }),
+    TypeError,
+  );
+});
+
+function referenceSliding1D(
+  values: ArrayLike<number>,
+  window: number,
+  operation: "min" | "max",
+  mode: BorderMode,
+  borderValue: number | undefined,
+): Float64Array {
+  const n = values.length;
+  const result = new Float64Array(n);
+  const left = Math.floor(window / 2);
+  const identity =
+    borderValue === undefined
+      ? operation === "min"
+        ? Number.POSITIVE_INFINITY
+        : Number.NEGATIVE_INFINITY
+      : borderValue;
+  for (let i = 0; i < n; i++) {
+    let best =
+      operation === "min"
+        ? Number.POSITIVE_INFINITY
+        : Number.NEGATIVE_INFINITY;
+    for (let k = 0; k < window; k++) {
+      const index = i - left + k;
+      let value: number;
+      if (index >= 0 && index < n) {
+        value = values[index]!;
+      } else if (mode === "constant") {
+        value = identity;
+      } else {
+        value = values[referenceBorderIndex(index, n, mode)]!;
+      }
+      best =
+        operation === "min" ? Math.min(best, value) : Math.max(best, value);
+    }
+    result[i] = best;
+  }
+  return result;
+}
+
+test("slidingExtremum1D and slidingExtremum2D match direct scans for every border mode", () => {
+  const modes: BorderMode[] = ["constant", "clamp", "reflect", "reflect101", "wrap"];
+  const values = [3, -1, 4, 1, 5, -2, 2, 0, 7];
+  for (const operation of ["min", "max"] as const) {
+    for (const window of [1, 2, 3, 4, 11]) {
+      for (const mode of modes) {
+        for (const borderValue of mode === "constant" ? [undefined, 6] : [undefined]) {
+          const actual = slidingExtremum1D(values, window, operation, {
+            border: mode,
+            borderValue,
+          });
+          const expected = referenceSliding1D(
+            values,
+            window,
+            operation,
+            mode,
+            borderValue,
+          );
+          assert.deepEqual(Array.from(actual), Array.from(expected));
+        }
+      }
+    }
+  }
+  assert.throws(() => slidingExtremum1D(values, 0, "min"), RangeError);
+  assert.throws(() => slidingExtremum1D(values, 2, "bad" as never), TypeError);
+  assert.throws(() => slidingExtremum1D(values, 2, "min", { borderValue: NaN }), TypeError);
+  assert.throws(() => slidingExtremum1D([1, NaN], 1, "min"), TypeError);
+
+  const raster = makeRaster(5, 4, 2, 31415, "float64");
+  for (const operation of ["min", "max"] as const) {
+    for (const [windowX, windowY] of [
+      [1, 1],
+      [2, 3],
+      [3, 2],
+      [7, 6],
+    ] as const) {
+      for (const mode of modes) {
+        for (const borderValue of mode === "constant" ? [undefined, 4] : [undefined]) {
+          const actual = slidingExtremum2D(raster, windowX, windowY, operation, {
+            border: mode,
+            borderValue,
+          });
+          assert.equal(actual.width, raster.width);
+          assert.equal(actual.height, raster.height);
+          assert.equal(actual.channels, raster.channels);
+          const leftX = Math.floor(windowX / 2);
+          const leftY = Math.floor(windowY / 2);
+          const identity =
+            borderValue === undefined
+              ? operation === "min"
+                ? Number.POSITIVE_INFINITY
+                : Number.NEGATIVE_INFINITY
+              : borderValue;
+          for (let y = 0; y < raster.height; y++) {
+            for (let x = 0; x < raster.width; x++) {
+              for (let channel = 0; channel < raster.channels; channel++) {
+                let best =
+                  operation === "min"
+                    ? Number.POSITIVE_INFINITY
+                    : Number.NEGATIVE_INFINITY;
+                for (let ky = 0; ky < windowY; ky++) {
+                  for (let kx = 0; kx < windowX; kx++) {
+                    const sx = x - leftX + kx;
+                    const sy = y - leftY + ky;
+                    let value: number;
+                    if (sx >= 0 && sx < raster.width && sy >= 0 && sy < raster.height) {
+                      value = raster.get(sx, sy, channel);
+                    } else if (mode === "constant") {
+                      value = identity;
+                    } else {
+                      value = referenceAt(raster, sx, sy, channel, mode, 0);
+                    }
+                    best =
+                      operation === "min"
+                        ? Math.min(best, value)
+                        : Math.max(best, value);
+                  }
+                }
+                assert.equal(actual.get(x, y, channel), best);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.throws(() => slidingExtremum2D(raster, 0, 1, "min"), RangeError);
+  assert.throws(() => slidingExtremum2D(raster, 1, 1, "bad" as never), TypeError);
 });

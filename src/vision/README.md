@@ -1,6 +1,7 @@
 # `ds-app/vision`
 
-Part 41 vision data structures. The raster and filtering layer is implemented:
+Part 41 vision data structures. The raster, filtering, and window-query layer is
+implemented:
 
 - `Raster` — a typed, strided, multi-channel 2-D pixel buffer. A raster is a
   typed array plus an offset, row stride, pixel stride, and channel stride. The
@@ -58,9 +59,32 @@ Gaussian taps are normalized to sum to 1; derivative taps sum to 0. Even or
 empty tap arrays throw `RangeError`. Output defaults to `float32` with the same
 shape; `out` may alias the source.
 
+## SummedAreaTable
+
+```ts
+import { Raster, SummedAreaTable } from 'ds-app/vision';
+
+const image = Raster.from(3, 3, [1, 2, 3, 4, 5, 6, 7, 8, 9], { type: 'float64' });
+const sat = new SummedAreaTable(image, { squared: true });
+sat.sum(0, 0, 1, 1);       // 12 in O(1)
+sat.mean(0, 0, 2, 2);      // 5
+sat.variance(0, 0, 2, 2);  // population variance in O(1)
+sat.boxFilter(1, 1, { border: 'clamp' });
+```
+
+`SummedAreaTable` builds a zero-guarded `Float64Array` integral image, plus a
+second table when `squared: true`. Inclusive box queries are clamped to the
+image; empty intersections return `0` from `sum` and throw `RangeError` from
+`mean` and `variance`. `sumSquares` and `variance` throw `UnsupportedError`
+without `squared: true`. `boxFilter` computes the centered `(2r_x + 1) × (2r_y
++ 1)` mean for every pixel in `O(N)` time: `'constant'` and `'clamp'` modes are
+evaluated directly from the table, and the reflection and wrap modes use a
+padded table. Serialization stores the selected source channel and rebuilds the
+table; `validate()` recomputes it and compares entry by entry.
+
 ## Planned Part 41 structures
 
-`SummedAreaTable`, `ScaleSpacePyramid`, keypoint and descriptor stores,
+`ScaleSpacePyramid`, keypoint and descriptor stores,
 `DescriptorIndex<T>` implementations, `VocabularyTree`, `CostVolume`,
 `GridMaxFlow`, `GridMRF`, `HoughAccumulator`, `SO3`, `SE3`,
 `BlockSparseMatrix`, and `SchurComplementSolver` remain proposed in

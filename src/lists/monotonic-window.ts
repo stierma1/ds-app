@@ -268,9 +268,11 @@ export function slidingExtremum1D(
   const resolvedOperation = assertOperation(operation);
   const mode = resolveBorderMode(options.border);
   const borderValue =
-    mode === "constant"
+    options.borderValue !== undefined
       ? resolveBorderValue(options, resolvedOperation)
-      : 0;
+      : mode === "constant"
+        ? resolveBorderValue(options, resolvedOperation)
+        : 0;
   if (options.out !== undefined) {
     if (!(options.out instanceof Float64Array)) {
       throw new TypeError("out must be a Float64Array");

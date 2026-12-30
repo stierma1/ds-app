@@ -7,6 +7,8 @@ export type {
   GaussianKernelOptions,
   SeparableKernelApplyOptions,
 } from "./separable-kernel.ts";
+export { SummedAreaTable } from "./summed-area-table.ts";
+export type { SummedAreaTableOptions } from "./summed-area-table.ts";
 export type {
   BorderMode,
   BorderOptions,
