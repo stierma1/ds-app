@@ -26,12 +26,13 @@ integration with dense output, step-size controllers, and event detection) are
 implemented in `ds-app/calculus`. The Part 41 folded extensions
 (`FenwickTree2D` and `SparseTable2D` in `ds-app/interval-trees`, `MonotonicWindow`
 and `slidingExtremum1D`/`slidingExtremum2D` in `ds-app/lists`, and `FFTPlan2D` in
-`ds-app/numeric`) are implemented. The rest of the Part 41 vision extension
-(typed rasters, scale space, descriptor indexes, stereo cost volumes, grid graph
-cuts, and SO(3)/SE(3)), a Part 42 reconstruction extension (point clouds, TSDF
-voxel hashing, meshes with marching cubes, ICP, and the five-point essential
-solver), and their first application, A18 (stereo vision and feature matching),
-are proposed and documented but not yet implemented.
+`ds-app/numeric`) are implemented, and the Part 41 raster and filtering layer
+(`Raster` and `SeparableKernel` in `ds-app/vision`) is implemented. The rest of
+the Part 41 vision extension (scale space, descriptor indexes, stereo cost
+volumes, grid graph cuts, and SO(3)/SE(3)), a Part 42 reconstruction extension
+(point clouds, TSDF voxel hashing, meshes with marching cubes, ICP, and the
+five-point essential solver), and their first application, A18 (stereo vision
+and feature matching), are proposed and documented but not yet implemented.
 
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
@@ -183,7 +184,7 @@ Every ordered tree passes one shared ordered-map conformance suite.
 |---|--------|----------|
 | 39 | `numeric` | Matrix containers sharing one `NumericMatrix` contract: `DenseMatrix`/`DenseMatrixView`/`DenseVector`, `BandedMatrix`, canonical CSR/CSC `SparseMatrix` and `SparseMatrixBuilder`, `SymmetricMatrix` (dense and banded), structured `DiagonalMatrix`, `PermutationMatrix`, `ToeplitzMatrix`, `HankelMatrix`, `CirculantMatrix`, `VandermondeMatrix`, and `LowRankMatrix`. Reusable decompositions: `LUFactorization`, `CholeskyFactorization`, `QRFactorization`, `SVDFactorization`, `SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen`, plus `KrylovSubspace` (Arnoldi/Lanczos, Ritz pairs, GMRES state) and the `Complex` value type. Polynomials and multipoint evaluation: `Polynomial`, `ChebyshevSeries`, and `SubproductTree`. Root finding: `SturmSequence`, closed-form quadratics, `aberth`, `durandKerner`, balanced companion-matrix + Schur roots, `bairstow`, `polynomialRoots`, and scalar `bisection`, `brent`, `ridders`, `secant`, `newton`, and `halley`. Sparse iterative solvers: `ConjugateGradient`, restarted `GMRES`, `BiCGSTAB`, `JacobiPreconditioner`, and solve reports. Quadrature: `GaussLegendreRule`, `GaussKronrodRule`, `AdaptiveQuadrature`. ODEs: `RK4Integrator`, `DormandPrinceIntegrator`, `ImplicitEulerIntegrator`. See [`src/numeric/README.md`](./src/numeric/README.md). |
 | 40 | `calculus` | Differentiation, integration, and ODE layer: `Dual`, truncated `TaylorSeries` jets, `FiniteDifferenceStencil`, `FiniteDifferencePlan`, `RichardsonTable`, `SpectralDerivative`, `SampledCurve`, `CumulativeIntegral`, unified `QuadratureRule` implementations (`GaussLegendreRule`, `GaussKronrodRule`, `NewtonCotesRule`), `CompositeQuadrature`, `RombergTable`, `SampledIntegration`, heap-driven `AdaptiveQuadrature`, reusable `ButcherTableau` data with named explicit/implicit tableaux, `RungeKuttaIntegrator`, `ImplicitRungeKutta`, `ODEProblem`, `ODESolution`, `DenseOutput`, `StepSizeController`, and `EventDetector`/`ODEEventRecord`. See [`src/calculus/README.md`](./src/calculus/README.md). |
-| 41 | `vision` (proposed) | Planned vision layer: `Raster`, `SeparableKernel`, `SummedAreaTable`, `ScaleSpacePyramid`, `KeypointSet`, `DescriptorMatrix`, `BinaryDescriptorSet`, the `DescriptorIndex<T>` family (`LinearDescriptorIndex`, `RandomizedKdForest`, `HNSWIndex`, `IVFPQIndex`, `MultiIndexHash`), `VocabularyTree`, `CostVolume`, `GridMaxFlow`, `GridMRF`, `HoughAccumulator`, `SO3`, `SE3`, `BlockSparseMatrix`, and `SchurComplementSolver`; plus `FenwickTree2D`/`SparseTable2D` (Part 17), `FFTPlan2D` (Part 39), and `MonotonicWindow` (Part 1). Not yet implemented; see [`docs/api/41-vision.md`](./docs/api/41-vision.md). |
+| 41 | `vision` | Implemented raster layer: `Raster` (typed, strided, multi-channel, zero-copy views, border modes, interpolated sampling) and `SeparableKernel` (Gaussian, derivative, box, Sobel, and Scharr kernels), plus re-exports of `FenwickTree2D`/`SparseTable2D` (Part 17), `FFTPlan2D` (Part 39), and `MonotonicWindow`/`slidingExtremum1D`/`slidingExtremum2D` (Part 1). Planned: `SummedAreaTable`, `ScaleSpacePyramid`, `KeypointSet`, `DescriptorMatrix`, `BinaryDescriptorSet`, the `DescriptorIndex<T>` family (`LinearDescriptorIndex`, `RandomizedKdForest`, `HNSWIndex`, `IVFPQIndex`, `MultiIndexHash`), `VocabularyTree`, `CostVolume`, `GridMaxFlow`, `GridMRF`, `HoughAccumulator`, `SO3`, `SE3`, `BlockSparseMatrix`, and `SchurComplementSolver`. See [`docs/api/41-vision.md`](./docs/api/41-vision.md). |
 | 42 | `reconstruction` (proposed) | Planned 3-D layer: `PinholeCamera`, `PointCloud` (downsampling, PCA normals with MST orientation, outlier removal), `DenseVoxelGrid`, `VoxelBlockHash`, `traverseVoxels`, `TSDFVolume` (integrate, raycast, extract), `TriangleMesh`, `HalfEdgeMesh`, `marchingCubes`, `smoothMesh`, `RegistrationTarget`/`icp`/`projectiveIcp`/`alignPoints`, the `MinimalSolver<M>` contract with `fivePointEssential` and `sevenPointFundamental`, `decomposeEssential`, `selectPoseByCheirality`, `triangulate`, and PLY I/O. Not yet implemented; see [`docs/api/42-reconstruction.md`](./docs/api/42-reconstruction.md). |
 
 `core` (`ds-app/core`) holds the shared comparators, iterator helpers, error
@@ -516,15 +517,17 @@ order.
 
 ## Parts 41 and 42 — vision and reconstruction extensions (proposed)
 
-**Part 41 — `vision`** is a proposed extension for computer-vision data
-structures. It is specified in [`docs/api/41-vision.md`](./docs/api/41-vision.md)
-and motivated in the [Part 41 proposal](./docs/proposals/41-vision.md). Its
-folded extensions listed below are implemented in their home modules; the
-`vision` module itself is not yet implemented:
+**Part 41 — `vision`** is an extension for computer-vision data structures.
+It is specified in [`docs/api/41-vision.md`](./docs/api/41-vision.md) and
+motivated in the [Part 41 proposal](./docs/proposals/41-vision.md). The raster
+and filtering layer is implemented in `ds-app/vision`; its folded extensions
+listed below are implemented in their home modules and re-exported from
+`ds-app/vision`:
 
 - **Rasters and filtering:** `Raster` (typed, strided, multi-channel, with
   zero-copy views, border modes, and interpolated sampling) and
-  `SeparableKernel` (Gaussian, derivative, box, Sobel, and Scharr kernels).
+  `SeparableKernel` (Gaussian, derivative, box, Sobel, and Scharr kernels), both
+  implemented.
 - **Window queries:** `SummedAreaTable` for O(1) box sums, means, and variances;
   `FenwickTree2D` and `SparseTable2D` (folded into Part 17); `MonotonicWindow`
   and window-size-independent `slidingExtremum2D` (folded into Part 1); and

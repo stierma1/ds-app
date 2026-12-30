@@ -315,6 +315,20 @@ export * from "./succinct/index.ts";
 export * from "./suffix/index.ts";
 export * from "./trees/index.ts";
 export * from "./tries/index.ts";
+export {
+  Raster,
+  SeparableKernel,
+} from "./vision/index.ts";
+export type {
+  BorderMode,
+  BorderOptions,
+  GaussianKernelOptions,
+  Interpolation,
+  PixelArray,
+  PixelType,
+  RasterOptions,
+  SeparableKernelApplyOptions,
+} from "./vision/index.ts";
 export * from "./applications/ip-router/index.ts";
 export * from "./applications/packet-classifier/index.ts";
 export * from "./applications/web-graph/index.ts";

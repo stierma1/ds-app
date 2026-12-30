@@ -104,14 +104,14 @@ const BORDER_MODES: readonly BorderMode[] = [
   "wrap",
 ];
 
-const TYPE_RANGES: Record<string, readonly [number, number]> = {
+export const TYPE_RANGES: Record<string, readonly [number, number]> = {
   uint8: [0, 255],
   uint16: [0, 65535],
   int16: [-32768, 32767],
   int32: [-2147483648, 2147483647],
 };
 
-function assertPositiveInteger(value: unknown, name: string): number {
+export function assertPositiveInteger(value: unknown, name: string): number {
   if (typeof value !== "number" || !Number.isInteger(value)) {
     throw new TypeError(`${name} must be an integer`);
   }
@@ -121,7 +121,7 @@ function assertPositiveInteger(value: unknown, name: string): number {
   return value;
 }
 
-function assertNonNegativeInteger(value: unknown, name: string): number {
+export function assertNonNegativeInteger(value: unknown, name: string): number {
   if (typeof value !== "number" || !Number.isInteger(value)) {
     throw new TypeError(`${name} must be an integer`);
   }
@@ -131,7 +131,7 @@ function assertNonNegativeInteger(value: unknown, name: string): number {
   return value;
 }
 
-function assertPixelType(value: unknown): PixelType {
+export function assertPixelType(value: unknown): PixelType {
   if (typeof value !== "string" || !PIXEL_TYPES.includes(value as PixelType)) {
     throw new TypeError("pixel type is invalid");
   }
@@ -181,7 +181,7 @@ export function resolveBorderIndex(
   return value < size ? value : period - value;
 }
 
-function allocatePixelArray(type: PixelType, length: number): PixelArray {
+export function allocatePixelArray(type: PixelType, length: number): PixelArray {
   switch (type) {
     case "uint8":
       return new Uint8Array(length);
@@ -198,11 +198,11 @@ function allocatePixelArray(type: PixelType, length: number): PixelArray {
   }
 }
 
-function isIntegerType(type: PixelType): boolean {
+export function isIntegerType(type: PixelType): boolean {
   return type !== "float32" && type !== "float64";
 }
 
-function checkStoredValue(type: PixelType, value: number, name: string): void {
+export function checkStoredValue(type: PixelType, value: number, name: string): void {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new TypeError(`${name} must be a finite number`);
   }
@@ -218,7 +218,7 @@ function checkStoredValue(type: PixelType, value: number, name: string): void {
   }
 }
 
-function roundHalfToEven(value: number): number {
+export function roundHalfToEven(value: number): number {
   const floor = Math.floor(value);
   const difference = value - floor;
   if (difference > 0.5) {

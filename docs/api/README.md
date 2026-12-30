@@ -51,7 +51,7 @@ static `deserialize(json): T`.
 | 38 | [Online Dictionary Structures](./38-online-dictionaries.md) | `StringDictionary<V>` | `ds-app/online-dictionaries` |
 | 39 | [Numeric](./39-numeric.md) | `NumericMatrix` | `ds-app/numeric` |
 | 40 | [Calculus](./40-calculus.md) | `Dual`, `TaylorSeries`, `FiniteDifferencePlan`, `RichardsonTable`, `SpectralDerivative`, `SampledCurve`, `CumulativeIntegral`, `QuadratureRule`, `CompositeQuadrature`, `RombergTable`, `SampledIntegration`, `ButcherTableau`, `RungeKuttaIntegrator`, `ImplicitRungeKutta`, `ODEProblem`, `ODESolution`, `DenseOutput`, `StepSizeController`, `EventDetector` | `ds-app/calculus` |
-| 41 | [Vision](./41-vision.md) (proposed) | `Raster`, `ScaleSpacePyramid`, `DescriptorIndex<T>`, `CostVolume`, `GridMaxFlow`, `GridMRF`, `SE3` | `ds-app/vision` (planned) |
+| 41 | [Vision](./41-vision.md) (partially implemented) | `Raster`, `SeparableKernel`, `ScaleSpacePyramid`, `DescriptorIndex<T>`, `CostVolume`, `GridMaxFlow`, `GridMRF`, `SE3` | `ds-app/vision` |
 | 42 | [Reconstruction](./42-reconstruction.md) (proposed) | `PointCloud`, `VoxelBlockHash`, `TSDFVolume`, `TriangleMesh`, `HalfEdgeMesh`, `icp`, `MinimalSolver<M>` (`fivePointEssential`) | `ds-app/reconstruction` (planned) |
 
 Parts 1 through 24 follow the Handbook's first 24 structure chapters; Parts 25

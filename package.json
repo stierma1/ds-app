@@ -177,6 +177,10 @@
       "types": "./dist/types/tries/index.d.ts",
       "default": "./dist/tries/index.js"
     },
+    "./vision": {
+      "types": "./dist/types/vision/index.d.ts",
+      "default": "./dist/vision/index.js"
+    },
     "./applications/ip-router": {
       "types": "./dist/types/applications/ip-router/index.d.ts",
       "default": "./dist/applications/ip-router/index.js"
