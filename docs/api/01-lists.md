@@ -12,10 +12,9 @@ sequences (`Deque`, `Stack`, `Queue`) and the order-maintenance list, which
 answers "does `a` precede `b`" in O(1) under insertions, have their own
 contracts below.
 
-**Proposed (Part 41):** `MonotonicWindow`, `slidingExtremum1D`, and
-`slidingExtremum2D` are planned for this module and specified in
+**Part 41 extension (implemented):** `MonotonicWindow`, `slidingExtremum1D`,
+and `slidingExtremum2D` live in this module and are specified in
 [Part 41](./41-vision.md#monotonicwindow-and-slidingextremum2d--ds-applists-part-1).
-They are not yet implemented.
 
 ## Common API
 

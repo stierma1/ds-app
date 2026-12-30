@@ -34,6 +34,7 @@ export {
   BinaryIndexedTree,
   CenteredIntervalTree,
   FenwickTree,
+  FenwickTree2D,
   IntervalSegmentTree,
   IntervalTree,
   PrioritySearchTree,
@@ -43,10 +44,12 @@ export {
   RMQ,
   SegmentTree,
   SparseTable,
+  SparseTable2D,
 } from "./interval-trees/index.ts";
 export type {
   FenwickTreeContract,
   FenwickTreeOptions,
+  FenwickTree2DOptions,
   Interval,
   IntervalEntry,
   IntervalIndex,
@@ -61,6 +64,7 @@ export type {
   SegmentTreeContract,
   SegmentTreeOptions,
   SparseTableOptions,
+  SparseTable2DOptions,
 } from "./interval-trees/index.ts";
 export * from "./hash-tables/index.ts";
 export * from "./heaps/index.ts";
@@ -84,6 +88,7 @@ export {
   DenseVector,
   DiagonalMatrix,
   FFTPlan,
+  FFTPlan2D,
   GeneralizedEigen,
   correlate,
   dct,
@@ -220,7 +225,10 @@ export type {
   EigenvalueOrder,
   FFTAlgorithm,
   FFTInput,
+  FFTNormalization,
   FFTInputElement,
+  FFTPlan2DOptions,
+  FFTPlan2DOutput,
   GeneralizedEigenOptions,
   GmresState,
   KrylovMode,

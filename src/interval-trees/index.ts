@@ -14,6 +14,10 @@ export {
   FenwickTree,
 } from "./fenwick-tree.ts";
 export { SparseTable } from "./sparse-table.ts";
+export { FenwickTree2D } from "./fenwick-tree-2d.ts";
+export type { FenwickTree2DOptions } from "./fenwick-tree-2d.ts";
+export { SparseTable2D } from "./sparse-table-2d.ts";
+export type { SparseTable2DOptions } from "./sparse-table-2d.ts";
 export {
   RangeMinimumQuery,
   RMQ,

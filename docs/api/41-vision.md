@@ -256,8 +256,8 @@ export class SummedAreaTable implements Serializable {
 ## Extensions to existing parts
 
 These four structures live in the modules named below, which follow the
-proposal's [placement rule](../proposals/41-vision.md#placement). They are also
-re-exported from `ds-app/vision`.
+proposal's [placement rule](../proposals/41-vision.md#placement). They are
+implemented in those modules and will be re-exported from `ds-app/vision`.
 
 ### FenwickTree2D — `ds-app/interval-trees` (Part 17)
 

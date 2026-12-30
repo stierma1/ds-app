@@ -23,12 +23,15 @@ stencils/plans, Richardson tables, Chebyshev spectral differentiation, sampled
 curves with cumulative integrals, unified quadrature rules, composite
 quadrature, Romberg tables, sampled integration, and tableau-driven ODE
 integration with dense output, step-size controllers, and event detection) are
-implemented in `ds-app/calculus`. A Part 41 vision extension (typed rasters,
-scale space, descriptor indexes, stereo cost volumes, grid graph cuts, and
-SO(3)/SE(3)), a Part 42 reconstruction extension (point clouds, TSDF voxel
-hashing, meshes with marching cubes, ICP, and the five-point essential solver),
-and their first application, A18 (stereo vision and feature matching), are
-proposed and documented but not yet implemented.
+implemented in `ds-app/calculus`. The Part 41 folded extensions
+(`FenwickTree2D` and `SparseTable2D` in `ds-app/interval-trees`, `MonotonicWindow`
+and `slidingExtremum1D`/`slidingExtremum2D` in `ds-app/lists`, and `FFTPlan2D` in
+`ds-app/numeric`) are implemented. The rest of the Part 41 vision extension
+(typed rasters, scale space, descriptor indexes, stereo cost volumes, grid graph
+cuts, and SO(3)/SE(3)), a Part 42 reconstruction extension (point clouds, TSDF
+voxel hashing, meshes with marching cubes, ICP, and the five-point essential
+solver), and their first application, A18 (stereo vision and feature matching),
+are proposed and documented but not yet implemented.
 
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
@@ -515,8 +518,9 @@ order.
 
 **Part 41 — `vision`** is a proposed extension for computer-vision data
 structures. It is specified in [`docs/api/41-vision.md`](./docs/api/41-vision.md)
-and motivated in the [Part 41 proposal](./docs/proposals/41-vision.md), but is
-not yet implemented:
+and motivated in the [Part 41 proposal](./docs/proposals/41-vision.md). Its
+folded extensions listed below are implemented in their home modules; the
+`vision` module itself is not yet implemented:
 
 - **Rasters and filtering:** `Raster` (typed, strided, multi-channel, with
   zero-copy views, border modes, and interpolated sampling) and

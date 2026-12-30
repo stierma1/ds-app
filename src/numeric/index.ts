@@ -46,6 +46,12 @@ export {
   isPowerOfTwo,
   nextPowerOfTwo,
 } from "./fft.ts";
+export { FFTPlan2D } from "./fft-2d.ts";
+export type {
+  FFTNormalization,
+  FFTPlan2DOptions,
+  FFTPlan2DOutput,
+} from "./fft-2d.ts";
 export type {
   ComplexLike,
   FFTAlgorithm,

@@ -29,3 +29,9 @@ export type {
   Stack,
 } from "./types.ts";
 export { XorLinkedList } from "./xor-linked-list.ts";
+export {
+  MonotonicWindow,
+  slidingExtremum1D,
+  slidingExtremum2D,
+} from "./monotonic-window.ts";
+export type { MonotonicWindowOptions } from "./monotonic-window.ts";
