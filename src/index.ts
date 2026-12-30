@@ -330,6 +330,10 @@ export {
   IVFPQIndex,
   MultiIndexHash,
   VocabularyTree,
+  CostVolume,
+  GridMaxFlow,
+  GridMRF,
+  HoughAccumulator,
 } from "./vision/index.ts";
 export type {
   BorderMode,
@@ -357,6 +361,11 @@ export type {
   MultiIndexHashOptions,
   RandomizedKdForestOptions,
   VocabularyTreeOptions,
+  CostVolumeOptions,
+  GridMRFOptions,
+  PairwiseModel,
+  HoughAxis,
+  HoughPeak,
 } from "./vision/index.ts";
 export * from "./applications/ip-router/index.ts";
 export * from "./applications/packet-classifier/index.ts";

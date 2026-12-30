@@ -29,6 +29,13 @@ export { HNSWIndex } from "./hnsw-index.ts";
 export { IVFPQIndex } from "./ivfpq-index.ts";
 export { MultiIndexHash } from "./multi-index-hash.ts";
 export { VocabularyTree } from "./vocabulary-tree.ts";
+export { CostVolume } from "./cost-volume.ts";
+export type { CostVolumeOptions } from "./cost-volume.ts";
+export { GridMaxFlow } from "./grid-max-flow.ts";
+export { GridMRF } from "./grid-mrf.ts";
+export type { GridMRFOptions, PairwiseModel } from "./grid-mrf.ts";
+export { HoughAccumulator } from "./hough-accumulator.ts";
+export type { HoughAxis, HoughPeak } from "./hough-accumulator.ts";
 export type {
   DescriptorIndex,
   DescriptorIndexStats,

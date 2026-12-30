@@ -30,6 +30,17 @@ space, feature, and descriptor layer is implemented:
   validation, and JSON serialization.
 - `VocabularyTree` — a hierarchical k-means (or k-majority) codebook with a
   tf-idf inverted file for image retrieval and query scoring.
+- `CostVolume` — a `W × H × D` matching-cost volume with SGM path aggregation,
+  winner-takes-all selection with sub-pixel refinement and uniqueness filtering,
+  and left/right view derivation.
+- `GridMaxFlow` — Boykov–Kolmogorov max-flow on an implicit 4- or 8-connected
+  grid with terminal capacities, incremental re-solve, cut extraction, and
+  validation.
+- `GridMRF` — a grid Markov random field with Potts, truncated-linear, and
+  truncated-quadratic pairwise terms, min-sum loopy belief propagation,
+  ICM, and metric α-expansion over `GridMaxFlow`.
+- `HoughAccumulator` — a dense N-dimensional voting accumulator with bilinear
+  splatting and non-maximum-suppressed peak extraction.
 
 ## Raster
 
@@ -224,11 +235,66 @@ exact with `checks: Infinity` (or `budget: Infinity`), `IVFPQIndex` needs
 `rerank: Infinity`, and `HNSWIndex` is approximate (large `efSearch`/budget is
 tested exact on conformance sets).
 
+## Stereo and grid optimization
+
+```ts
+import {
+  CostVolume, GridMaxFlow, GridMRF, HoughAccumulator, Raster,
+} from 'ds-app/vision';
+
+const volume = new CostVolume({
+  width: 640, height: 480, disparities: 64, type: 'uint16',
+});
+volume.fillFrom((x, y, d) => (x + y + d) & 255);
+const disparity = volume
+  .aggregate({ P1: 10, P2: 120, paths: 8 })
+  .winnerTakesAll({ subpixel: true, uniqueness: 0.1 });
+const rightVolume = volume.rightView();
+
+const graph = new GridMaxFlow(64, 48, { connectivity: 8 });
+graph.setTerminals(0, 0, 100, 0);
+graph.setEdgesFrom(() => 1);
+const flow = graph.maxFlow();
+graph.segment(0, 0);        // 'source' or 'sink'
+graph.minCutEdges();        // [x, y, direction] list
+graph.maxFlow({ reuseTrees: true });
+
+const unary = new Float32Array(64 * 48 * 8);
+const mrf = new GridMRF({
+  width: 64, height: 48, labels: 8, unary,
+  pairwise: { kind: 'potts', weight: 4 },
+});
+const labels = mrf.beliefPropagation({ iterations: 5, levels: 2 });
+const icm = mrf.icm(labels);
+const expanded = mrf.alphaExpansion({ cycles: 3, initial: icm });
+
+const hough = new HoughAccumulator([
+  { min: 0, max: 180, bins: 180 },
+  { min: -100, max: 100, bins: 200 },
+]);
+hough.voteBilinear([45, 10], 3);
+hough.peaks({ k: 5, threshold: 1, suppressionRadius: 2 });
+```
+
+`CostVolume` stores costs with disparity innermost. Disparities whose
+`x - d` falls outside the right image are excluded from SGM minima and winner
+selection. `aggregate` runs the SGM recurrence for 4, 8, or 16 directions with
+optional gradient-adaptive `P2`, and `winnerTakesAll` returns a `float32`
+disparity raster, marking rejected pixels with `invalid` (default `NaN`).
+
+`GridMaxFlow` keeps capacities per pixel and direction, normalizes terminal
+capacities before solving, and retains its residual state for
+`maxFlow({ reuseTrees: true })` incremental solves. `GridMRF` optimizes unary
+plus Potts, truncated-linear, or truncated-quadratic pairwise energies over the
+4-connected grid; α-expansion requires a metric model and rejects
+`truncatedQuadratic`. `HoughAccumulator` supports O(1) voting, `2^d`-bin
+bilinear splatting, and `3^d`-neighbourhood local-maximum peaks selected through
+a `BinaryHeap` with Chebyshev suppression.
+
 ## Planned Part 41 structures
 
-`CostVolume`, `GridMaxFlow`, `GridMRF`, `HoughAccumulator`, `SO3`, `SE3`,
-`BlockSparseMatrix`, and `SchurComplementSolver` remain proposed in
-[`docs/api/41-vision.md`](../../docs/api/41-vision.md). The folded extensions
+`SO3`, `SE3`, `BlockSparseMatrix`, and `SchurComplementSolver` remain proposed
+in [`docs/api/41-vision.md`](../../docs/api/41-vision.md). The folded extensions
 `FenwickTree2D`, `SparseTable2D`, `MonotonicWindow` /
 `slidingExtremum1D` / `slidingExtremum2D`, and `FFTPlan2D` are implemented in
 their home modules and re-exported here.
