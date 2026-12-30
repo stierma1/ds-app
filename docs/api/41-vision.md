@@ -1,8 +1,10 @@
 # Part 41 — Vision: rasters, scale space, descriptors, and stereo structures
 
 **Module:** `ds-app/vision` · **Source:** `src/vision/` · **Status:** partially
-implemented: `Raster` and `SeparableKernel` are implemented, along with the
-folded extensions below; the remaining structures are proposed (see
+implemented: `Raster`, `SeparableKernel`, `SummedAreaTable`,
+`ScaleSpacePyramid`, `KeypointSet`, `DescriptorMatrix`, and
+`BinaryDescriptorSet` are implemented, along with the folded extensions below;
+the remaining structures are proposed (see
 [`docs/proposals/41-vision.md`](../proposals/41-vision.md) for the design and
 delivery order)
 

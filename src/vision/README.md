@@ -1,7 +1,7 @@
 # `ds-app/vision`
 
-Part 41 vision data structures. The raster, filtering, and window-query layer is
-implemented:
+Part 41 vision data structures. The raster, filtering, window-query, scale
+space, and feature layer is implemented:
 
 - `Raster` — a typed, strided, multi-channel 2-D pixel buffer. A raster is a
   typed array plus an offset, row stride, pixel stride, and channel stride. The
@@ -13,6 +13,14 @@ implemented:
   `apply` performs correlated separable filtering in `Float64` accumulation,
   accepting a border mode and an optional output raster that may alias the
   source.
+- `ScaleSpacePyramid` — octaves of incrementally blurred `float32` levels with
+  a difference-of-Gaussians stack, absolute and relative σ helpers, coordinate
+  maps, and nearest-level lookup.
+- `KeypointSet` — columnar keypoint storage with top-K, grid, adaptive (ANMS),
+  and radius suppression.
+- `DescriptorMatrix` and `BinaryDescriptorSet` — row-major `Float32` descriptors
+  with L2/L1/RootSIFT normalization and distances, and packed 32-bit-word
+  binary descriptors with Hamming distance.
 
 ## Raster
 
@@ -82,9 +90,56 @@ evaluated directly from the table, and the reflection and wrap modes use a
 padded table. Serialization stores the selected source channel and rebuilds the
 table; `validate()` recomputes it and compares entry by entry.
 
+## ScaleSpacePyramid and features
+
+```ts
+import {
+  Raster, ScaleSpacePyramid, KeypointSet, DescriptorMatrix, BinaryDescriptorSet,
+} from 'ds-app/vision';
+
+const pyramid = new ScaleSpacePyramid(image, { scalesPerOctave: 3 });
+pyramid.level(0, 1);              // float32 Gaussian level
+pyramid.dog(0, 0);                // level(0, 1) − level(0, 0)
+pyramid.sigma(1, 2);              // absolute σ in input pixels
+pyramid.toImage(1, 10, 20);       // octave → input coordinates
+
+const keypoints = new KeypointSet();
+keypoints.push({
+  x: 12, y: 8, scale: 1.6, orientation: 0, response: 5, octave: 0, layer: 1,
+});
+keypoints.topK(10);
+keypoints.gridSuppress(16, 1);
+keypoints.adaptiveSuppress(50);
+keypoints.radiusSuppress(4);
+
+const descriptors = new DescriptorMatrix(128);
+descriptors.push(Array.from({ length: 128 }, () => 0));
+descriptors.normalize('root');
+descriptors.distance(0, descriptors, 0);
+
+const binary = new BinaryDescriptorSet(256);
+binary.push(new Uint32Array(8));
+binary.hamming(0, new Uint32Array(8));
+```
+
+`ScaleSpacePyramid` converts the source to one-channel `float32` (gray for
+multi-channel input) and optionally doubles it with bilinear interpolation.
+Octave 0 level 0 is blurred to `sigma0` accounting for `assumedBlur`; later
+levels use incremental Gaussian blurs so their variance adds up to the claimed
+relative σ, and each later octave starts from level `scalesPerOctave`
+downsampled by two. `dog` throws `UnsupportedError` when the DoG stack is
+disabled. Serialization stores the source raster and options and rebuilds the
+pyramid; `validate()` checks shapes, σ bookkeeping, and sampled DoG identities.
+
+`KeypointSet` columns are `Float32Array` (with `Int16Array` octave and layer
+columns) and grow by doubling, invalidating previously read column references.
+Suppression results are `Int32Array` indices in descending response order, with
+ties broken by lower index. `DescriptorMatrix` rejects non-finite components and
+`BinaryDescriptorSet` uses LSB-first bit packing within each unsigned 32-bit
+word.
+
 ## Planned Part 41 structures
 
-`ScaleSpacePyramid`, keypoint and descriptor stores,
 `DescriptorIndex<T>` implementations, `VocabularyTree`, `CostVolume`,
 `GridMaxFlow`, `GridMRF`, `HoughAccumulator`, `SO3`, `SE3`,
 `BlockSparseMatrix`, and `SchurComplementSolver` remain proposed in

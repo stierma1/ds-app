@@ -1129,3 +1129,522 @@ test("slidingExtremum1D and slidingExtremum2D match direct scans for every borde
   assert.throws(() => slidingExtremum2D(raster, 0, 1, "min"), RangeError);
   assert.throws(() => slidingExtremum2D(raster, 1, 1, "bad" as never), TypeError);
 });
+
+import {
+  BinaryDescriptorSet,
+  DescriptorMatrix,
+  KeypointSet,
+  ScaleSpacePyramid,
+} from "../../src/vision/index.ts";
+import type { Keypoint } from "../../src/vision/index.ts";
+
+function makePyramidImage(width: number, height: number, seed = 123): Raster {
+  const random = seeded(seed);
+  const data = new Array<number>(width * height);
+  for (let index = 0; index < data.length; index++) {
+    data[index] = random() * 100;
+  }
+  return Raster.from(width, height, data, { type: "float32" });
+}
+
+test("ScaleSpacePyramid builds levels, DoG stack, sigma bookkeeping, and coordinate maps", () => {
+  const image = makePyramidImage(32, 24, 77);
+  const pyramid = new ScaleSpacePyramid(image, {
+    octaves: 2,
+    scalesPerOctave: 3,
+    sigma0: 1.6,
+    upsampleFirst: true,
+  });
+  assert.equal(pyramid.octaves, 2);
+  assert.equal(pyramid.scalesPerOctave, 3);
+  assert.equal(pyramid.levelsPerOctave, 6);
+  assert.equal(pyramid.dogLevelsPerOctave, 5);
+  assert.equal(pyramid.baseScale, 0.5);
+  assert.equal(pyramid.level(0, 0).width, 64);
+  assert.equal(pyramid.level(0, 0).height, 48);
+  assert.equal(pyramid.level(1, 0).width, 32);
+  assert.equal(pyramid.level(1, 0).height, 24);
+  assert.equal(pyramid.level(0, 0).type, "float32");
+  assert.equal(pyramid.level(0, 0).channels, 1);
+
+  assert.ok(Math.abs(pyramid.sigma(0, 0) - 0.8) < 1e-12);
+  assert.ok(Math.abs(pyramid.sigma(1, 0) - 1.6) < 1e-12);
+  assert.ok(Math.abs(pyramid.sigma(1, 3) - 3.2) < 1e-12);
+  assert.ok(Math.abs(pyramid.relativeSigma(3) - 3.2) < 1e-12);
+  assert.ok(Math.abs(pyramid.octaveScale(1) - 1) < 1e-12);
+
+  for (let octave = 0; octave < pyramid.octaves; octave++) {
+    for (let index = 0; index < pyramid.dogLevelsPerOctave; index++) {
+      const dog = pyramid.dog(octave, index);
+      assert.equal(dog.width, pyramid.level(octave, index).width);
+      for (const [x, y] of [
+        [0, 0],
+        [dog.width - 1, dog.height - 1],
+        [dog.width >> 1, dog.height >> 1],
+      ] as const) {
+        assert.equal(
+          dog.get(x, y),
+          Math.fround(
+            pyramid.level(octave, index + 1).get(x, y) -
+              pyramid.level(octave, index).get(x, y),
+          ),
+        );
+      }
+    }
+  }
+
+  // Compare octave-0 level 2 with a direct incremental blur of the base level.
+  const expected = SeparableKernel.gaussian(
+    Math.sqrt(pyramid.relativeSigma(2) ** 2 - pyramid.relativeSigma(1) ** 2),
+  ).apply(pyramid.level(0, 1), { border: "reflect101", type: "float32" });
+  let maxError = 0;
+  for (let y = 0; y < expected.height; y++) {
+    for (let x = 0; x < expected.width; x++) {
+      maxError = Math.max(maxError, Math.abs(expected.get(x, y) - pyramid.level(0, 2).get(x, y)));
+    }
+  }
+  assert.ok(maxError < 1e-3, `max error ${maxError}`);
+
+  for (let octave = 0; octave < pyramid.octaves; octave++) {
+    for (const [x, y] of [[0, 0], [3, 2], [image.width - 1, image.height - 1]] as const) {
+      const mapped = pyramid.toImage(octave, x, y);
+      const roundTrip = pyramid.fromImage(octave, mapped[0], mapped[1]);
+      assert.ok(Math.abs(roundTrip[0] - x) < 1e-12);
+      assert.ok(Math.abs(roundTrip[1] - y) < 1e-12);
+    }
+  }
+  const nearest = pyramid.nearestLevel(pyramid.sigma(0, 1));
+  assert.deepEqual(nearest, { octave: 0, index: 1 });
+  assert.equal(pyramid.nearestLevel(1e-9).octave, 0);
+  assert.equal(pyramid.nearestLevel(1e-9).index, 0);
+
+  assert.equal(pyramid.validate(), true);
+  const badDog = pyramid.dog(0, 0);
+  badDog.set(0, 0, badDog.get(0, 0) + 1);
+  assert.notEqual(pyramid.validate(), true);
+
+  const restored = ScaleSpacePyramid.deserialize(
+    new ScaleSpacePyramid(image, { octaves: 2, scalesPerOctave: 3 }).serialize(),
+  );
+  assert.equal(restored.validate(), true);
+  assert.deepEqual(restored.sigma(1, 2), pyramid.sigma(1, 2));
+
+  const noDog = new ScaleSpacePyramid(image, {
+    octaves: 1,
+    scalesPerOctave: 2,
+    upsampleFirst: false,
+    dog: false,
+  });
+  assert.equal(noDog.dogLevelsPerOctave, 4);
+  assert.throws(() => noDog.dog(0, 0), UnsupportedError);
+  assert.equal(noDog.validate(), true);
+  assert.equal(noDog.baseScale, 1);
+  assert.equal(noDog.level(0, 0).width, 32);
+});
+
+test("ScaleSpacePyramid rejects invalid options and inputs", () => {
+  const image = makePyramidImage(8, 8);
+  assert.throws(() => new ScaleSpacePyramid(null as never), TypeError);
+  assert.throws(() => new ScaleSpacePyramid(image, { octaves: 0 }), RangeError);
+  assert.throws(() => new ScaleSpacePyramid(image, { scalesPerOctave: 1.5 }), TypeError);
+  assert.throws(() => new ScaleSpacePyramid(image, { sigma0: 0 }), RangeError);
+  assert.throws(() => new ScaleSpacePyramid(image, { assumedBlur: -1 }), RangeError);
+  assert.throws(
+    () => new ScaleSpacePyramid(image, { border: "bad" as never }),
+    TypeError,
+  );
+  const pyramid = new ScaleSpacePyramid(image, { octaves: 1 });
+  assert.throws(() => pyramid.level(1, 0), RangeError);
+  assert.throws(() => pyramid.level(0, pyramid.levelsPerOctave), RangeError);
+  assert.throws(() => pyramid.level(0.5, 0), TypeError);
+  assert.throws(() => pyramid.sigma(0, -1), RangeError);
+  assert.throws(() => pyramid.dog(0, pyramid.dogLevelsPerOctave), RangeError);
+  assert.throws(() => pyramid.toImage(0, NaN, 0), TypeError);
+  assert.throws(() => pyramid.nearestLevel(0), RangeError);
+  assert.throws(
+    () => ScaleSpacePyramid.deserialize({ type: "ScaleSpacePyramid", version: 1 }),
+    TypeError,
+  );
+});
+
+function keypointAt(
+  x: number,
+  y: number,
+  response: number,
+  extra: Partial<Keypoint> = {},
+): Keypoint {
+  return {
+    x,
+    y,
+    scale: 1,
+    orientation: 0,
+    response,
+    octave: 0,
+    layer: 1,
+    ...extra,
+  };
+}
+
+function naiveTopK(keypoints: Keypoint[], k: number): number[] {
+  return keypoints
+    .map((_, index) => index)
+    .sort((a, b) => {
+      const ra = keypoints[a]!.response;
+      const rb = keypoints[b]!.response;
+      return ra !== rb ? rb - ra : a - b;
+    })
+    .slice(0, k);
+}
+
+function naiveGridSuppress(
+  keypoints: Keypoint[],
+  cellSize: number,
+  perCell: number,
+): number[] {
+  const buckets = new Map<string, number[]>();
+  keypoints.forEach((kp, index) => {
+    const key = `${Math.floor(kp.x / cellSize)},${Math.floor(kp.y / cellSize)}`;
+    const bucket = buckets.get(key) ?? [];
+    buckets.set(key, bucket);
+    bucket.push(index);
+  });
+  const chosen: number[] = [];
+  for (const bucket of buckets.values()) {
+    bucket.sort((a, b) => {
+      const ra = keypoints[a]!.response;
+      const rb = keypoints[b]!.response;
+      return ra !== rb ? rb - ra : a - b;
+    });
+    chosen.push(...bucket.slice(0, perCell));
+  }
+  chosen.sort((a, b) => {
+    const ra = keypoints[a]!.response;
+    const rb = keypoints[b]!.response;
+    return ra !== rb ? rb - ra : a - b;
+  });
+  return chosen;
+}
+
+function naiveAdaptiveSuppress(
+  keypoints: Keypoint[],
+  k: number,
+  robustness: number,
+): number[] {
+  const radii = keypoints.map((kp, i) => {
+    let best = Number.POSITIVE_INFINITY;
+    keypoints.forEach((other, j) => {
+      if (i === j) return;
+      if (other.response > robustness * kp.response) {
+        const dx = kp.x - other.x;
+        const dy = kp.y - other.y;
+        best = Math.min(best, Math.hypot(dx, dy));
+      }
+    });
+    return best;
+  });
+  const ranked = keypoints
+    .map((_, index) => index)
+    .sort((a, b) => {
+      const ra = radii[a]!;
+      const rb = radii[b]!;
+      if (ra !== rb) return ra > rb ? -1 : 1;
+      const fa = keypoints[a]!.response;
+      const fb = keypoints[b]!.response;
+      return fa !== fb ? fb - fa : a - b;
+    })
+    .slice(0, k);
+  ranked.sort((a, b) => {
+    const fa = keypoints[a]!.response;
+    const fb = keypoints[b]!.response;
+    return fa !== fb ? fb - fa : a - b;
+  });
+  return ranked;
+}
+
+function naiveRadiusSuppress(keypoints: Keypoint[], radius: number): number[] {
+  const order = keypoints
+    .map((_, index) => index)
+    .sort((a, b) => {
+      const ra = keypoints[a]!.response;
+      const rb = keypoints[b]!.response;
+      return ra !== rb ? rb - ra : a - b;
+    });
+  const kept: number[] = [];
+  for (const index of order) {
+    const kp = keypoints[index]!;
+    let suppress = false;
+    for (const otherIndex of kept) {
+      const other = keypoints[otherIndex]!;
+      if (Math.hypot(kp.x - other.x, kp.y - other.y) <= radius) {
+        suppress = true;
+        break;
+      }
+    }
+    if (!suppress) kept.push(index);
+  }
+  return kept;
+}
+
+test("KeypointSet stores columns, updates, selects, and serializes", () => {
+  const set = new KeypointSet({ capacity: 2 });
+  const first = set.push(keypointAt(1.5, 2.5, 5, { orientation: Number.NaN }));
+  assert.equal(first, 0);
+  assert.equal(set.x.length, 2);
+  const oldX = set.x;
+  set.push(keypointAt(3.5, 4.5, 4, { orientation: -1 }));
+  set.push(keypointAt(5.5, 6.5, 3, { octave: 1, layer: -2 }));
+  assert.notEqual(set.x, oldX);
+  assert.equal(set.size, 3);
+  assert.ok(set.x.length >= 3);
+  assert.equal(set.get(0).x, 1.5);
+  assert.ok(Number.isNaN(set.get(0).orientation));
+  assert.deepEqual(set.get(2), {
+    x: 5.5,
+    y: 6.5,
+    scale: 1,
+    orientation: 0,
+    response: 3,
+    octave: 1,
+    layer: -2,
+  });
+  set.set(1, keypointAt(7, 8, 9));
+  assert.equal(set.get(1).response, 9);
+  assert.throws(() => set.get(3), RangeError);
+  assert.throws(() => set.get(0.5), TypeError);
+  assert.throws(() => set.push(keypointAt(0, 0, Infinity)), TypeError);
+  assert.throws(
+    () => set.push(keypointAt(0, 0, 1, { orientation: Math.PI })),
+    RangeError,
+  );
+  assert.throws(
+    () => set.push(keypointAt(0, 0, 1, { octave: 40000 })),
+    RangeError,
+  );
+  assert.throws(() => set.push(null as never), TypeError);
+
+  const selected = set.select([2, 0, 2]);
+  assert.equal(selected.size, 3);
+  assert.deepEqual([...selected].map((kp) => kp.response), [3, 5, 3]);
+  assert.throws(() => set.select([0, 9]), RangeError);
+  assert.deepEqual(set.toArray(), [...set]);
+  assert.throws(() => {
+    const iterator = set[Symbol.iterator]();
+    set.push(keypointAt(9, 9, 1));
+    iterator.next();
+  }, /modified/i);
+
+  const serialized = JSON.parse(set.serialize());
+  assert.equal(serialized.type, "KeypointSet");
+  assert.equal(serialized.version, 1);
+  assert.equal(serialized.x.length, set.size);
+  const restored = KeypointSet.deserialize(set.serialize());
+  assert.equal(restored.size, set.size);
+  assert.deepEqual(restored.toArray(), set.toArray());
+  assert.ok(Number.isNaN(restored.get(0).orientation));
+  assert.equal(restored.validate(), true);
+
+  assert.throws(
+    () =>
+      KeypointSet.deserialize({
+        type: "KeypointSet",
+        version: 1,
+        x: [1],
+        y: [2],
+        scale: [1],
+        orientation: [0],
+        response: [1],
+        octave: [0],
+        layer: [0, 1],
+      }),
+    TypeError,
+  );
+});
+
+test("KeypointSet suppression matches naive references and response ordering", () => {
+  const random = seeded(2024);
+  const keypoints: Keypoint[] = [];
+  for (let index = 0; index < 60; index++) {
+    keypoints.push(
+      keypointAt(
+        random() * 40 - 5,
+        random() * 30 - 3,
+        Math.round(random() * 10) / 2,
+      ),
+    );
+  }
+  const set = new KeypointSet();
+  for (const keypoint of keypoints) set.push(keypoint);
+
+  for (const k of [0, 1, 5, 20, 100]) {
+    assert.deepEqual(
+      Array.from(set.topK(k)),
+      naiveTopK(keypoints, Math.min(k, keypoints.length)),
+    );
+  }
+  assert.throws(() => set.topK(-1), RangeError);
+  assert.throws(() => set.topK(1.5), TypeError);
+
+  for (const cellSize of [2, 7.5, 50]) {
+    for (const perCell of [1, 2, 5]) {
+      assert.deepEqual(
+        Array.from(set.gridSuppress(cellSize, perCell)),
+        naiveGridSuppress(keypoints, cellSize, perCell),
+      );
+    }
+  }
+  assert.throws(() => set.gridSuppress(0, 1), RangeError);
+  assert.throws(() => set.gridSuppress(1, 0), RangeError);
+
+  for (const robustness of [0.9, 0.75, 1]) {
+    for (const k of [1, 5, 25, 100]) {
+      assert.deepEqual(
+        Array.from(set.adaptiveSuppress(k, robustness)),
+        naiveAdaptiveSuppress(keypoints, Math.min(k, keypoints.length), robustness),
+      );
+    }
+  }
+  assert.throws(() => set.adaptiveSuppress(1, 0), RangeError);
+  assert.throws(() => set.adaptiveSuppress(1, 1.2), RangeError);
+
+  for (const radius of [0, 2, 5, 15]) {
+    assert.deepEqual(
+      Array.from(set.radiusSuppress(radius)),
+      naiveRadiusSuppress(keypoints, radius),
+    );
+  }
+  assert.throws(() => set.radiusSuppress(-1), RangeError);
+  assert.throws(() => set.radiusSuppress(Number.NaN), TypeError);
+
+  // Deliberate corruption is detected.
+  (set as unknown as { _size: number })._size = 1000;
+  assert.notEqual(set.validate(), true);
+});
+
+test("DescriptorMatrix stores, normalizes, compares, selects, and serializes", () => {
+  const matrix = new DescriptorMatrix(3, { capacity: 1 });
+  assert.equal(matrix.dimensions, 3);
+  assert.equal(matrix.push([3, 4, 0]), 0);
+  assert.equal(matrix.push([0, 0, 0]), 1);
+  assert.equal(matrix.push([1, -1, 1]), 2);
+  assert.equal(matrix.size, 3);
+  assert.deepEqual(Array.from(matrix.row(0)), [3, 4, 0]);
+  const rowView = matrix.row(0);
+  rowView[0] = 6;
+  assert.equal(matrix.row(0)[0], 6);
+  matrix.row(0)[0] = 3;
+
+  assert.equal(matrix.distance(0, [0, 0, 0]), 5);
+  assert.equal(matrix.distance(0, matrix, 1), 5);
+  assert.equal(matrix.distance(0, [0, 0, 0], undefined, "l2squared"), 25);
+  assert.ok(Math.abs(matrix.distance(0, [1, 0, 0], undefined, "cosine") - (1 - 0.6)) < 1e-6);
+  assert.equal(matrix.distance(1, [0, 0, 0], undefined, "cosine"), 0);
+  assert.equal(matrix.distance(1, [1, 0, 0], undefined, "cosine"), 1);
+  assert.throws(() => matrix.distance(3, [0, 0, 0]), RangeError);
+  assert.throws(() => matrix.distance(0, [0, 0]), RangeError);
+  assert.throws(() => matrix.distance(0, [0, 0, 0], undefined, "bad" as never), TypeError);
+  assert.throws(() => matrix.push([1, 2]), RangeError);
+  assert.throws(() => matrix.push([1, 2, Number.NaN]), TypeError);
+  assert.throws(() => matrix.push([1, 2, 1e300]), RangeError);
+
+  const selected = matrix.select([2, 0, 2]);
+  assert.equal(selected.size, 3);
+  assert.deepEqual(Array.from(selected.row(0)), [1, -1, 1]);
+  assert.deepEqual(Array.from(selected.row(1)), [3, 4, 0]);
+
+  const normalized = new DescriptorMatrix(2);
+  normalized.push([3, 4]);
+  normalized.push([0, 0]);
+  normalized.normalize();
+  assert.ok(Math.abs(normalized.row(0)[0]! - 0.6) < 1e-6);
+  assert.ok(Math.abs(normalized.row(0)[1]! - 0.8) < 1e-6);
+  assert.deepEqual(Array.from(normalized.row(1)), [0, 0]);
+  const root = new DescriptorMatrix(2);
+  root.push([3, 4]);
+  root.push([0, 0]);
+  root.normalize("root");
+  assert.ok(Math.abs(root.row(0)[0]! - Math.sqrt(3 / 7)) < 1e-6);
+  assert.ok(Math.abs(root.row(0)[1]! - Math.sqrt(4 / 7)) < 1e-6);
+  assert.deepEqual(Array.from(root.row(1)), [0, 0]);
+  assert.throws(() => normalized.normalize("bad" as never), TypeError);
+  const negative = new DescriptorMatrix(2);
+  negative.push([-1, 2]);
+  assert.throws(() => negative.normalize("root"), RangeError);
+  assert.deepEqual(Array.from(negative.row(0)), [-1, 2]);
+
+  const serialized = JSON.parse(matrix.serialize());
+  assert.equal(serialized.type, "DescriptorMatrix");
+  assert.equal(serialized.dimensions, 3);
+  assert.equal(serialized.values.length, 9);
+  const restored = DescriptorMatrix.deserialize(matrix.serialize());
+  assert.deepEqual(restored.toArray(), matrix.toArray());
+  assert.equal(restored.validate(), true);
+  assert.throws(
+    () => DescriptorMatrix.deserialize({ type: "DescriptorMatrix", version: 1, dimensions: 2, values: [1] }),
+    TypeError,
+  );
+
+  const adopted = new Float32Array([1, 2, 3, 4]);
+  const view = new DescriptorMatrix(2, { data: adopted, copy: false });
+  assert.equal(view.data, adopted);
+  assert.equal(view.size, 2);
+  assert.equal(view.validate(), true);
+  const copied = new DescriptorMatrix(2, { data: adopted, copy: true });
+  assert.notEqual(copied.data, adopted);
+  assert.equal(copied.size, 2);
+  assert.throws(
+    () => new DescriptorMatrix(2, { data: new Float64Array(4), copy: false }),
+    TypeError,
+  );
+  assert.throws(() => new DescriptorMatrix(2, { data: new Float32Array(3), copy: false }), RangeError);
+  assert.throws(() => new DescriptorMatrix(0), RangeError);
+
+  (matrix as unknown as { _size: number })._size = 100;
+  assert.notEqual(matrix.validate(), true);
+});
+
+test("BinaryDescriptorSet packs bits, computes Hamming distance, and serializes", () => {
+  const bits = Array.from({ length: 64 }, (_, index) =>
+    index === 0 || index === 31 || index === 32 || index === 63 ? 1 : 0,
+  );
+  const set = new BinaryDescriptorSet(64);
+  assert.equal(set.bits, 64);
+  assert.equal(set.wordsPerDescriptor, 2);
+  assert.equal(set.push(bits), 0);
+  assert.equal(set.push(new Uint32Array([1, 0x8000_0000])), 1);
+  assert.deepEqual(Array.from(set.row(0)), [0x8000_0001, 0x8000_0001]);
+  assert.equal(set.bit(0, 0), 1);
+  assert.equal(set.bit(0, 31), 1);
+  assert.equal(set.bit(0, 32), 1);
+  assert.equal(set.bit(0, 1), 0);
+  assert.equal(set.hamming(0, set, 1), 2);
+  assert.equal(set.hamming(0, new Uint32Array([1, 0])), 3);
+  assert.equal(set.hamming(1, set, 1), 0);
+  assert.throws(() => set.bit(0, 64), RangeError);
+  assert.throws(() => set.bit(0, -1), RangeError);
+  assert.throws(() => set.push([1, 2, 3]), RangeError);
+  assert.throws(() => set.push(new Array(64).fill(2)), RangeError);
+  assert.throws(() => set.push([0, 1, 2]), RangeError);
+  assert.throws(() => set.hamming(0, new Uint32Array([1])), RangeError);
+  assert.throws(() => new BinaryDescriptorSet(31), RangeError);
+  assert.throws(() => new BinaryDescriptorSet(0), RangeError);
+
+  const selected = set.select([1, 0]);
+  assert.deepEqual(Array.from(selected.row(0)), [1, 0x8000_0000]);
+  assert.deepEqual(Array.from(selected.row(1)), [0x8000_0001, 0x8000_0001]);
+
+  const serialized = JSON.parse(set.serialize());
+  assert.equal(serialized.type, "BinaryDescriptorSet");
+  assert.equal(serialized.bits, 64);
+  assert.deepEqual(serialized.values, Array.from(set.data.subarray(0, 4)));
+  const restored = BinaryDescriptorSet.deserialize(set.serialize());
+  assert.deepEqual(restored.toArray(), set.toArray());
+  assert.equal(restored.hamming(0, restored, 1), 2);
+  assert.equal(restored.validate(), true);
+  assert.throws(
+    () => BinaryDescriptorSet.deserialize({ type: "BinaryDescriptorSet", version: 1, bits: 64, values: [1] }),
+    TypeError,
+  );
+
+  (set as unknown as { _words: number })._words = 4;
+  assert.notEqual(set.validate(), true);
+});

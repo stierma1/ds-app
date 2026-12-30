@@ -9,6 +9,14 @@ export type {
 } from "./separable-kernel.ts";
 export { SummedAreaTable } from "./summed-area-table.ts";
 export type { SummedAreaTableOptions } from "./summed-area-table.ts";
+export { ScaleSpacePyramid } from "./scale-space.ts";
+export type { ScaleSpaceOptions } from "./scale-space.ts";
+export {
+  KeypointSet,
+  DescriptorMatrix,
+  BinaryDescriptorSet,
+} from "./features.ts";
+export type { Keypoint } from "./features.ts";
 export type {
   BorderMode,
   BorderOptions,

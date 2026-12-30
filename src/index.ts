@@ -319,6 +319,10 @@ export {
   Raster,
   SeparableKernel,
   SummedAreaTable,
+  ScaleSpacePyramid,
+  KeypointSet,
+  DescriptorMatrix,
+  BinaryDescriptorSet,
 } from "./vision/index.ts";
 export type {
   BorderMode,
@@ -330,6 +334,8 @@ export type {
   RasterOptions,
   SeparableKernelApplyOptions,
   SummedAreaTableOptions,
+  ScaleSpaceOptions,
+  Keypoint,
 } from "./vision/index.ts";
 export * from "./applications/ip-router/index.ts";
 export * from "./applications/packet-classifier/index.ts";
