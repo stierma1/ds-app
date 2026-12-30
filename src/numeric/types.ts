@@ -15,7 +15,8 @@ export type MatrixFormat =
   | "hankel"
   | "circulant"
   | "vandermonde"
-  | "low-rank";
+  | "low-rank"
+  | "block-sparse";
 
 /** Coordinate/value entry used by sparse constructors, builders, and iterators. */
 export interface MatrixEntry {

@@ -36,6 +36,19 @@ export { GridMRF } from "./grid-mrf.ts";
 export type { GridMRFOptions, PairwiseModel } from "./grid-mrf.ts";
 export { HoughAccumulator } from "./hough-accumulator.ts";
 export type { HoughAxis, HoughPeak } from "./hough-accumulator.ts";
+export { SO3 } from "./so3.ts";
+export type { Vec3 } from "./so3.ts";
+export { SE3 } from "./se3.ts";
+export { BlockSparseMatrix } from "./block-sparse-matrix.ts";
+export { SchurComplementSolver } from "./schur-complement-solver.ts";
+export type {
+  SchurComplementMethod,
+  SchurComplementSolverOptions,
+  SchurDampingMode,
+  SchurSolveOptions,
+  SchurSolveResult,
+  SchurSolveStatus,
+} from "./schur-complement-solver.ts";
 export type {
   DescriptorIndex,
   DescriptorIndexStats,

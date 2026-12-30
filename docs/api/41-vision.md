@@ -1,13 +1,12 @@
 # Part 41 — Vision: rasters, scale space, descriptors, and stereo structures
 
-**Module:** `ds-app/vision` · **Source:** `src/vision/` · **Status:** partially
+**Module:** `ds-app/vision` · **Source:** `src/vision/` · **Status:**
 implemented: `Raster`, `SeparableKernel`, `SummedAreaTable`,
 `ScaleSpacePyramid`, `KeypointSet`, `DescriptorMatrix`, `BinaryDescriptorSet`,
 `describeKeypoints`, `LinearDescriptorIndex`, `RandomizedKdForest`, `HNSWIndex`,
 `IVFPQIndex`, `MultiIndexHash`, `VocabularyTree`, `CostVolume`, `GridMaxFlow`,
-`GridMRF`, and `HoughAccumulator` are implemented, along with the folded
-extensions below; the geometry layer (`SO3`, `SE3`, `BlockSparseMatrix`, and
-`SchurComplementSolver`) remains proposed (see
+`GridMRF`, `HoughAccumulator`, `SO3`, `SE3`, `BlockSparseMatrix`, and
+`SchurComplementSolver`, along with the folded extensions below (see
 [`docs/proposals/41-vision.md`](../proposals/41-vision.md) for the design and
 delivery order)
 
@@ -1176,7 +1175,8 @@ pose.inverse().compose(pose).equals(SE3.identity());   // true
 ## Testing and benchmarks
 
 - Unit test files are `tests/unit/vision.test.ts`, with stereo, grid, and Hough
-  tests in `tests/unit/vision-stereo.test.ts`, descriptor-index tests in
+  tests in `tests/unit/vision-stereo.test.ts`, geometry and optimization tests
+  in `tests/unit/vision-geometry.test.ts`, descriptor-index tests in
   `tests/unit/vision-indexes.test.ts`, and the extension structures in
   `tests/unit/interval-trees.test.ts`, `tests/unit/numeric.test.ts`, and
   `tests/unit/lists.test.ts`.

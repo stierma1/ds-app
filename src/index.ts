@@ -334,6 +334,10 @@ export {
   GridMaxFlow,
   GridMRF,
   HoughAccumulator,
+  SO3,
+  SE3,
+  BlockSparseMatrix,
+  SchurComplementSolver,
 } from "./vision/index.ts";
 export type {
   BorderMode,
@@ -366,6 +370,12 @@ export type {
   PairwiseModel,
   HoughAxis,
   HoughPeak,
+  SchurComplementMethod,
+  SchurComplementSolverOptions,
+  SchurDampingMode,
+  SchurSolveOptions,
+  SchurSolveResult,
+  SchurSolveStatus,
 } from "./vision/index.ts";
 export * from "./applications/ip-router/index.ts";
 export * from "./applications/packet-classifier/index.ts";

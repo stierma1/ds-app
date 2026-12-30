@@ -51,7 +51,8 @@ specified in [Part 41](./41-vision.md#fftplan2d--ds-appnumeric-part-39).
 export type MatrixFormat =
   | 'dense' | 'view' | 'banded' | 'csr' | 'csc'
   | 'symmetric' | 'diagonal' | 'permutation'
-  | 'toeplitz' | 'hankel' | 'circulant' | 'vandermonde' | 'low-rank';
+  | 'toeplitz' | 'hankel' | 'circulant' | 'vandermonde' | 'low-rank'
+  | 'block-sparse';
 
 export interface NumericMatrix {
   readonly rows: number;

@@ -211,7 +211,7 @@ Every matrix implements `NumericMatrix`:
 | Member | Semantics |
 |--------|-----------|
 | `rows`, `columns` | Logical shape; zero-based indexing. |
-| `format` | Storage tag: `dense`, `view`, `banded`, `csr`, `csc`, `symmetric`, `diagonal`, `permutation`, `toeplitz`, `hankel`, `circulant`, `vandermonde`, or `low-rank`. |
+| `format` | Storage tag: `dense`, `view`, `banded`, `csr`, `csc`, `symmetric`, `diagonal`, `permutation`, `toeplitz`, `hankel`, `circulant`, `vandermonde`, `low-rank`, or `block-sparse` (Part 41 `BlockSparseMatrix`). |
 | `get(row, column)` | Entry read; out-of-range coordinates throw `RangeError` and non-integer coordinates throw `TypeError`. |
 | `matvec(x, out?)` | `A x` in `Float64Array`; verifies `x.length === columns` and an optional `out.length === rows`. Inputs and stored values must be finite. |
 | `transpose()` | Transposed matrix; dense, banded, sparse, symmetric, diagonal, permutation, Toeplitz, Hankel, Circulant, and low-rank results stay in their family. Vandermonde transpose materializes a dense matrix. |

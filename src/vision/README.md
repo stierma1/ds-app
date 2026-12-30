@@ -41,6 +41,16 @@ space, feature, and descriptor layer is implemented:
   ICM, and metric α-expansion over `GridMaxFlow`.
 - `HoughAccumulator` — a dense N-dimensional voting accumulator with bilinear
   splatting and non-maximum-suppressed peak extraction.
+- `SO3` and `SE3` — immutable rotation and rigid-motion values with canonical
+  unit quaternions, exp/log maps, matrix forms, adjoints, geodesic
+  interpolation, validation, and serialization.
+- `BlockSparseMatrix` — a fixed-block-shape numeric matrix with accumulated
+  blocks, `blocksInRow`, `matvec`/`transposeMatvec`, normal equations,
+  `toSparse`/`toDense`, validation, and serialization.
+- `SchurComplementSolver` — a stateless solver for `[[B, E], [E^T, C]]`
+  Hessians with block-diagonal `C`, LM damping, dense Cholesky or
+  block-Jacobi-preconditioned conjugate-gradient reduction, and
+  back-substitution.
 
 ## Raster
 
@@ -291,10 +301,49 @@ plus Potts, truncated-linear, or truncated-quadratic pairwise energies over the
 bilinear splatting, and `3^d`-neighbourhood local-maximum peaks selected through
 a `BinaryHeap` with Chebyshev suppression.
 
-## Planned Part 41 structures
+## Geometry and optimization
 
-`SO3`, `SE3`, `BlockSparseMatrix`, and `SchurComplementSolver` remain proposed
-in [`docs/api/41-vision.md`](../../docs/api/41-vision.md). The folded extensions
-`FenwickTree2D`, `SparseTable2D`, `MonotonicWindow` /
-`slidingExtremum1D` / `slidingExtremum2D`, and `FFTPlan2D` are implemented in
-their home modules and re-exported here.
+```ts
+import {
+  SO3, SE3, BlockSparseMatrix, SchurComplementSolver,
+} from 'ds-app/vision';
+
+const rotation = SO3.exp([0.1, -0.2, 0.3]);
+rotation.inverse().compose(rotation).equals(SO3.identity());   // true
+
+const pose = SE3.exp([0.1, 0, 0, 0, 0.05, 0]);
+pose.inverse().compose(pose).equals(SE3.identity());           // true
+
+// Reprojection Jacobian blocks: 2 x 6 camera and 2 x 3 point blocks.
+const jacobian = new BlockSparseMatrix([2, 2], [6, 3]);
+jacobian.addBlock(0, 0, cameraBlock0);
+jacobian.addBlock(0, 1, pointBlock0);
+jacobian.addBlock(1, 0, cameraBlock1);
+jacobian.addBlock(1, 1, pointBlock1);
+const hessian = jacobian.normalEquations();   // JᵀJ, symmetric, upper blocks
+const gradient = jacobian.transposeMatvec([rx0, ry0, rx1, ry1]);
+const { step, status } = new SchurComplementSolver({ eliminatedFrom: 1 })
+  .solve(hessian, gradient, { damping: 1e-3, dampingMode: 'additive' });
+```
+
+`SO3` stores a unit quaternion in the canonical hemisphere `w >= 0`; `SE3`
+composes a rotation with a translation. Both use Taylor series near zero for
+`sin θ/θ`, `(1 - cos θ)/θ²`, and the SE(3) `V` matrix terms, keep `log(exp(ξ))`
+accurate near the identity, and canonicalize π rotations to a positive first
+non-zero axis component. `fromMatrix` validates orthonormality and determinant
+`+1` to `1e-9`, or projects through Part 39 `SVDFactorization` when
+`project: true`.
+
+`BlockSparseMatrix` keys row-major blocks through a Part 8 `HashMap` and exposes
+`normalEquations()` with upper-triangular block storage; `get`, `matvec`,
+`transpose`, and the dense/sparse conversions reflect symmetry for those
+matrices. `SchurComplementSolver` partitions the Hessian at `eliminatedFrom`,
+requires a block-diagonal trailing `C`, applies damping to the diagonal blocks
+of `B` and `C`, and eliminates the points to solve `S = B - E C⁻¹ Eᵀ` by dense
+Cholesky or block-Jacobi-preconditioned Part 39 `ConjugateGradient`. A singular
+or non-positive-definite block returns `status: 'breakdown'` with a zero step.
+
+All Part 41 structures in [`docs/api/41-vision.md`](../../docs/api/41-vision.md)
+are implemented. The folded extensions `FenwickTree2D`, `SparseTable2D`,
+`MonotonicWindow` / `slidingExtremum1D` / `slidingExtremum2D`, and `FFTPlan2D`
+live in their home modules and are re-exported here.
