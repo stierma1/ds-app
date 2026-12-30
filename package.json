@@ -181,6 +181,10 @@
       "types": "./dist/types/vision/index.d.ts",
       "default": "./dist/vision/index.js"
     },
+    "./reconstruction": {
+      "types": "./dist/types/reconstruction/index.d.ts",
+      "default": "./dist/reconstruction/index.js"
+    },
     "./applications/ip-router": {
       "types": "./dist/types/applications/ip-router/index.d.ts",
       "default": "./dist/applications/ip-router/index.js"

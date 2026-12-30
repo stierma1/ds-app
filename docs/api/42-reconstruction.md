@@ -1,7 +1,9 @@
 # Part 42 — Reconstruction: point clouds, voxel volumes, meshes, registration, and minimal pose solvers
 
-**Module:** `ds-app/reconstruction` · **Source:** `src/reconstruction/` (planned) ·
-**Status:** proposed, not implemented (see
+**Module:** `ds-app/reconstruction` · **Source:** `src/reconstruction/` ·
+**Status:** partially implemented: `PinholeCamera`, `PointCloud`, `readPly`,
+and `writePly` (point-cloud PLY) are implemented; the remaining structures are
+proposed (see
 [`docs/proposals/42-reconstruction.md`](../proposals/42-reconstruction.md) for the
 design and delivery order)
 

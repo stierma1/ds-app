@@ -52,7 +52,7 @@ static `deserialize(json): T`.
 | 39 | [Numeric](./39-numeric.md) | `NumericMatrix` | `ds-app/numeric` |
 | 40 | [Calculus](./40-calculus.md) | `Dual`, `TaylorSeries`, `FiniteDifferencePlan`, `RichardsonTable`, `SpectralDerivative`, `SampledCurve`, `CumulativeIntegral`, `QuadratureRule`, `CompositeQuadrature`, `RombergTable`, `SampledIntegration`, `ButcherTableau`, `RungeKuttaIntegrator`, `ImplicitRungeKutta`, `ODEProblem`, `ODESolution`, `DenseOutput`, `StepSizeController`, `EventDetector` | `ds-app/calculus` |
 | 41 | [Vision](./41-vision.md) (partially implemented) | `Raster`, `SeparableKernel`, `ScaleSpacePyramid`, `DescriptorIndex<T>`, `CostVolume`, `GridMaxFlow`, `GridMRF`, `SE3` | `ds-app/vision` |
-| 42 | [Reconstruction](./42-reconstruction.md) (proposed) | `PointCloud`, `VoxelBlockHash`, `TSDFVolume`, `TriangleMesh`, `HalfEdgeMesh`, `icp`, `MinimalSolver<M>` (`fivePointEssential`) | `ds-app/reconstruction` (planned) |
+| 42 | [Reconstruction](./42-reconstruction.md) (partially implemented) | `PinholeCamera`, `PointCloud`, `VoxelBlockHash`, `TSDFVolume`, `TriangleMesh`, `HalfEdgeMesh`, `icp`, `MinimalSolver<M>` (`fivePointEssential`) | `ds-app/reconstruction` |
 
 Parts 1 through 24 follow the Handbook's first 24 structure chapters; Parts 25
 through 38 cover its remaining structure chapters. Part 39 is the numeric
@@ -78,10 +78,11 @@ and not yet implemented: its contract specifies typed rasters, window-query
 structures, Gaussian scale space, keypoint and descriptor storage, approximate
 nearest-neighbour descriptor indexes, stereo cost volumes, grid max-flow and
 MRF structures, and SO(3)/SE(3) types; the design is the
-[Part 41 proposal](../proposals/41-vision.md). Part 42 (reconstruction) is also
-proposed: point clouds, dense and hashed voxel grids, TSDF fusion, indexed and
-half-edge meshes with marching cubes, ICP registration, and minimal pose
-solvers including the five-point essential solver; see the
+[Part 41 proposal](../proposals/41-vision.md). Part 42 (reconstruction) is
+partially implemented: cameras and point clouds are available in
+`ds-app/reconstruction`, while dense and hashed voxel grids, TSDF fusion,
+indexed and half-edge meshes with marching cubes, ICP registration, and minimal
+pose solvers including the five-point essential solver remain proposed; see the
 [Part 42 proposal](../proposals/42-reconstruction.md). Structures that are not in
 the book but that the library needs (deques, monotone priority queues, cover
 trees, the trapezoidal map, Fenwick trees and RMQ, Bloom-filter variants) are

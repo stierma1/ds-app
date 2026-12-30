@@ -377,6 +377,21 @@ export type {
   SchurSolveResult,
   SchurSolveStatus,
 } from "./vision/index.ts";
+export {
+  PinholeCamera,
+  PointCloud,
+  readPly,
+  writePly,
+} from "./reconstruction/index.ts";
+export type {
+  PinholeCameraSize,
+  PinholeIntrinsics,
+  PlyFormat,
+  PlyReadResult,
+  PlyWriteOptions,
+  PointCloudOptions,
+  PointRecord,
+} from "./reconstruction/index.ts";
 export * from "./applications/ip-router/index.ts";
 export * from "./applications/packet-classifier/index.ts";
 export * from "./applications/web-graph/index.ts";
