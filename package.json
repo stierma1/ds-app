@@ -257,6 +257,10 @@
     "./applications/stereo-vision": {
       "types": "./dist/types/applications/stereo-vision/index.d.ts",
       "default": "./dist/applications/stereo-vision/index.js"
+    },
+    "./applications/image-matching": {
+      "types": "./dist/types/applications/image-matching/index.d.ts",
+      "default": "./dist/applications/image-matching/index.js"
     }
   },
   "files": [

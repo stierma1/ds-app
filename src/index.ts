@@ -1186,3 +1186,28 @@ export type {
   SolverView,
   StereoOptions,
 } from "./applications/stereo-vision/index.ts";
+
+
+export {
+  ImageMatcher,
+  ImageMatchSolver,
+  ImageMatching,
+  ImageMatchingSolver,
+  cloneSignature,
+  compareSignatures,
+  extractImageSignature,
+  rankSignatures,
+  validateSignature,
+} from "./applications/image-matching/index.ts";
+export type {
+  FeatureOptions,
+  ImageMatch,
+  MatchOptions as ImageMatchOptions,
+  ImageSignature,
+  MatchScore,
+  MatcherDescriptor,
+  QueryOptions,
+  QueryResult,
+  QueryStats,
+  VerifyOptions,
+} from "./applications/image-matching/index.ts";

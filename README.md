@@ -44,9 +44,8 @@ geometry layer (`SO3`, `SE3`, `BlockSparseMatrix`, and
 registration layer `RegistrationTarget`, `icp`, `projectiveIcp`, and
 `alignPoints`, plus the minimal pose solvers (`fivePointEssential`,
 `sevenPointFundamental`, `decomposeEssential`, `selectPoseByCheirality`, and
-`triangulate`), in `ds-app/reconstruction`) is implemented. The application A18 (stereo vision and feature matching) is implemented in
-`ds-app/applications/stereo-vision`; A19 (image matching) is proposed and
-documented but not yet implemented.
+`triangulate`), in `ds-app/reconstruction`) is implemented. The applications A18 (stereo vision and feature matching) and A19 (image matching) are implemented in
+`ds-app/applications/stereo-vision` and `ds-app/applications/image-matching`.
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
 - **Minified and tree-shakeable.** One subpath export per part, with shared code
@@ -599,7 +598,7 @@ camera, point-cloud, voxel-volume, and mesh layer is implemented in
 ## Applications
 
 The applications compose the structures above. Each has a write-up in
-[`docs/applications/`](./docs/applications/README.md). A1-A18 are implemented; A19 is proposed.
+[`docs/applications/`](./docs/applications/README.md). A1-A19 are implemented.
 
 | # | Module | Scope |
 |---|--------|-------|
@@ -621,7 +620,7 @@ The applications compose the structures above. Each has a write-up in
 | A16 | `applications/npc-crowd-pathfinding` | Crowd navigation on a static map: PSLG navmesh and portal graph, A*/flow-field routing, clearance-aware corridors, ORCA/RVO local avoidance, spatial and spatiotemporal indexes, selective replanning. |
 | A17 | `applications/black-scholes-merton` | European call/put pricing with continuous dividends; Delta, Gamma, Theta, Vega, Rho, Vanna, and Volga from `Dual`/`TaylorSeries` automatic differentiation over a Chebyshev normal CDF; Brent implied volatility; position book in a `HashMap`. |
 | A18 | `applications/stereo-vision` | DoG keypoints with SIFT-style and binary descriptors; HNSW/kd-forest/multi-index-hash matching with ratio and cross checks; PROSAC/LO-RANSAC homography, fundamental, and five-point essential estimation; two-view bundle adjustment; rectification; census/ZNCC costs with SGM, graph-cut, or BP disparity; left/right checks, speckle filtering, depth and point clouds; optional multi-pair TSDF fusion into a mesh. See [`docs/applications/A18-stereo-feature-matching.md`](./docs/applications/A18-stereo-feature-matching.md). |
-| A19 | `applications/image-matching` (proposed) | Query-by-image ranking: DoG keypoints and `describeKeypoints` descriptors; `VocabularyTree` candidate retrieval; `DescriptorIndex` ratio and mutual matching; `HoughAccumulator` similarity voting or RANSAC homography verification; quality score from inliers, inlier ratio, spatial coverage, and residual; ranked top-k results with cached library indexes. Not yet implemented; see [`docs/applications/A19-image-matching.md`](./docs/applications/A19-image-matching.md). |
+| A19 | `applications/image-matching` | Query-by-image ranking: DoG keypoints and `describeKeypoints` descriptors; `VocabularyTree` candidate retrieval; `DescriptorIndex` ratio and mutual matching; `HoughAccumulator` similarity voting or RANSAC homography verification; quality score from inliers, inlier ratio, spatial coverage, and residual; ranked top-k results with cached library indexes. See [`docs/applications/A19-image-matching.md`](./docs/applications/A19-image-matching.md). |
 
 Each application ships a runnable example and a benchmark on realistic data, and
 builds only on the public APIs of the structure modules.

@@ -1,6 +1,6 @@
 # A19 — Image Matching
 
-**Module:** `ds-app/applications/image-matching` · **Status:** proposed, not implemented ·
+**Module:** `ds-app/applications/image-matching` · **Status:** implemented ·
 **Builds on:** Part 41 (vision: `Raster`, `ScaleSpacePyramid`, `slidingExtremum2D`, `KeypointSet`, `DescriptorMatrix`, `BinaryDescriptorSet`, `describeKeypoints`, the `DescriptorIndex<T>` family, `VocabularyTree`, `HoughAccumulator`), Part 39 (numeric: `LUFactorization`, `SVDFactorization`, `QRFactorization`, `DenseMatrix`), Part 24 (sets: `BitSet`), Part 6 (heaps: `BinaryHeap`), Part 8 (hash tables: `HashMap`), Core (`ContainerBase`, `SeededRandom`, serialization, error types)
 
 ## Use case
@@ -346,7 +346,7 @@ library produce the same order regardless of insertion order or timings.
   cached indexes. Dense per-image rasters are never retained, so storing
   libraries of high-resolution images remains dominated by `Σ f_i·d`.
 
-## Planned API
+## API
 
 ```ts
 import type {
