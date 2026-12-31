@@ -379,12 +379,15 @@ export type {
 } from "./vision/index.ts";
 export {
   DenseVoxelGrid,
+  HalfEdgeMesh,
   PinholeCamera,
   PointCloud,
   TSDFVolume,
   TriangleMesh,
   VoxelBlockHash,
+  marchingCubes,
   readPly,
+  smoothMesh,
   traverseVoxels,
   writePly,
 } from "./reconstruction/index.ts";
@@ -397,6 +400,7 @@ export type {
   PlyWriteOptions,
   PointCloudOptions,
   PointRecord,
+  SolverStatus,
   TSDFOptions,
   VoxelBlock,
   VoxelChannelType,

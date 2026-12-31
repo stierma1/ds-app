@@ -1,7 +1,7 @@
 # `ds-app/reconstruction`
 
-Part 42 reconstruction data structures. The camera, point-cloud, point-cloud PLY,
-and voxel-volume layer is implemented:
+Part 42 reconstruction data structures. The camera, point-cloud, PLY, voxel-volume,
+and mesh layer is implemented:
 
 - `PinholeCamera` — intrinsics (`fx`, `fy`, `cx`, `cy`, `skew`) with projection,
   back-projection, unit rays, the 3 × 3 matrix and its inverse, normalized
@@ -14,8 +14,12 @@ and voxel-volume layer is implemented:
   minimum-spanning-tree normal orientation, statistical and radius outlier
   removal, a reusable `KdTree` index, validation, and JSON serialization.
 - `readPly` and `writePly` — ASCII and binary little-endian PLY for point clouds
-  with `x y z`, optional `nx ny nz`, and optional `red green blue`; faces in
-  input files are skipped for now.
+  and `TriangleMesh`es with `x y z`, optional `nx ny nz`, optional
+  `red green blue`, and triangulated `vertex_indices` faces (larger polygons are
+  fan-triangulated on read).
+- `TriangleMesh`, `HalfEdgeMesh`, `marchingCubes`, and `smoothMesh` — indexed
+  triangle exchange container, manifold half-edge topology and local operators,
+  crack-free isosurface extraction, and Laplacian mesh smoothing.
 
 ## Voxel volumes
 
@@ -67,8 +71,59 @@ eviction with `maxBlocks`, trilinear `sdf`/`gradient`, raycasting with block
 skipping, zero-crossing point extraction, marching-cubes-style mesh extraction,
 pruning, validation, and serialization.
 
-The remaining Part 42 pieces (`HalfEdgeMesh`, dense-grid `marchingCubes`,
-smoothing, registration, and the minimal pose solvers) are planned.
+The remaining Part 42 pieces (registration and the minimal pose solvers) are
+planned.
+
+## Meshes
+
+```ts
+import {
+  DenseVoxelGrid,
+  HalfEdgeMesh,
+  TriangleMesh,
+  marchingCubes,
+  smoothMesh,
+} from 'ds-app/reconstruction';
+
+const grid = new DenseVoxelGrid({
+  dimensions: [32, 32, 32],
+  voxelSize: 0.05,
+  channels: { sdf: 'float32' },
+});
+const mesh = marchingCubes(grid, { channel: 'sdf', isoLevel: 0 });
+
+const half = mesh.toHalfEdge();             // HalfEdgeMesh, RangeError if non-manifold
+half.flip(half.outgoing(0));                // after canFlip
+const vertex = half.split(half.outgoing(0)); // inserts a vertex on an edge
+half.collapse(half.outgoing(vertex));       // after canCollapse
+half.compact();                             // remove tombstones; returns old→new vertex map
+
+smoothMesh(half, { method: 'cotangent', lambda: 0.5, iterations: 3, implicit: true });
+const rebuilt = half.toTriangleMesh();
+```
+
+`TriangleMesh` stores `Float32Array` positions, `Uint32Array` triangle indices,
+and optional per-vertex normals and colours, with area or angle normal weighting,
+quantized vertex welding, degenerate-face removal, connected components,
+bounds, area, signed volume, rigid transforms, watertightness, A6
+`EditableMesh` conversion, and JSON serialization.
+
+`HalfEdgeMesh` builds explicit boundary half-edges from oriented triangles and
+rejects non-manifold edges, inconsistent orientation, and non-manifold vertex
+fans with a `RangeError` naming the offending edge or vertex. Live half-edges
+are tombstoned by `flip`, `split`, and `collapse` until `compact()`.
+`canCollapse` enforces the link condition and rejects normal fold-over;
+`vertexRing` yields neighbours counter-clockwise; boundary vertices keep a
+boundary half-edge as `outgoing(v)`.
+
+`marchingCubes` extracts an oriented, welded, crack-free isosurface from a
+`DenseVoxelGrid` channel or a `TSDFVolume`. Ambiguous faces use a consistent
+canonical diagonal resolution, polygons are triangulated without chords lying
+on cube faces, and triangle normals point from values below `isoLevel` toward
+values above it. `smoothMesh` supports uniform and cotangent (mixed-Voronoi
+area-normalized) Laplacians, explicit Jacobi steps, or implicit backward-Euler
+steps solved per coordinate with Part 39 `SparseMatrix` and
+`ConjugateGradient`, with optional boundary fixing.
 
 ## PinholeCamera
 
@@ -152,9 +207,11 @@ const { cloud: restored } = readPly(binary);
 ```
 
 The writer emits `vertex` elements with `float x y z`, optional
-`float nx ny nz` when the cloud has normals, and optional `uchar red green blue`
-when it has colours. The reader accepts ASCII and binary little-endian files,
-requires `x y z` on the `vertex` element, requires normal and colour triples to
-be complete when present, ignores unrelated properties, skips non-vertex
-elements such as faces, and throws `TypeError` for malformed headers or
-truncated bodies.
+`float nx ny nz` when the geometry has normals, optional `uchar red green blue`
+when it has colours, and for a `TriangleMesh` a `face` element with
+`property list uchar int vertex_indices`. The reader accepts ASCII and binary
+little-endian files, requires `x y z` on the `vertex` element, requires normal
+and colour triples to be complete when present, ignores unrelated properties,
+triangulates polygon faces by fan, returns both `cloud` and `mesh` when faces
+are present, and throws `TypeError` for malformed headers, out-of-range face
+indices, or truncated bodies.

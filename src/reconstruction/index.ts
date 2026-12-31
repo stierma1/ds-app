@@ -15,5 +15,11 @@ export type { VoxelTraversalStep } from "./voxel-traversal.ts";
 export { TSDFVolume } from "./tsdf-volume.ts";
 export type { IntegrationReport, TSDFOptions } from "./tsdf-volume.ts";
 export type { VoxelChannelType } from "./voxel-channel.ts";
-export { TriangleMesh } from "./mesh.ts";
+export {
+  HalfEdgeMesh,
+  TriangleMesh,
+  marchingCubes,
+  smoothMesh,
+} from "./mesh.ts";
+export type { SolverStatus } from "./mesh.ts";
 export type { Vec3 } from "../vision/so3.ts";

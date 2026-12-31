@@ -37,14 +37,14 @@ The descriptor indexes (`LinearDescriptorIndex`, `RandomizedKdForest`,
 implemented in `ds-app/vision`, as are the stereo and grid optimization layer
 (`CostVolume`, `GridMaxFlow`, `GridMRF`, and `HoughAccumulator`) and the
 geometry layer (`SO3`, `SE3`, `BlockSparseMatrix`, and
-`SchurComplementSolver`). The Part 42 reconstruction camera, point-cloud, and voxel-volume layer
-(`PinholeCamera`, `PointCloud`, point-cloud PLY `readPly`/`writePly`,
-`DenseVoxelGrid`, `VoxelBlockHash`, `traverseVoxels`, and `TSDFVolume`, plus the
-`TriangleMesh` container used by TSDF extraction, in `ds-app/reconstruction`)
-is implemented. The remaining Part 42 reconstruction extension (full mesh
-topology, mesh smoothing, ICP registration, and the five-point essential
-solver) and the first application, A18 (stereo vision and feature matching), are
-proposed and documented but not yet implemented.
+`SchurComplementSolver`). The Part 42 reconstruction camera, point-cloud, voxel-volume, and mesh layer
+(`PinholeCamera`, `PointCloud`, PLY `readPly`/`writePly` for clouds and meshes,
+`DenseVoxelGrid`, `VoxelBlockHash`, `traverseVoxels`, `TSDFVolume`,
+`TriangleMesh`, `HalfEdgeMesh`, `marchingCubes`, and `smoothMesh`, in
+`ds-app/reconstruction`) is implemented. The remaining Part 42 reconstruction
+extension (ICP registration and the five-point essential solver) and the first
+application, A18 (stereo vision and feature matching), are proposed and
+documented but not yet implemented.
 
 - **Zero runtime dependencies.** Plain ES2022 modules that run in browsers, Node,
   Deno, and Bun.
@@ -197,7 +197,7 @@ Every ordered tree passes one shared ordered-map conformance suite.
 | 39 | `numeric` | Matrix containers sharing one `NumericMatrix` contract: `DenseMatrix`/`DenseMatrixView`/`DenseVector`, `BandedMatrix`, canonical CSR/CSC `SparseMatrix` and `SparseMatrixBuilder`, `SymmetricMatrix` (dense and banded), structured `DiagonalMatrix`, `PermutationMatrix`, `ToeplitzMatrix`, `HankelMatrix`, `CirculantMatrix`, `VandermondeMatrix`, and `LowRankMatrix`. Reusable decompositions: `LUFactorization`, `CholeskyFactorization`, `QRFactorization`, `SVDFactorization`, `SymmetricEigen`, `SchurDecomposition`, `GeneralizedEigen`, plus `KrylovSubspace` (Arnoldi/Lanczos, Ritz pairs, GMRES state) and the `Complex` value type. Polynomials and multipoint evaluation: `Polynomial`, `ChebyshevSeries`, and `SubproductTree`. Root finding: `SturmSequence`, closed-form quadratics, `aberth`, `durandKerner`, balanced companion-matrix + Schur roots, `bairstow`, `polynomialRoots`, and scalar `bisection`, `brent`, `ridders`, `secant`, `newton`, and `halley`. Sparse iterative solvers: `ConjugateGradient`, restarted `GMRES`, `BiCGSTAB`, `JacobiPreconditioner`, and solve reports. Quadrature: `GaussLegendreRule`, `GaussKronrodRule`, `AdaptiveQuadrature`. ODEs: `RK4Integrator`, `DormandPrinceIntegrator`, `ImplicitEulerIntegrator`. See [`src/numeric/README.md`](./src/numeric/README.md). |
 | 40 | `calculus` | Differentiation, integration, and ODE layer: `Dual`, truncated `TaylorSeries` jets, `FiniteDifferenceStencil`, `FiniteDifferencePlan`, `RichardsonTable`, `SpectralDerivative`, `SampledCurve`, `CumulativeIntegral`, unified `QuadratureRule` implementations (`GaussLegendreRule`, `GaussKronrodRule`, `NewtonCotesRule`), `CompositeQuadrature`, `RombergTable`, `SampledIntegration`, heap-driven `AdaptiveQuadrature`, reusable `ButcherTableau` data with named explicit/implicit tableaux, `RungeKuttaIntegrator`, `ImplicitRungeKutta`, `ODEProblem`, `ODESolution`, `DenseOutput`, `StepSizeController`, and `EventDetector`/`ODEEventRecord`. See [`src/calculus/README.md`](./src/calculus/README.md). |
 | 41 | `vision` | Implemented raster, filtering, window-query, scale-space, feature, descriptor, descriptor-index, stereo/grid, and geometry layer: `Raster` (typed, strided, multi-channel, zero-copy views, border modes, interpolated sampling), `SeparableKernel` (Gaussian, derivative, box, Sobel, and Scharr kernels), `SummedAreaTable` (O(1) box sums, means, variances, and box filtering), `ScaleSpacePyramid` (octaves, DoG stack, σ bookkeeping, coordinate maps), `KeypointSet` (columnar storage with top-K, grid, adaptive, and radius suppression), `DescriptorMatrix` (L2/L1/RootSIFT normalization and distances), `BinaryDescriptorSet` (packed words and Hamming distance), `describeKeypoints` (orientation assignment plus SIFT/RootSIFT 128-D float descriptors and BRIEF/ORB binary descriptors), the `DescriptorIndex<T>` family (`LinearDescriptorIndex`, `RandomizedKdForest`, `HNSWIndex`, `IVFPQIndex`, `MultiIndexHash`) with exact, approximate, budgeted, serializable search, and `VocabularyTree` (hierarchical k-means codebook plus tf-idf image retrieval), plus the stereo and grid optimization layer (`CostVolume` with SGM aggregation, WTA, and right-view derivation; Boykov–Kolmogorov `GridMaxFlow` with incremental re-solve; `GridMRF` with min-sum belief propagation, ICM, and α-expansion; and `HoughAccumulator`), the geometry and optimization layer (`SO3` and `SE3` rigid motions with exp/log maps and adjoints, `BlockSparseMatrix` with normal equations and conversions, and `SchurComplementSolver` with dense-Cholesky and block-Jacobi CG paths), and re-exports of `FenwickTree2D`/`SparseTable2D` (Part 17), `FFTPlan2D` (Part 39), and `MonotonicWindow`/`slidingExtremum1D`/`slidingExtremum2D` (Part 1). See [`docs/api/41-vision.md`](./docs/api/41-vision.md). |
-| 42 | `reconstruction` (partially implemented) | Implemented camera, point-cloud, and voxel-volume layer: `PinholeCamera` (projection, back-projection, rays, matrices, pyramid scaling), `PointCloud` (columnar positions/normals/colours/attributes, depth-raster construction, voxel downsampling, PCA normals with viewpoint/MST orientation, statistical and radius outlier removal, k-d tree index), PLY reader/writer for point clouds, `DenseVoxelGrid`, `VoxelBlockHash`, `traverseVoxels`, and `TSDFVolume` (weighted integration, space carving, raycast, point and surface extraction, pruning, eviction), plus `TriangleMesh` for extracted surfaces. Planned: `HalfEdgeMesh`, `marchingCubes` over dense grids, `smoothMesh`, `RegistrationTarget`/`icp`/`projectiveIcp`/`alignPoints`, the `MinimalSolver<M>` contract with `fivePointEssential` and `sevenPointFundamental`, `decomposeEssential`, `selectPoseByCheirality`, and `triangulate`. See [`docs/api/42-reconstruction.md`](./docs/api/42-reconstruction.md). |
+| 42 | `reconstruction` (partially implemented) | Implemented camera, point-cloud, voxel-volume, and mesh layer: `PinholeCamera` (projection, back-projection, rays, matrices, pyramid scaling), `PointCloud` (columnar positions/normals/colours/attributes, depth-raster construction, voxel downsampling, PCA normals with viewpoint/MST orientation, statistical and radius outlier removal, k-d tree index), PLY reader/writer for point clouds and meshes, `DenseVoxelGrid`, `VoxelBlockHash`, `traverseVoxels`, `TSDFVolume` (weighted integration, space carving, raycast, point and surface extraction, pruning, eviction), `TriangleMesh`, `HalfEdgeMesh` (one-ring and boundary queries, Euler characteristic, genus, flips, splits, link-condition collapses, compaction), `marchingCubes` over dense and sparse volumes, and `smoothMesh` (uniform/cotangent explicit and implicit Laplacian smoothing). Planned: `RegistrationTarget`/`icp`/`projectiveIcp`/`alignPoints`, the `MinimalSolver<M>` contract with `fivePointEssential` and `sevenPointFundamental`, `decomposeEssential`, `selectPoseByCheirality`, and `triangulate`. See [`docs/api/42-reconstruction.md`](./docs/api/42-reconstruction.md). |
 
 `core` (`ds-app/core`) holds the shared comparators, iterator helpers, error
 types, invariant helpers, and the seeded PRNG.
@@ -566,22 +566,23 @@ listed below are implemented in their home modules and re-exported from
 **Part 42 — `reconstruction`** extends Part 41 to 3-D geometry. It is specified
 in [`docs/api/42-reconstruction.md`](./docs/api/42-reconstruction.md) and
 motivated in the [Part 42 proposal](./docs/proposals/42-reconstruction.md). The
-camera, point-cloud, and voxel-volume layer is implemented in
+camera, point-cloud, voxel-volume, and mesh layer is implemented in
 `ds-app/reconstruction`:
 
 - **Cameras and point clouds (implemented):** `PinholeCamera`; columnar
   `PointCloud` with depth-raster construction, voxel downsampling, PCA normal
   estimation, viewpoint/MST normal orientation, statistical/radius outlier
-  removal, and point-cloud PLY I/O through `readPly` and `writePly`.
+  removal, and PLY I/O through `readPly` and `writePly` for clouds and meshes.
 - **Voxel volumes (implemented):** `DenseVoxelGrid`, sparse `VoxelBlockHash`
   (voxel hashing in `B³` blocks with eviction), Amanatides–Woo `traverseVoxels`,
   and `TSDFVolume` with weighted depth/colour integration, space carving,
   raycasting, and point/mesh extraction.
-- **Meshes (partially implemented):** `TriangleMesh` (welding, components,
-  watertightness, A6 interop) is implemented for extracted surfaces; manifold
-  `HalfEdgeMesh` with flip/split/collapse under the link condition, public
-  crack-free `marchingCubes` over dense grids, and uniform/cotangent
-  `smoothMesh` remain planned.
+- **Meshes (implemented):** `TriangleMesh` (welding, components, watertightness,
+  normals, A6 interop); manifold `HalfEdgeMesh` with one-ring iteration,
+  boundary loops, Euler characteristic, genus, flip/split/collapse under the
+  link condition, compaction, and serialization; public crack-free
+  `marchingCubes` over dense grids and `TSDFVolume`; and uniform/cotangent
+  explicit and implicit `smoothMesh` via Part 39 sparse matrices.
 - **Registration:** `RegistrationTarget` with a reusable k-d tree,
   point-to-point and point-to-plane `icp` with robust kernels and trimming,
   frame-to-model `projectiveIcp`, and Umeyama `alignPoints`.

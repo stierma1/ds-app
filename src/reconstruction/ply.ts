@@ -1,4 +1,5 @@
 import { PointCloud } from "./point-cloud.ts";
+import { TriangleMesh } from "./mesh.ts";
 
 export type PlyFormat = "ascii" | "binary_little_endian";
 
@@ -8,7 +9,7 @@ export interface PlyWriteOptions {
 
 export interface PlyReadResult {
   cloud?: PointCloud;
-  mesh?: undefined;
+  mesh?: TriangleMesh;
 }
 
 type PlyScalarType =
@@ -339,11 +340,36 @@ function inspectVertex(element: PlyElement): VertexLayout {
   };
 }
 
+interface FaceLayout {
+  element: PlyElement;
+  property: PlyProperty;
+}
+
+function inspectFace(element: PlyElement): FaceLayout {
+  const property = element.properties.find(
+    (entry) => entry.name === "vertex_indices" || entry.name === "vertex_index",
+  );
+  if (property === undefined) {
+    throw new TypeError("face element is missing property vertex_indices");
+  }
+  if (property.listCountType === undefined) {
+    throw new TypeError("face vertex_indices must be a list property");
+  }
+  if (INTEGER_RANGES[property.type] === undefined) {
+    throw new TypeError("face vertex_indices must hold integers");
+  }
+  return { element, property };
+}
+
 function readPlyBytes(bytes: Uint8Array): PlyReadResult {
   const header = parseHeader(bytes);
   const vertexElement = header.elements.find((element) => element.name === "vertex");
   const vertexLayout =
     vertexElement === undefined ? undefined : inspectVertex(vertexElement);
+  const faceElement = header.elements.find((element) => element.name === "face");
+  const faceLayout =
+    faceElement === undefined ? undefined : inspectFace(faceElement);
+  const faces: number[][] = [];
   let positions: Float32Array | undefined;
   let normals: Float32Array | undefined;
   let colors: Uint8Array | undefined;
@@ -367,8 +393,10 @@ function readPlyBytes(bytes: Uint8Array): PlyReadResult {
     };
     for (const element of header.elements) {
       const isVertex = vertexLayout !== undefined && element === vertexLayout.element;
+      const isFace = faceLayout !== undefined && element === faceLayout.element;
       for (let row = 0; row < element.count; row++) {
         const base = row * 3;
+        const faceRow: number[] | undefined = isFace ? [] : undefined;
         for (const property of element.properties) {
           if (property.listCountType !== undefined) {
             const count = nextScalar(property.listCountType, `${element.name}.${property.name} count`);
@@ -378,8 +406,16 @@ function readPlyBytes(bytes: Uint8Array): PlyReadResult {
             if (tokenIndex + count > tokens.length) {
               throw new TypeError("truncated PLY body");
             }
-            for (let item = 0; item < count; item++) {
-              nextScalar(property.type, `${element.name}.${property.name}`);
+            if (isFace && property === faceLayout!.property) {
+              for (let item = 0; item < count; item++) {
+                faceRow!.push(
+                  nextScalar(property.type, `${element.name}.${property.name}`),
+                );
+              }
+            } else {
+              for (let item = 0; item < count; item++) {
+                nextScalar(property.type, `${element.name}.${property.name}`);
+              }
             }
             continue;
           }
@@ -415,6 +451,9 @@ function readPlyBytes(bytes: Uint8Array): PlyReadResult {
           ) {
             colors![base + 2] = value;
           }
+        }
+        if (faceRow !== undefined) {
+          faces.push(faceRow);
         }
       }
     }
@@ -429,8 +468,10 @@ function readPlyBytes(bytes: Uint8Array): PlyReadResult {
       parseAndCheckBinary(view, state, type, name);
     for (const element of header.elements) {
       const isVertex = vertexLayout !== undefined && element === vertexLayout.element;
+      const isFace = faceLayout !== undefined && element === faceLayout.element;
       for (let row = 0; row < element.count; row++) {
         const base = row * 3;
+        const faceRow: number[] | undefined = isFace ? [] : undefined;
         for (const property of element.properties) {
           if (property.listCountType !== undefined) {
             const count = nextScalar(property.listCountType, `${element.name}.${property.name} count`);
@@ -441,7 +482,15 @@ function readPlyBytes(bytes: Uint8Array): PlyReadResult {
             if (state.offset + count * itemSize > view.byteLength) {
               throw new TypeError("truncated PLY body");
             }
-            state.offset += count * itemSize;
+            if (isFace && property === faceLayout!.property) {
+              for (let item = 0; item < count; item++) {
+                faceRow!.push(
+                  nextScalar(property.type, `${element.name}.${property.name}`),
+                );
+              }
+            } else {
+              state.offset += count * itemSize;
+            }
             continue;
           }
           const value = nextScalar(property.type, `${element.name}.${property.name}`);
@@ -477,17 +526,49 @@ function readPlyBytes(bytes: Uint8Array): PlyReadResult {
             colors![base + 2] = value;
           }
         }
+        if (faceRow !== undefined) {
+          faces.push(faceRow);
+        }
       }
     }
   }
   if (positions === undefined) {
     return {};
   }
+  const vertexCount = positions.length / 3;
+  const indices: number[] = [];
+  for (const face of faces) {
+    if (face.length < 3) {
+      throw new TypeError("PLY face must have at least three vertices");
+    }
+    for (const vertex of face) {
+      if (!Number.isInteger(vertex) || vertex < 0 || vertex >= vertexCount) {
+        throw new TypeError("PLY face index is out of range");
+      }
+    }
+    for (let corner = 1; corner + 1 < face.length; corner++) {
+      indices.push(
+        face[0] as number,
+        face[corner] as number,
+        face[corner + 1] as number,
+      );
+    }
+  }
   const cloud = PointCloud.fromArrays(positions, {
     normals,
     colors,
     copy: false,
   });
+  if (faceLayout !== undefined) {
+    const mesh = new TriangleMesh({
+      positions,
+      indices: Uint32Array.from(indices),
+      normals,
+      colors,
+      copy: false,
+    });
+    return { cloud, mesh };
+  }
   return { cloud };
 }
 
@@ -521,28 +602,37 @@ export function readPly(input: string | Uint8Array): PlyReadResult {
 
 function headerText(
   format: PlyFormat,
-  cloud: PointCloud,
+  vertexCount: number,
+  hasNormals: boolean,
+  hasColors: boolean,
+  faceCount?: number,
 ): string {
   const lines = [
     "ply",
     `format ${format} 1.0`,
-    `element vertex ${cloud.size}`,
+    `element vertex ${vertexCount}`,
     "property float x",
     "property float y",
     "property float z",
   ];
-  if (cloud.hasNormals) {
+  if (hasNormals) {
     lines.push(
       "property float nx",
       "property float ny",
       "property float nz",
     );
   }
-  if (cloud.hasColors) {
+  if (hasColors) {
     lines.push(
       "property uchar red",
       "property uchar green",
       "property uchar blue",
+    );
+  }
+  if (faceCount !== undefined) {
+    lines.push(
+      `element face ${faceCount}`,
+      "property list uchar int vertex_indices",
     );
   }
   lines.push("end_header");
@@ -550,11 +640,11 @@ function headerText(
 }
 
 export function writePly(
-  geometry: PointCloud,
+  geometry: PointCloud | TriangleMesh,
   options: PlyWriteOptions = {},
 ): string | Uint8Array {
-  if (!(geometry instanceof PointCloud)) {
-    throw new TypeError("geometry must be a PointCloud");
+  if (!(geometry instanceof PointCloud) && !(geometry instanceof TriangleMesh)) {
+    throw new TypeError("geometry must be a PointCloud or TriangleMesh");
   }
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw new TypeError("options must be an object");
@@ -563,11 +653,20 @@ export function writePly(
   if (format !== "ascii" && format !== "binary_little_endian") {
     throw new TypeError("format must be ascii or binary_little_endian");
   }
-  const header = headerText(format, geometry);
-  const n = geometry.size;
+  const isMesh = geometry instanceof TriangleMesh;
   const positions = geometry.positions;
   const normals = geometry.normals;
   const colors = geometry.colors;
+  const n = isMesh ? geometry.vertexCount : geometry.size;
+  const indices = isMesh ? geometry.indices : undefined;
+  const faceCount = isMesh ? geometry.faceCount : undefined;
+  const header = headerText(
+    format,
+    n,
+    normals !== undefined,
+    colors !== undefined,
+    faceCount,
+  );
   if (format === "ascii") {
     const lines: string[] = [header.slice(0, -1)];
     for (let index = 0; index < n; index++) {
@@ -593,12 +692,25 @@ export function writePly(
       }
       lines.push(parts.join(" "));
     }
+    if (indices !== undefined && faceCount !== undefined) {
+      for (let face = 0; face < faceCount; face++) {
+        const base = face * 3;
+        lines.push(
+          `3 ${indices[base]} ${indices[base + 1]} ${indices[base + 2]}`,
+        );
+      }
+    }
     return `${lines.join("\n")}\n`;
   }
   const headerBytes = new TextEncoder().encode(header);
-  const recordSize =
+  const vertexRecordSize =
     12 + (normals !== undefined ? 12 : 0) + (colors !== undefined ? 3 : 0);
-  const result = new Uint8Array(headerBytes.length + n * recordSize);
+  const faceRecordSize = 1 + 12;
+  const result = new Uint8Array(
+    headerBytes.length +
+      n * vertexRecordSize +
+      (faceCount ?? 0) * faceRecordSize,
+  );
   result.set(headerBytes, 0);
   const view = new DataView(result.buffer);
   let offset = headerBytes.length;
@@ -619,6 +731,17 @@ export function writePly(
       result[offset + 1] = colors[base + 1] as number;
       result[offset + 2] = colors[base + 2] as number;
       offset += 3;
+    }
+  }
+  if (indices !== undefined && faceCount !== undefined) {
+    for (let face = 0; face < faceCount; face++) {
+      const base = face * 3;
+      result[offset] = 3;
+      offset += 1;
+      view.setInt32(offset, indices[base] as number, true);
+      view.setInt32(offset + 4, indices[base + 1] as number, true);
+      view.setInt32(offset + 8, indices[base + 2] as number, true);
+      offset += 12;
     }
   }
   return result;

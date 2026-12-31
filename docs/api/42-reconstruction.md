@@ -2,11 +2,11 @@
 
 **Module:** `ds-app/reconstruction` · **Source:** `src/reconstruction/` ·
 **Status:** partially implemented: `PinholeCamera`, `PointCloud`, `readPly`,
-and `writePly` (point-cloud PLY), the voxel grids (`DenseVoxelGrid`,
+and `writePly` (point-cloud and mesh PLY), the voxel grids (`DenseVoxelGrid`,
 `VoxelBlockHash`, `traverseVoxels`), `TSDFVolume` (including surface extraction
-through `TriangleMesh`), and the `TriangleMesh` exchange container are
-implemented; the remaining mesh topology, registration, and minimal pose
-solvers are proposed (see
+through `TriangleMesh`), `TriangleMesh`, `HalfEdgeMesh`, `marchingCubes`, and
+`smoothMesh` are implemented; registration and the minimal pose solvers remain
+proposed (see
 [`docs/proposals/42-reconstruction.md`](../proposals/42-reconstruction.md) for the
 design and delivery order)
 
@@ -824,7 +824,9 @@ const { pose: relative } = selectPoseByCheirality(models[0], { a: raysA, b: rays
 
 ## Testing and benchmarks
 
-- Planned unit test file: `tests/unit/reconstruction.test.ts`.
+- Unit tests: `tests/unit/reconstruction.test.ts`,
+  `tests/unit/reconstruction-voxels.test.ts`, and
+  `tests/unit/reconstruction-meshes.test.ts`.
 - `npm run benchmark:reconstruction` (planned) reports:
   - TSDF integrate and raycast time per 640 × 480 frame at 5 mm and 1 cm
     voxels, with allocated-block counts;
