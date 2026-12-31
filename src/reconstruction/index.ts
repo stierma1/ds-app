@@ -23,3 +23,17 @@ export {
 } from "./mesh.ts";
 export type { SolverStatus } from "./mesh.ts";
 export type { Vec3 } from "../vision/so3.ts";
+export { RegistrationTarget, alignPoints, icp, projectiveIcp } from "./registration.ts";
+export type {
+  AlignPointsOptions,
+  AlignPointsResult,
+  IcpMethod,
+  IcpOptions,
+  IcpResult,
+  IcpRobustKernel,
+  IcpStage,
+  ProjectiveIcpFrame,
+  ProjectiveIcpModel,
+  ProjectiveIcpOptions,
+  RegistrationTargetOptions,
+} from "./registration.ts";

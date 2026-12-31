@@ -82,9 +82,10 @@ MRF structures, and SO(3)/SE(3) types; the design is the
 partially implemented: cameras, point clouds, PLY cloud/mesh I/O, dense and
 hashed voxel grids, TSDF fusion, `TriangleMesh`, manifold `HalfEdgeMesh` with
 local operators, `marchingCubes` over dense and sparse volumes, and uniform and
-cotangent `smoothMesh` are available in `ds-app/reconstruction`, while ICP
-registration and minimal pose solvers including the five-point essential solver
-remain proposed; see the
+cotangent `smoothMesh` and ICP registration (`RegistrationTarget`, `icp`,
+`projectiveIcp`, `alignPoints`) are available in `ds-app/reconstruction`, while
+the minimal pose solvers including the five-point essential solver remain
+proposed; see the
 [Part 42 proposal](../proposals/42-reconstruction.md). Structures that are not in
 the book but that the library needs (deques, monotone priority queues, cover
 trees, the trapezoidal map, Fenwick trees and RMQ, Bloom-filter variants) are

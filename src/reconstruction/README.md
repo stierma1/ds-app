@@ -1,7 +1,7 @@
 # `ds-app/reconstruction`
 
 Part 42 reconstruction data structures. The camera, point-cloud, PLY, voxel-volume,
-and mesh layer is implemented:
+mesh, and registration layer is implemented:
 
 - `PinholeCamera` — intrinsics (`fx`, `fy`, `cx`, `cy`, `skew`) with projection,
   back-projection, unit rays, the 3 × 3 matrix and its inverse, normalized
@@ -71,8 +71,51 @@ eviction with `maxBlocks`, trilinear `sdf`/`gradient`, raycasting with block
 skipping, zero-crossing point extraction, marching-cubes-style mesh extraction,
 pruning, validation, and serialization.
 
-The remaining Part 42 pieces (registration and the minimal pose solvers) are
-planned.
+Registration is provided by `RegistrationTarget`, `icp`, `projectiveIcp`, and
+`alignPoints`. The remaining Part 42 minimal pose solvers are planned.
+
+## Registration
+
+```ts
+import { PointCloud, RegistrationTarget, icp, projectiveIcp, alignPoints } from 'ds-app/reconstruction';
+
+const target = new RegistrationTarget(scanB, { estimateNormals: { k: 20 } });
+const { pose, status, rmse, fitness } = icp(scanA, target, {
+  maxCorrespondenceDistance: 0.05,
+  trim: 0.9,
+  robust: { kernel: 'huber', scale: 0.02 },
+});
+
+const model = volume.raycast(camera, lastPose, { width: 640, height: 480 });
+const tracked = projectiveIcp(
+  { depth: frameDepth, camera },
+  { ...model, camera, pose: lastPose },
+  { initial: lastPose },
+).pose;
+```
+
+`RegistrationTarget` copies its cloud, optionally estimates PCA normals for
+point-to-plane matching, and builds a reusable 3-D `KdTree`; `nearest` returns
+the closest target index and squared distance with ties resolved by lower index.
+`icp` chooses point-to-plane when the target has normals and point-to-point
+otherwise. Point-to-point uses weighted Umeyama alignment; point-to-plane
+accumulates and solves the 6 × 6 linearized normal equations with
+`CholeskyFactorization`, reporting `degenerate` for singular configurations such
+as a planar target. Both support maximum correspondence distance and normal-angle
+rejection, trimming, Huber/Tukey/Cauchy robust kernels, reciprocal matching when
+the source is also a `RegistrationTarget`, and coarse-to-fine `schedule` stages
+that downsample the source and keep the shared target index. `projectiveIcp`
+uses frame-to-model projective association over a Gaussian-style depth pyramid
+(`levels`, default 3, `iterations` default `[10, 5, 4]`, finest last) and
+returns the world-from-frame-camera pose. `alignPoints` performs weighted
+Umeyama/Kabsch alignment with optional scale estimation and never returns a
+reflection.
+
+## Minimal pose solvers
+
+The minimal pose solvers (`MinimalSolver`, `fivePointEssential`,
+`sevenPointFundamental`, `decomposeEssential`, `selectPoseByCheirality`, and
+`triangulate`) are planned.
 
 ## Meshes
 

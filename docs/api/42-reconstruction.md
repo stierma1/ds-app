@@ -4,9 +4,9 @@
 **Status:** partially implemented: `PinholeCamera`, `PointCloud`, `readPly`,
 and `writePly` (point-cloud and mesh PLY), the voxel grids (`DenseVoxelGrid`,
 `VoxelBlockHash`, `traverseVoxels`), `TSDFVolume` (including surface extraction
-through `TriangleMesh`), `TriangleMesh`, `HalfEdgeMesh`, `marchingCubes`, and
-`smoothMesh` are implemented; registration and the minimal pose solvers remain
-proposed (see
+through `TriangleMesh`), `TriangleMesh`, `HalfEdgeMesh`, `marchingCubes`,
+`smoothMesh`, and registration (`RegistrationTarget`, `icp`, `projectiveIcp`,
+`alignPoints`) are implemented; the minimal pose solvers remain proposed (see
 [`docs/proposals/42-reconstruction.md`](../proposals/42-reconstruction.md) for the
 design and delivery order)
 
