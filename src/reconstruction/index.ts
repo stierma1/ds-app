@@ -37,3 +37,19 @@ export type {
   ProjectiveIcpOptions,
   RegistrationTargetOptions,
 } from "./registration.ts";
+export {
+  decomposeEssential,
+  fivePointEssential,
+  selectPoseByCheirality,
+  sevenPointFundamental,
+  triangulate,
+} from "./minimal-pose.ts";
+export type {
+  Correspondences2D,
+  FivePointEssentialOptions,
+  FivePointEssentialSolver,
+  MinimalSolver,
+  SelectPoseResult,
+  TriangulateOptions,
+  TriangulateResult,
+} from "./minimal-pose.ts";

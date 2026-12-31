@@ -1,7 +1,7 @@
 # `ds-app/reconstruction`
 
 Part 42 reconstruction data structures. The camera, point-cloud, PLY, voxel-volume,
-mesh, and registration layer is implemented:
+mesh, registration, and minimal pose solver layer is implemented:
 
 - `PinholeCamera` — intrinsics (`fx`, `fy`, `cx`, `cy`, `skew`) with projection,
   back-projection, unit rays, the 3 × 3 matrix and its inverse, normalized
@@ -72,7 +72,9 @@ skipping, zero-crossing point extraction, marching-cubes-style mesh extraction,
 pruning, validation, and serialization.
 
 Registration is provided by `RegistrationTarget`, `icp`, `projectiveIcp`, and
-`alignPoints`. The remaining Part 42 minimal pose solvers are planned.
+`alignPoints`; minimal relative pose is provided by `fivePointEssential`,
+`sevenPointFundamental`, `decomposeEssential`, `selectPoseByCheirality`, and
+`triangulate`.
 
 ## Registration
 
@@ -113,9 +115,46 @@ reflection.
 
 ## Minimal pose solvers
 
-The minimal pose solvers (`MinimalSolver`, `fivePointEssential`,
-`sevenPointFundamental`, `decomposeEssential`, `selectPoseByCheirality`, and
-`triangulate`) are planned.
+```ts
+import {
+  decomposeEssential,
+  fivePointEssential,
+  selectPoseByCheirality,
+  sevenPointFundamental,
+  triangulate,
+} from 'ds-app/reconstruction';
+
+const { models: essentials } = fivePointEssential.solve({ a: raysA, b: raysB });
+const { models: others } = fivePointEssential.solve(
+  { a: raysA, b: raysB },
+  undefined,
+  { method: 'action-matrix', polish: true },
+);
+const { models: fundamentals } = sevenPointFundamental.solve({ a: pixelsA, b: pixelsB });
+
+const candidates = decomposeEssential(essentials[0]);        // four SE3 candidates
+const { pose, inFront } = selectPoseByCheirality(essentials[0], { a: raysA, b: raysB });
+const { points, depths1, depths2 } = triangulate(pose, { a: raysA, b: raysB });
+const midpoint = triangulate(pose, { a: raysA, b: raysB }, undefined, { method: 'midpoint' });
+```
+
+The solvers share the `MinimalSolver<M>` contract (`sampleSize`, `maxSolutions`,
+and `solve(points, sample?)`). `a` and `b` hold interleaved `x, y` pairs;
+calibrated solvers take normalized image coordinates whose homogeneous ray is
+`[x, y, 1]`. `sample` selects correspondence indices (the first `sampleSize` are
+used when omitted). `fivePointEssential` returns up to ten essential matrices
+with Frobenius norm √2, using a Sturm-sequence degree-10 determinant root path
+by default or a 10 × 10 action-matrix Schur path with `method: 'action-matrix'`;
+`polish` defaults to `true`. `sevenPointFundamental` Hartley-normalizes its
+seven inputs internally, solves the cubic determinant in closed form, and
+returns one or three matrices in the input coordinates. `decomposeEssential`
+returns four `SE3` candidates with unit translation, `selectPoseByCheirality`
+picks the candidate with the most points in front of both cameras, and
+`triangulate` returns `Float64Array` point and depth arrays via homogeneous DLT
+(default) or ray midpoint. Points at infinity have infinite coordinates and
+depths. Numerical failures are reported through `status` (`converged`,
+`degenerate`, or `breakdown`) rather than thrown; malformed input throws
+`TypeError` or `RangeError`.
 
 ## Meshes
 

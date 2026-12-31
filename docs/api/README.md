@@ -79,13 +79,13 @@ structures, Gaussian scale space, keypoint and descriptor storage, approximate
 nearest-neighbour descriptor indexes, stereo cost volumes, grid max-flow and
 MRF structures, and SO(3)/SE(3) types; the design is the
 [Part 41 proposal](../proposals/41-vision.md). Part 42 (reconstruction) is
-partially implemented: cameras, point clouds, PLY cloud/mesh I/O, dense and
+implemented: cameras, point clouds, PLY cloud/mesh I/O, dense and
 hashed voxel grids, TSDF fusion, `TriangleMesh`, manifold `HalfEdgeMesh` with
-local operators, `marchingCubes` over dense and sparse volumes, and uniform and
-cotangent `smoothMesh` and ICP registration (`RegistrationTarget`, `icp`,
-`projectiveIcp`, `alignPoints`) are available in `ds-app/reconstruction`, while
-the minimal pose solvers including the five-point essential solver remain
-proposed; see the
+local operators, `marchingCubes` over dense and sparse volumes, uniform and
+cotangent `smoothMesh`, ICP registration (`RegistrationTarget`, `icp`,
+`projectiveIcp`, `alignPoints`), and minimal relative-pose solvers
+(`fivePointEssential`, `sevenPointFundamental`, `decomposeEssential`,
+`selectPoseByCheirality`, `triangulate`), all in `ds-app/reconstruction`; see the
 [Part 42 proposal](../proposals/42-reconstruction.md). Structures that are not in
 the book but that the library needs (deques, monotone priority queues, cover
 trees, the trapezoidal map, Fenwick trees and RMQ, Bloom-filter variants) are

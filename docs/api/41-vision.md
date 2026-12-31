@@ -30,8 +30,10 @@ delivery order)
 
 Pipelines (DoG detection, census transforms, RANSAC, rectification, SGM, and
 bundle adjustment) are specified by
-[A18](../applications/A18-stereo-feature-matching.md), not here. Part 41 owns
-the descriptor-extraction building block (`describeKeypoints`) that A18 reuses.
+[A18](../applications/A18-stereo-feature-matching.md), and ranked image matching
+and retrieval by [A19](../applications/A19-image-matching.md), not here. Part 41
+owns the descriptor-extraction building block (`describeKeypoints`) that both
+applications reuse.
 Point clouds, voxel volumes, meshes, ICP, triangulation, and the minimal pose
 solvers are in [Part 42](./42-reconstruction.md).
 

@@ -13,8 +13,8 @@ validate and benchmark it. A1-A17 are implemented under `src/applications/ip-rou
 `src/applications/route-planning/`, `src/applications/caching-simulation/`,
 `src/applications/npc-crowd-pathfinding/`, and
 `src/applications/black-scholes-merton/` with their API contracts in those
-modules' READMEs. A18 is proposed; its write-up specifies the planned
-`src/applications/stereo-vision/` API.
+modules' READMEs. A18 and A19 are proposed; their write-ups specify the planned
+`src/applications/stereo-vision/` and `src/applications/image-matching/` APIs.
 
 | # | Document | Module | Composes |
 |---|----------|--------|----------|
@@ -36,6 +36,7 @@ modules' READMEs. A18 is proposed; its write-up specifies the planned
 | A16 | [Crowd Pathfinding for NPCs](./A16-npc-crowd-pathfinding.md) | `applications/npc-crowd-pathfinding` | 3, 6, 8, 15, 16, 18, 20, 29, 31, 33, 36 |
 | A17 | [Black-Scholes-Merton Pricing and Greeks](./A17-black-scholes-merton.md) | `applications/black-scholes-merton` | 8, 39, 40 |
 | A18 | [Stereo Vision and Feature Matching](./A18-stereo-feature-matching.md) (proposed) | `applications/stereo-vision` | 41, 42, 39, 15, 24, 17, 8, 6, A11 |
+| A19 | [Image Matching](./A19-image-matching.md) (proposed) | `applications/image-matching` | 41, 39, 24, 8, 6 |
 
 Applications A1 through A11 follow the Handbook's application chapters; A12
 covers its remaining application chapter (data mining); A13, A14, A15, A16, and
@@ -44,7 +45,8 @@ book does not treat as a chapter. A16 implements crowd navigation on a static
 map, and A17 uses the automatic-differentiation and numeric structures to price
 options and compute their Greeks. A18 is proposed: a feature-matching and
 dense stereo pipeline built on the Part 41 vision and Part 42 reconstruction
-structures.
+structures. A19 is proposed: an image-matching and ranking system that reuses
+the Part 41 feature, descriptor, index, vocabulary, and Hough structures.
 
 Every application module may define domain-specific structures, but each
 must implement the common contract (`Container` where applicable,
