@@ -2,8 +2,11 @@
 
 **Module:** `ds-app/reconstruction` · **Source:** `src/reconstruction/` ·
 **Status:** partially implemented: `PinholeCamera`, `PointCloud`, `readPly`,
-and `writePly` (point-cloud PLY) are implemented; the remaining structures are
-proposed (see
+and `writePly` (point-cloud PLY), the voxel grids (`DenseVoxelGrid`,
+`VoxelBlockHash`, `traverseVoxels`), `TSDFVolume` (including surface extraction
+through `TriangleMesh`), and the `TriangleMesh` exchange container are
+implemented; the remaining mesh topology, registration, and minimal pose
+solvers are proposed (see
 [`docs/proposals/42-reconstruction.md`](../proposals/42-reconstruction.md) for the
 design and delivery order)
 

@@ -378,12 +378,18 @@ export type {
   SchurSolveStatus,
 } from "./vision/index.ts";
 export {
+  DenseVoxelGrid,
   PinholeCamera,
   PointCloud,
+  TSDFVolume,
+  TriangleMesh,
+  VoxelBlockHash,
   readPly,
+  traverseVoxels,
   writePly,
 } from "./reconstruction/index.ts";
 export type {
+  IntegrationReport,
   PinholeCameraSize,
   PinholeIntrinsics,
   PlyFormat,
@@ -391,6 +397,10 @@ export type {
   PlyWriteOptions,
   PointCloudOptions,
   PointRecord,
+  TSDFOptions,
+  VoxelBlock,
+  VoxelChannelType,
+  VoxelTraversalStep,
 } from "./reconstruction/index.ts";
 export * from "./applications/ip-router/index.ts";
 export * from "./applications/packet-classifier/index.ts";

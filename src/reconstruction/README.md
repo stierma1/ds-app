@@ -1,7 +1,7 @@
 # `ds-app/reconstruction`
 
-Part 42 reconstruction data structures. The camera, point-cloud, and point-cloud
-PLY layer is implemented:
+Part 42 reconstruction data structures. The camera, point-cloud, point-cloud PLY,
+and voxel-volume layer is implemented:
 
 - `PinholeCamera` — intrinsics (`fx`, `fy`, `cx`, `cy`, `skew`) with projection,
   back-projection, unit rays, the 3 × 3 matrix and its inverse, normalized
@@ -17,8 +17,58 @@ PLY layer is implemented:
   with `x y z`, optional `nx ny nz`, and optional `red green blue`; faces in
   input files are skipped for now.
 
-Voxel grids, `TSDFVolume`, meshes, registration, and the minimal pose solvers
-are planned.
+## Voxel volumes
+
+```ts
+import { DenseVoxelGrid, VoxelBlockHash, TSDFVolume, traverseVoxels } from 'ds-app/reconstruction';
+import { Raster, SE3 } from 'ds-app/vision';
+
+const dense = new DenseVoxelGrid({
+  dimensions: [64, 64, 64],
+  voxelSize: 0.02,
+  channels: { occupancy: 'float32' },
+});
+dense.set('occupancy', 10, 20, 30, 1);
+dense.sample('occupancy', [0.5, 0.6, 0.7]);  // trilinear, undefined outside
+
+const blocks = new VoxelBlockHash({
+  voxelSize: 0.01,
+  blockSize: 8,
+  channels: { value: 'float32' },
+  maxBlocks: 4096,
+});
+const block = blocks.allocate(0, 0, 0);
+blocks.voxel('value', [0.05, 0.05, 0.05]);   // nearest voxel
+blocks.sample('value', [0.05, 0.05, 0.05]);  // trilinear across block borders
+
+for (const step of traverseVoxels([0, 0, 0], [1, 0, 0], {
+  voxelSize: 0.01,
+  maxDistance: 1,
+})) {
+  step.voxel; // Amanatides–Woo DDA steps with tEnter / tExit
+}
+
+const volume = new TSDFVolume({ voxelSize: 0.01, truncation: 0.04, colors: true });
+volume.integrate(depthRaster, camera, SE3.identity(), { color: colorRaster });
+const prediction = volume.raycast(camera, SE3.identity(), { width: 640, height: 480 });
+const cloud = volume.extractPoints();
+const mesh = volume.extractMesh();            // TriangleMesh
+```
+
+`DenseVoxelGrid` stores one typed channel array of `uint8`, `uint16`, `float32`,
+or `float64` per channel in `(z·Y + y)·X + x` order. Its `origin` is the world
+position of voxel `(0,0,0)`'s centre. `VoxelBlockHash` stores contiguous `B³`
+blocks (default `B = 8`) keyed by packed block coordinates, supports
+`allocate`, `free`, `touch`, `evictOlderThan`, `blocksInBox`, sorted iteration,
+and trilinear sampling across block borders. `TSDFVolume` integrates depth (and
+optional colour) rasters into `tsdf`/`weight` (and `r`/`g`/`b`) channels using
+running weighted averages, supports optional space carving and LRU block
+eviction with `maxBlocks`, trilinear `sdf`/`gradient`, raycasting with block
+skipping, zero-crossing point extraction, marching-cubes-style mesh extraction,
+pruning, validation, and serialization.
+
+The remaining Part 42 pieces (`HalfEdgeMesh`, dense-grid `marchingCubes`,
+smoothing, registration, and the minimal pose solvers) are planned.
 
 ## PinholeCamera
 

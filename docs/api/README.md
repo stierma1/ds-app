@@ -80,9 +80,11 @@ nearest-neighbour descriptor indexes, stereo cost volumes, grid max-flow and
 MRF structures, and SO(3)/SE(3) types; the design is the
 [Part 41 proposal](../proposals/41-vision.md). Part 42 (reconstruction) is
 partially implemented: cameras and point clouds are available in
-`ds-app/reconstruction`, while dense and hashed voxel grids, TSDF fusion,
-indexed and half-edge meshes with marching cubes, ICP registration, and minimal
-pose solvers including the five-point essential solver remain proposed; see the
+`ds-app/reconstruction`, together with dense and hashed voxel grids, TSDF
+fusion, and surface extraction through `TriangleMesh`, while half-edge mesh
+topology, full mesh smoothing and dense-grid marching cubes, ICP registration,
+and minimal pose solvers including the five-point essential solver remain
+proposed; see the
 [Part 42 proposal](../proposals/42-reconstruction.md). Structures that are not in
 the book but that the library needs (deques, monotone priority queues, cover
 trees, the trapezoidal map, Fenwick trees and RMQ, Bloom-filter variants) are
