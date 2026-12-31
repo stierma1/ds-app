@@ -1,6 +1,6 @@
 # A18 — Stereo Vision and Feature Matching
 
-**Module:** `ds-app/applications/stereo-vision` · **Status:** proposed, not implemented ·
+**Module:** `ds-app/applications/stereo-vision` · **Status:** implemented ·
 **Builds on:** Part 41 (vision), Part 42 (reconstruction: `fivePointEssential`, `sevenPointFundamental`, `PinholeCamera`, `PointCloud`, `TSDFVolume`, `icp`), Part 39 (numeric: `SVDFactorization`, `QRFactorization`, `CholeskyFactorization`, `DenseMatrix`), Part 15 (spatial: `KdTree`, `SpatialHash`), Part 24 (sets: `UnionFind`, `BitSet`), Part 6 (heaps: `BinaryHeap`), Part 8 (hash tables), Part 17 (`SparseTable2D`, `FenwickTree2D`), A11 (image: connected-component labelling)
 
 ## Use case

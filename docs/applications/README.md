@@ -3,7 +3,7 @@
 One document per application module (Phase 8 of the roadmap). Each write-up
 explains the use case, states the problem precisely, walks through how the
 problem is solved, lists the parts it composes, and names the data used to
-validate and benchmark it. A1-A17 are implemented under `src/applications/ip-router/`,
+validate and benchmark it. A1-A18 are implemented under `src/applications/ip-router/`,
 `src/applications/packet-classifier/`, `src/applications/web-graph/`,
 `src/applications/layout/`, `src/applications/floorplan/`,
 `src/applications/graphics/`, `src/applications/gis/`,
@@ -11,10 +11,11 @@ validate and benchmark it. A1-A17 are implemented under `src/applications/ip-rou
 `src/applications/text-retrieval/`, `src/applications/image/`,
 `src/applications/data-mining/`, `src/applications/compression/`,
 `src/applications/route-planning/`, `src/applications/caching-simulation/`,
-`src/applications/npc-crowd-pathfinding/`, and
-`src/applications/black-scholes-merton/` with their API contracts in those
-modules' READMEs. A18 and A19 are proposed; their write-ups specify the planned
-`src/applications/stereo-vision/` and `src/applications/image-matching/` APIs.
+`src/applications/npc-crowd-pathfinding/`,
+`src/applications/black-scholes-merton/`, and
+`src/applications/stereo-vision/` with their API contracts in those modules'
+READMEs. A19 is proposed; its write-up specifies the planned
+`src/applications/image-matching/` API.
 
 | # | Document | Module | Composes |
 |---|----------|--------|----------|
@@ -35,16 +36,16 @@ modules' READMEs. A18 and A19 are proposed; their write-ups specify the planned
 | A15 | [Caching and Simulation](./A15-caching-simulation.md) | `applications/caching-simulation` | 8, 1, 6, 12 |
 | A16 | [Crowd Pathfinding for NPCs](./A16-npc-crowd-pathfinding.md) | `applications/npc-crowd-pathfinding` | 3, 6, 8, 15, 16, 18, 20, 29, 31, 33, 36 |
 | A17 | [Black-Scholes-Merton Pricing and Greeks](./A17-black-scholes-merton.md) | `applications/black-scholes-merton` | 8, 39, 40 |
-| A18 | [Stereo Vision and Feature Matching](./A18-stereo-feature-matching.md) (proposed) | `applications/stereo-vision` | 41, 42, 39, 15, 24, 17, 8, 6, A11 |
+| A18 | [Stereo Vision and Feature Matching](./A18-stereo-feature-matching.md) | `applications/stereo-vision` | 41, 42, 39, 15, 24, 17, 8, 6, A11 |
 | A19 | [Image Matching](./A19-image-matching.md) (proposed) | `applications/image-matching` | 41, 39, 24, 8, 6 |
 
 Applications A1 through A11 follow the Handbook's application chapters; A12
 covers its remaining application chapter (data mining); A13, A14, A15, A16, and
-A17 are implemented, with A15, A16, and A17 covering uses of the parts that the
-book does not treat as a chapter. A16 implements crowd navigation on a static
-map, and A17 uses the automatic-differentiation and numeric structures to price
-options and compute their Greeks. A18 is proposed: a feature-matching and
-dense stereo pipeline built on the Part 41 vision and Part 42 reconstruction
+A18 are implemented, with A15, A16, A17, and A18 covering uses of the parts
+that the book does not treat as a chapter. A16 implements crowd navigation on a
+static map, A17 uses the automatic-differentiation and numeric structures to
+price options and compute their Greeks, and A18 is a feature-matching and dense
+stereo pipeline built on the Part 41 vision and Part 42 reconstruction
 structures. A19 is proposed: an image-matching and ranking system that reuses
 the Part 41 feature, descriptor, index, vocabulary, and Hough structures.
 

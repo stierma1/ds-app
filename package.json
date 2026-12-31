@@ -253,6 +253,10 @@
     "./applications/black-scholes-merton": {
       "types": "./dist/types/applications/black-scholes-merton/index.d.ts",
       "default": "./dist/applications/black-scholes-merton/index.js"
+    },
+    "./applications/stereo-vision": {
+      "types": "./dist/types/applications/stereo-vision/index.d.ts",
+      "default": "./dist/applications/stereo-vision/index.js"
     }
   },
   "files": [
